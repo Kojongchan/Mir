@@ -187,6 +187,25 @@ const APPLY_DEPTH_ORDER = (id: string, view: string) => /* glsl */`
   }
 #endif
 `;
+/**
+ * 단면 표현 (Navisworks 단면처럼): with a section on (renderer clipping planes), every surface gets a red line where it
+ * meets a cutting plane (the fragment's distance to the plane under 1.6 pixels — the section's outline on every cut
+ * object, at a constant width whatever the distance), and the inside of a cut solid — its back faces, seen through the
+ * cut — is drawn in the object's own colour without shading, so a cut reads as the object's section instead of dark
+ * brown insides.
+ */
+const SECTION_STYLE = /* glsl */`
+#if NUM_CLIPPING_PLANES > 0
+  if (!gl_FrontFacing) outgoingLight = diffuseColor.rgb * 0.92;
+  float mirCut = 0.0;
+  for (int i = 0; i < UNION_CLIPPING_PLANES; i++) {
+    vec4 cutPlane = clippingPlanes[i];
+    float cutD = cutPlane.w - dot(vClipPosition, cutPlane.xyz);
+    mirCut = max(mirCut, 1.0 - smoothstep(0.0, 1.6 * fwidth(cutD), cutD));
+  }
+  outgoingLight = mix(outgoingLight, vec3(0.86, 0.12, 0.12), mirCut);
+#endif
+`;
 const HIDE = /* glsl */`
   if (vObjectState.a > 0.0 && vObjectState.a < 0.01) gl_Position = vec4(0.0, 0.0, -2.0, 1.0); // hidden: degenerate
 `;
@@ -273,6 +292,7 @@ function buildSurface(state: ObjectStateTexture, transparent: boolean, ghostPass
     shader.fragmentShader = 'varying vec4 vObjectState;\nvarying float vSkinPush;\nuniform float ghostAlpha;\n' + ID_OUTPUT + DEPTH_ORDER + shader.fragmentShader
       .replace('#include <logdepthbuf_fragment>', APPLY_DEPTH_ORDER('vOutlineId', 'vViewPosition'))
       .replace('#include <color_fragment>', `#include <color_fragment>\n${colour}\n`)
+      .replace('#include <opaque_fragment>', `${ghostPass ? '' : SECTION_STYLE}\n#include <opaque_fragment>`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>\n  ${ghostPass ? 'mirOutlineId = vec4(0.0);' : 'writeOutlineId(vOutlineId);'}`);
   };
   material.customProgramCacheKey = () => `mir-surface-${transparent}${ghostPass ? '-ghost' : ''}`;

@@ -1252,7 +1252,8 @@ export class TilesViewer {
     const w = Math.max(1, along(new Vector3(1, 0, 0).applyQuaternion(obj.quaternion)) * 1.1);
     const h = Math.max(1, along(new Vector3(0, 0, 1).applyQuaternion(obj.quaternion)) * 1.1);
     const geo = new PlaneGeometry(w, h).rotateX(-Math.PI / 2);
-    const fill = new Mesh(geo, new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.14, side: DoubleSide, depthTest: true, depthWrite: false }));
+    // 아주 옅게: 잘린 속(원래 색으로 그림)을 주황으로 물들이지 않게(이전 0.14 는 속이 갈색으로 보였다).
+    const fill = new Mesh(geo, new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.05, side: DoubleSide, depthTest: true, depthWrite: false }));
     const edge = new LineSegments(new EdgesGeometry(geo), new LineBasicMaterial({ color: 0xf59e0b, depthTest: false }));
     obj.add(fill, edge);
     this.overlay.add(obj);
@@ -1298,6 +1299,12 @@ export class TilesViewer {
     if (!this.section || !mode || (mode === 'scale' && this.section.mode !== 'box')) { g.detach(); this.dirty = true; return; }
     g.setMode(mode);
     g.setSpace('local'); // along the plane's normal / the box's own axes
+    // 평면: 쓸 수 있는 손잡이만 — 이동은 법선(지역 Y) 화살표 하나, 회전은 평면을 기울이는 두 고리(법선 둘레 회전은 뜻이 없음).
+    const plane = this.section.mode === 'plane';
+    g.showX = !plane || mode === 'rotate';
+    g.showZ = !plane || mode === 'rotate';
+    g.showY = !plane || mode === 'translate';
+    g.setSize(plane ? 0.75 : 0.85);
     g.attach(this.section.obj);
     this.dirty = true;
   }
