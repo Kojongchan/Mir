@@ -21,6 +21,15 @@ import { useAuth } from '../../auth/AuthProvider';
 import { errMessage } from '../../lib/errors';
 import type { ModelTree } from '../../viewer/ModelTree';
 
+/** 간섭 결과 보기: all 전체 표시 · ghost 반투명 · glass 투명 · only 간섭 객체만(나머지 숨김). */
+export type ClashViewMode = 'all' | 'ghost' | 'glass' | 'only';
+const CLASH_VIEWS: [ClashViewMode, string, string][] = [
+  ['all', '전체 표시', '모든 부재를 그대로 표시(A 초록·B 빨강 유지)'],
+  ['ghost', '반투명', 'A·B 만 또렷이, 나머지는 반투명'],
+  ['glass', '투명', 'A·B 만 또렷이, 나머지는 아주 옅게(윤곽만 보일 정도)'],
+  ['only', '간섭 객체만', 'A·B 두 부재만 남기고 나머지는 숨김'],
+];
+
 /**
  * 간섭검토 — 자체 엔진판(기존 Autodesk 뷰어의 ApsClashPanel 과 같은 흐름·같은 저장 형식).
  * 대상 A·B 를 각 트리 칸에서 고르고(파일 → 부재), 원본 형상으로 검사(mirClash.ts), 결과를 누르면 두 부재를 보여 준다.
@@ -41,8 +50,8 @@ export interface MirClashPanelProps {
   /** 지금 화면(이슈 첨부 사진, 데이터 URL). */
   snapshot: () => Promise<string | null>;
   /** 결과 보기 방식: ghost = A·B 만 또렷이(나머지 반투명), all = 모두 그대로, null = 결과 표시 없음. */
-  view: 'ghost' | 'all' | null;
-  onView: (mode: 'ghost' | 'all' | 'clear') => void;
+  view: ClashViewMode | null;
+  onView: (mode: ClashViewMode | 'clear') => void;
   /** 보고서: 한 건을 비춘 사진(데이터 URL). */
   capture: (a: number, b: number) => Promise<string | null>;
   /** 객체 → 분야(상위 파일 이름). */
@@ -374,8 +383,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
         <span className="spacer" />
         {view && (
           <>
-            <button type="button" className={`btn btn--sm${view === 'all' ? ' btn--primary' : ''}`} onClick={() => onView('all')} title="모든 부재를 그대로 표시(A·B 색 유지)">전체 표시</button>
-            <button type="button" className={`btn btn--sm${view === 'ghost' ? ' btn--primary' : ''}`} onClick={() => onView('ghost')} title="간섭 부재만 또렷이, 나머지는 반투명">반투명</button>
+            {CLASH_VIEWS.map(([m, label, title]) => (
+              <button key={m} type="button" className={`btn btn--sm${view === m ? ' btn--primary' : ''}`} onClick={() => onView(m)} title={title}>{label}</button>
+            ))}
             <button type="button" className="btn btn--sm" onClick={() => onView('clear')} title="간섭 표시 지우기">표시 해제</button>
           </>
         )}

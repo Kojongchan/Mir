@@ -65,10 +65,11 @@ export class OutlinePass {
   }
 
   /** Draw `scene` with outlines to the canvas; returns the scene pass's draw calls and triangles. */
-  render(renderer: WebGLRenderer, scene: Scene, camera: Camera): { calls: number; triangles: number } {
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, after?: () => void): { calls: number; triangles: number } {
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     const counted = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    after?.(); // more passes into the same target (간섭 보기 반투명)
     renderer.setRenderTarget(null);
     this.quad.material.uniforms.strength.value = this.strength;
     renderer.render(this.screen, this.camera);

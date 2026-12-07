@@ -80,8 +80,10 @@ export function MirViewpointPanel({ viewer, projectId, onClose, onStatus }: {
 
 /** 측정 종류: 거리(두 점)·각도(세 점, 가운데가 꼭짓점)·면적(여러 점, 첫 점을 다시 누르거나 Enter 로 닫음). */
 export type MeasureKind = 'distance' | 'angle' | 'area';
-/** 측정 한 건: 장면 좌표 점들과 각 점의 모델 높이(Z). */
-export type Measure = { kind: MeasureKind; pts: [number, number, number][]; zs: number[] };
+/** 거리 측정 방향: 자유(두 점) · 수평 · 수직(첫 점에서 그 방향으로). */
+export type MeasureAxis = 'free' | 'h' | 'v';
+/** 측정 한 건: 장면 좌표 점들과 각 점의 모델 높이(Z), 거리의 방향 제한(수평 h · 수직 v). */
+export type Measure = { kind: MeasureKind; pts: [number, number, number][]; zs: number[]; axis?: 'h' | 'v' };
 type P3 = [number, number, number];
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const len = (v: P3) => Math.hypot(v[0], v[1], v[2]);
@@ -90,8 +92,12 @@ const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 /** 한 건의 결과 문구. */
 export function measureLabel(m: Measure): string {
   if (m.kind === 'distance') {
-    const d = len(sub(m.pts[1], m.pts[0])), dz = m.zs[1] - m.zs[0];
-    return `${d.toFixed(3)} m${Math.abs(dz) >= 0.001 ? ` · 높이차 ${dz >= 0 ? '+' : ''}${dz.toFixed(3)} m` : ''}`;
+    const v = sub(m.pts[1], m.pts[0]), d = len(v), dz = m.zs[1] - m.zs[0];
+    if (m.axis === 'h') return `수평 ${d.toFixed(3)} m`;
+    if (m.axis === 'v') return `수직 ${Math.abs(dz).toFixed(3)} m`;
+    // 장면은 y 가 위: 수평 성분 = x·z.
+    const h = Math.hypot(v[0], v[2]);
+    return `${d.toFixed(3)} m${Math.abs(dz) >= 0.001 ? ` · 수평 ${h.toFixed(3)} · 높이차 ${dz >= 0 ? '+' : ''}${dz.toFixed(3)} m` : ''}`;
   }
   if (m.kind === 'angle') {
     const u = sub(m.pts[0], m.pts[1]), v = sub(m.pts[2], m.pts[1]);
@@ -109,7 +115,11 @@ export function measureLabel(m: Measure): string {
 }
 
 /** 측정선·결과 표시(카메라를 따라 다시 그린다). `pending`: 그리는 중인 점들. */
-export function MirMeasureLayer({ viewer, measures, pending, kind }: { viewer: TilesViewer; measures: Measure[]; pending: P3[]; kind: MeasureKind }) {
+export function MirMeasureLayer({ viewer, measures, pending, kind, hover }: {
+  viewer: TilesViewer; measures: Measure[]; pending: P3[]; kind: MeasureKind;
+  /** 마우스 아래 스냅 미리보기: 점(□ 꼭짓점 · ◇ 모서리 · ○ 면). 그리는 중이면 마지막 점에서 고무줄 선. */
+  hover?: { p: P3; kind: 'vertex' | 'edge' | 'face' } | null;
+}) {
   const [, setTick] = useState(0);
   const redraw = useCallback(() => setTick(t => t + 1), []);
   useEffect(() => viewer.onViewChange(redraw), [viewer, redraw]);
@@ -133,6 +143,19 @@ export function MirMeasureLayer({ viewer, measures, pending, kind }: { viewer: T
     <svg className="mir-measure" aria-label="측정">
       {measures.map((m, i) => shape(m.pts, m.kind === 'area', `m${i}`, measureLabel(m)))}
       {pending.length > 0 && shape(pending, false, 'pending', kind === 'area' && pending.length >= 3 ? measureLabel({ kind, pts: pending, zs: pending.map(() => 0) }) : null)}
+      {hover && (() => {
+        const h = scr(hover.p), last = pending.length ? scr(pending[pending.length - 1]) : null;
+        if (!h) return null;
+        const r = 7;
+        return (
+          <g className={`mir-snap is-${hover.kind}`}>
+            {last && <line x1={last.x} y1={last.y} x2={h.x} y2={h.y} className="mir-snap__rubber" />}
+            {hover.kind === 'vertex' ? <rect x={h.x - r} y={h.y - r} width={2 * r} height={2 * r} className="mir-snap__mark" />
+              : hover.kind === 'edge' ? <path d={`M${h.x},${h.y - r - 1} L${h.x + r + 1},${h.y} L${h.x},${h.y + r + 1} L${h.x - r - 1},${h.y} Z`} className="mir-snap__mark" />
+                : <circle cx={h.x} cy={h.y} r={4} className="mir-snap__mark" />}
+          </g>
+        );
+      })()}
     </svg>
   );
 }

@@ -8464,3 +8464,19 @@ textarea.input {
   width: 100%;
   margin-top: 8px;
 }
+
+/* 측정 스냅 미리보기 (□ 꼭짓점 · ◇ 모서리 · ○ 면) */
+.mir-snap__mark {
+  fill: none;
+  stroke: #16a34a;
+  stroke-width: 2.5;
+}
+.mir-snap.is-face .mir-snap__mark {
+  stroke: #f59e0b;
+  stroke-width: 2;
+}
+.mir-snap__rubber {
+  stroke: #f59e0b;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}

@@ -37,7 +37,41 @@ const CT: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   txt: 'text/plain; charset=utf-8',
   csv: 'text/csv; charset=utf-8',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ppt: 'application/vnd.ms-powerpoint',
+  doc: 'application/msword',
+  xls: 'application/vnd.ms-excel',
 };
+
+// ---------------------------------------------------------------------
+// Office Online 용 짧은 열람표(ticket). Autodesk 서명 URL 은 2026 하반기부터 임시 자격 토큰이 붙어 1,400자가 넘고
+// 2분이면 끝나(X-Amz-Expires=119) Office Online 이 「알 수 없는 원인」으로 열지 못했다. 그래서 Office 에는 우리 주소
+// (/api/aps-file?t=<열람표>)를 주고, 이 함수가 받은 열람표(프로젝트·아이템·만료, 서버 비밀로 서명)를 확인해 바이트를
+// 그대로 전달한다. 세션 토큰은 Microsoft 로 가지 않는다. 한 파일, 30분만 유효.
+const TICKET_TTL_S = 30 * 60;
+const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function ticketKey(): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', new TextEncoder().encode(`mir-office-ticket:${APS_CLIENT_SECRET}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function makeTicket(project: string, item: string): Promise<string> {
+  const body = b64u(new TextEncoder().encode(JSON.stringify({ p: project, i: item, e: Math.floor(Date.now() / 1000) + TICKET_TTL_S })));
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await ticketKey(), new TextEncoder().encode(body)));
+  return `${body}.${b64u(sig)}`;
+}
+async function readTicket(t: string): Promise<{ p: string; i: string } | null> {
+  const [body, sig] = t.split('.');
+  if (!body || !sig) return null;
+  try {
+    const ok = await crypto.subtle.verify('HMAC', await ticketKey(), unb64u(sig), new TextEncoder().encode(body));
+    if (!ok) return null;
+    const v = JSON.parse(new TextDecoder().decode(unb64u(body))) as { p?: string; i?: string; e?: number };
+    if (!v.p || !v.i || !v.e || v.e < Date.now() / 1000) return null;
+    return { p: v.p, i: v.i };
+  } catch {
+    return null;
+  }
+}
 
 function err(msg: string, status = 502): Response {
   return new Response(JSON.stringify({ error: msg }), {
@@ -61,8 +95,13 @@ async function mintToken(): Promise<string> {
 export default async function handler(req: Request): Promise<Response> {
   if (!APS_CLIENT_ID || !APS_CLIENT_SECRET) return err('APS 환경변수 미설정', 500);
 
+  // Office Online 이 가져가는 열람표(로그인 대신 서버 서명 확인).
+  const ticket = new URL(req.url).searchParams.get('t');
+  const fromTicket = ticket ? await readTicket(ticket) : null;
+  if (ticket && !fromTicket) return err('열람표가 만료되었거나 올바르지 않습니다.', 403);
+
   // 로그인한 MIR 사용자만.
-  if (SUPABASE_URL && SERVICE_ROLE) {
+  if (!fromTicket && SUPABASE_URL && SERVICE_ROLE) {
     const url = new URL(req.url);
     const bearer =
       (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') ||
@@ -75,10 +114,19 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   const url = new URL(req.url);
-  const project = url.searchParams.get('project') ?? '';
-  const item = url.searchParams.get('item') ?? '';
-  const mode = url.searchParams.get('mode') ?? 'proxy';
+  const project = fromTicket?.p ?? url.searchParams.get('project') ?? '';
+  const item = fromTicket?.i ?? url.searchParams.get('item') ?? '';
+  const mode = fromTicket ? 'proxy' : url.searchParams.get('mode') ?? 'proxy';
   if (!project || !item) return err('project/item 필요', 400);
+
+  // Office Online(mode=signed): 우리 주소 + 짧은 열람표(위 설명). Autodesk 에 묻기 전에 바로 돌려준다.
+  if (mode === 'signed') {
+    const own = `${url.origin}/api/aps-file?t=${await makeTicket(project, item)}`;
+    return new Response(JSON.stringify({ url: own }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    });
+  }
 
   try {
     const token = await mintToken();
@@ -116,20 +164,13 @@ export default async function handler(req: Request): Promise<Response> {
       return new Response(null, { status: 302, headers: { location: dl } });
     }
 
-    // Office Online 등 외부 렌더러가 직접 가져갈 수 있도록 '서명 다운로드 URL'만
-    // JSON 으로 반환(우리 세션 토큰은 노출되지 않음 — Autodesk 단기 서명 URL).
-    if (mode === 'signed') {
-      return new Response(JSON.stringify({ url: dl, name }), {
-        status: 200,
-        headers: { 'content-type': 'application/json', 'cache-control': 'private, max-age=60' },
-      });
-    }
-
     // 문서 — 바이트를 같은 출처로 프록시(CORS 회피).
     const fileRes = await fetch(dl);
     if (!fileRes.ok || !fileRes.body) return err('파일 다운로드 실패');
     const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    const ct = fileRes.headers.get('content-type') ?? CT[ext] ?? 'application/octet-stream';
+    // S3 는 octet-stream 을 주므로 확장자 형식을 먼저 쓴다(Office Online 이 형식을 알아보게).
+    const s3ct = fileRes.headers.get('content-type');
+    const ct = CT[ext] ?? (s3ct && s3ct !== 'application/octet-stream' ? s3ct : 'application/octet-stream');
     const headers: Record<string, string> = {
       'content-type': ct,
       'cache-control': 'private, max-age=300',
