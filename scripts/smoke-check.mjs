@@ -296,8 +296,35 @@ await check('단면: 평면 축·상자·손잡이, 끄기', async () => {
   return '평면 X·Y·높이, 상자, 끄기';
 });
 
+await check('시점 창: 현장 공유 관측점 목록', async () => {
+  await barButton('시점').click();
+  const panel = page.locator('aside.mir-vp');
+  await panel.waitFor({ timeout: 10000 });
+  expect(await panel.locator('.mir-vp__shared').count() === 1, '「현장 공유」 표시가 없음(브라우저 저장판?)');
+  await page.waitForFunction(() => !/불러오는 중/.test(document.querySelector('aside.mir-vp')?.textContent || ''), null, { timeout: 15000 });
+  const n = await panel.locator('.mir-vp__list li').count();
+  await panel.locator('button[aria-label="닫기"]').click();
+  return `관측점 ${n}개`;
+});
+
 // ── 5. 쓰기 점검(선택): 간섭 ↔ 이슈 상태 연동, 끝에 원래대로 ─────────
 if (WRITES) {
+  await check('쓰기: 관측점 추가 → 목록 → 삭제', async () => {
+    const name = `점검 ${Date.now().toString(36)}`;
+    await page.goto(`${BASE}/project/${projectId}/model`);
+    await barButton('시점').waitFor({ timeout: 180000 });
+    await barButton('시점').click();
+    const panel = page.locator('aside.mir-vp');
+    await panel.locator('input[placeholder^="관측점 이름"]').fill(name);
+    await panel.locator('button', { hasText: '지금 시점 추가' }).click();
+    const row = panel.locator('.mir-vp__list li', { hasText: name });
+    await row.waitFor({ timeout: 15000 });
+    page.once('dialog', d => void d.accept());
+    await row.locator(`button[aria-label="${name} 삭제"]`).click();
+    await row.waitFor({ state: 'detached', timeout: 15000 });
+    return `「${name}」 추가·삭제`;
+  });
+
   await check('쓰기: 이슈 상태 → 간섭 상태 연동(되돌림)', async () => {
     if (!clashLinkUrl) return { skip: '연결된 간섭 이슈가 없음' };
     await gotoRetry(`${P()}/issues`);
