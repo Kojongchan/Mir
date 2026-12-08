@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { linkedClashOf } from '../lib/clashApi';
+import { CLASH_STATUS_LABEL, type ClashStatus } from '../lib/clash';
 import { EmptyState } from '../components/EmptyState';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
@@ -491,9 +493,9 @@ export function Issues() {
         {/* 상태 필터 — 칸반은 상태가 열이라 숨김. 그 외엔 드롭다운. */}
         {view !== 'board' && (
           <select className="issue-dd" value={filter} onChange={(e) => setFilter(e.target.value as IssueStatus | 'all')} aria-label="상태 필터">
-            <option value="all">상태: 전체 ({issues.length})</option>
+            <option value="all">상태: 전체 ({typeFilter === 'all' ? issues.length : issues.filter((i) => i.type === typeFilter).length})</option>
             {ISSUE_STATUSES.map((s) => (
-              <option key={s} value={s}>{STATUS_LABEL[s]} ({issues.filter((i) => i.status === s).length})</option>
+              <option key={s} value={s}>{statusFilterLabel(typeFilter, s)} ({issues.filter((i) => i.status === s && (typeFilter === 'all' || i.type === typeFilter)).length})</option>
             ))}
           </select>
         )}
@@ -572,6 +574,7 @@ export function Issues() {
           catName={catName}
           onStatus={onStatus}
           onOpen={openIssue}
+          typeFilter={typeFilter}
         />
       )}
 
@@ -667,7 +670,9 @@ function KanbanBoard({
   catName,
   onStatus,
   onOpen,
+  typeFilter = 'all',
 }: {
+  typeFilter?: IssueType | 'all';
   issues: Issue[];
   numberOf: Map<string, number>;
   unread: Set<string>;
@@ -710,7 +715,7 @@ function KanbanBoard({
             }}
           >
             <div className="kanban-col__h">
-              <span className={`issue-badge issue-${s}`}>{STATUS_LABEL[s]}</span>
+              <span className={`issue-badge issue-${s}`}>{typeFilter === 'all' ? STATUS_LABEL[s] : statusLabelFor(typeFilter, s, STATUS_LABEL[s])}</span>
               <span className="muted">{cols.length}</span>
             </div>
             <div className="kanban-col__b">
@@ -1301,6 +1306,7 @@ function IssueDetail({
                   <UiIcon name="pin" size={14} /> 위치 보기 {issue.global_id_b ? '(간섭 뷰)' : '(3D 모델)'}
                 </button>
               )}
+              {issue.global_id_b && <LinkedClashNote issueId={issue.id} status={issue.status} />}
               {hasLocation && (
                 <button
                   onClick={() =>
@@ -1850,4 +1856,30 @@ function eventText(ev: IssueEvent): string {
     case 'comment': return `코멘트 — ${ev.to_value ?? ''}`;
     default: return ev.kind;
   }
+}
+
+/**
+ * 상태 필터 문구: 유형을 고르면 그 유형의 흐름 이름(품질 = 부적합 등록·시정 중…), 전체면 공통 이름에 유형별 예를 덧붙임
+ * (목록 뱃지는 유형별 이름이라 「신규」만 보고는 「부적합 등록」과 같은 것인지 알기 어려웠다).
+ */
+function statusFilterLabel(type: IssueType | 'all', s: IssueStatus): string {
+  if (type !== 'all') return statusLabelFor(type, s, STATUS_LABEL[s]);
+  const names = [...new Set(ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])).filter((x) => x !== STATUS_LABEL[s]))];
+  return names.length ? `${STATUS_LABEL[s]} (${names.join('·')})` : STATUS_LABEL[s];
+}
+
+/** 간섭에서 만든 이슈: 연결된 간섭 결과와 그 상태(간섭 상태는 이슈 상태를 따라 바뀜). */
+function LinkedClashNote({ issueId, status }: { issueId: string; status: IssueStatus }) {
+  const [info, setInfo] = useState<{ testName: string; status: ClashStatus } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void linkedClashOf(issueId).then((x) => { if (alive) setInfo(x); }).catch(() => {});
+    return () => { alive = false; };
+  }, [issueId, status]);
+  if (!info) return null;
+  return (
+    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 바꾸면 간섭 결과의 상태도 함께 바뀝니다(완료 = 해결, 종료 = 승인)">
+      간섭 결과 「{info.testName}」 · 간섭 상태 <b>{CLASH_STATUS_LABEL[info.status]}</b>
+    </span>
+  );
 }

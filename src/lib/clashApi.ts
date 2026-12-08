@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import type { ClashRow, ClashStatus, ClashType } from './clash';
 import type { ElementMeta } from '../viewer/IfcViewer';
 import type { ApsMapping } from './apsMapping';
+import { issueStatusForClash, setIssueStatus, type Issue, type IssueStatus } from './issues';
 
 // =====================================================================
 // 충돌검사 결과 영속화 — Phase 4 / S32 (migration 0015_clash.sql).
@@ -155,6 +156,39 @@ export async function findClashForIssue(projectId: string, issueId: string | nul
   const at = (r: (typeof rows)[number]) => (Array.isArray(r.clash_tests) ? r.clash_tests[0]?.created_at : r.clash_tests?.created_at) ?? '';
   rows.sort((x, y) => at(y).localeCompare(at(x)));
   return rows[0] ? { testId: rows[0].test_id, clashId: rows[0].id } : null;
+}
+
+/**
+ * 간섭 결과의 상태를 바꿨을 때 연결된 이슈도 따라 바꾼다(issues.ts 연동 규칙). 이력·알림은 이슈 쪽 상태 변경과 같게 남는다.
+ * 반환: 바뀐 이슈 상태(바꿀 것이 없으면 null).
+ */
+export async function syncIssueFromClash(issueId: string, clash: ClashStatus, actorName: string | null): Promise<IssueStatus | null> {
+  // setIssueStatus 가 쓰는 필드만(상태·제목·담당·작성자 — 이력·알림).
+  const { data } = await supabase.from('issues').select('id, project_id, title, status, assignee_id, created_by').eq('id', issueId).maybeSingle();
+  const issue = data as unknown as Issue | null;
+  if (!issue) return null;
+  const next = issueStatusForClash(clash, issue.status);
+  if (next === issue.status) return null;
+  await setIssueStatus(issue, next, actorName);
+  return next;
+}
+/** 연결된 이슈들의 상태·유형(간섭 목록에 「이슈: 진행」 표시). */
+export async function linkedIssueStates(ids: string[]): Promise<Map<string, { status: IssueStatus; type: string }>> {
+  const out = new Map<string, { status: IssueStatus; type: string }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await supabase.from('issues').select('id, status, type').in('id', ids.slice(i, i + 200));
+    for (const r of (data ?? []) as { id: string; status: IssueStatus; type: string }[]) out.set(r.id, { status: r.status, type: r.type });
+  }
+  return out;
+}
+
+/** 이슈와 연결된 간섭 결과(저장 결과 이름·간섭 상태), 없으면 null. */
+export async function linkedClashOf(issueId: string): Promise<{ testName: string; status: ClashStatus } | null> {
+  const { data } = await supabase.from('clashes').select('status, clash_tests(name)').eq('issue_id', issueId).limit(1);
+  const row = (data ?? [])[0] as unknown as { status: ClashStatus; clash_tests: { name: string } | { name: string }[] | null } | undefined;
+  if (!row) return null;
+  const t = Array.isArray(row.clash_tests) ? row.clash_tests[0] : row.clash_tests;
+  return { testName: t?.name ?? '저장된 간섭 결과', status: row.status };
 }
 
 /** 간섭에 생성된 이슈를 연결. */

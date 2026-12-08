@@ -205,6 +205,32 @@ export async function createIssue(
   return issueId;
 }
 
+/**
+ * 간섭 결과 ↔ 이슈 상태 연동(같은 흐름의 두 화면).
+ *   간섭: 신규 → 검토중 → 해결 → 승인        이슈: 신규·진행·보류 → 완료 → 종료
+ *   이슈를 등록하면 간섭은 검토중. 이슈 완료 = 간섭 해결, 이슈 종료 = 간섭 승인. 이슈를 다시 열면(신규·진행·보류) 해결·승인이던
+ *   간섭은 검토중으로. 간섭을 해결·승인하면 이슈는 완료·종료, 간섭을 다시 검토중·신규로 돌리면 완료·종료이던 이슈는 진행으로.
+ *   (양쪽이 이미 맞는 상태면 바꾸지 않음 — 서로 되돌아 바뀌지 않게.)
+ */
+export type LinkedClashStatus = 'new' | 'reviewing' | 'resolved' | 'approved';
+export function clashStatusForIssue(issue: IssueStatus, clash: LinkedClashStatus): LinkedClashStatus {
+  if (issue === 'resolved') return 'resolved';
+  if (issue === 'closed') return 'approved';
+  return clash === 'resolved' || clash === 'approved' || clash === 'new' ? 'reviewing' : clash;
+}
+export function issueStatusForClash(clash: LinkedClashStatus, issue: IssueStatus): IssueStatus {
+  if (clash === 'resolved') return 'resolved';
+  if (clash === 'approved') return 'closed';
+  return issue === 'resolved' || issue === 'closed' ? 'in_progress' : issue;
+}
+async function syncClashesFromIssue(issueId: string, status: IssueStatus): Promise<void> {
+  const { data } = await supabase.from('clashes').select('id, status').eq('issue_id', issueId);
+  for (const c of (data ?? []) as { id: string; status: LinkedClashStatus }[]) {
+    const next = clashStatusForIssue(status, c.status);
+    if (next !== c.status) await supabase.from('clashes').update({ status: next }).eq('id', c.id);
+  }
+}
+
 /** 상태 전이 + 이력 기록 + 담당자/작성자 알림. */
 export async function setIssueStatus(issue: Issue, status: IssueStatus, actorName: string | null): Promise<void> {
   if (issue.status === status) return;
@@ -215,6 +241,8 @@ export async function setIssueStatus(issue: Issue, status: IssueStatus, actorNam
   if (error) throw error;
 
   await logEvent(issue.id, issue.project_id, 'status', STATUS_LABEL[issue.status], STATUS_LABEL[status], actorName);
+  // 간섭에서 만든 이슈: 연결된 간섭 결과의 상태도 따라 바꾼다(간섭검토 ↔ 협업·이슈 같은 흐름).
+  await syncClashesFromIssue(issue.id, status).catch(() => {});
   await notify({
     projectId: issue.project_id,
     recipients: [issue.assignee_id, issue.created_by],

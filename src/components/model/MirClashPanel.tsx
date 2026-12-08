@@ -5,14 +5,15 @@ import {
   type ClashRow, type ClashStatus, type ClashType, type ClashGroupBy, type ClashSortBy,
 } from '../../lib/clash';
 import {
-  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue,
+  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue, syncIssueFromClash, linkedIssueStates,
   type ClashTestMeta,
 } from '../../lib/clashApi';
 import type { ApsMapping } from '../../lib/apsMapping';
 import { estimateClash, runMirClashDetection } from '../../lib/mirClash';
 import { confirmDialog } from '../../lib/dialogs';
-import { createIssue, ISSUE_PRIORITIES, PRIORITY_LABEL, type IssuePriority } from '../../lib/issues';
-import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
+import { useNavigate } from 'react-router-dom';
+import { createIssue, ISSUE_PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type IssuePriority, type IssueStatus } from '../../lib/issues';
+import { ISSUE_TYPES, TYPE_LABEL, statusLabelFor, type IssueType } from '../../lib/issueTypes';
 import { listIssueCategories, type IssueCategory } from '../../lib/issueCategories';
 import { listProjectMembers, memberLabel, type ProjectMember } from '../../lib/members';
 import { uploadAttachment } from '../../lib/attachments';
@@ -76,6 +77,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
   const { tree, projectId, canEdit, urls, boxes, externalOf, findExternal, onShow, snapshot, view, onView, capture, fileOf, projectName, onIssueCreated, onClose, focus } = props;
   const { profile } = useAuth();
   const authorName = profile?.full_name ?? profile?.username ?? null;
+  const navigate = useNavigate();
 
   // 창 위치(머리줄을 끌어 옮김).
   const [pos, setPos] = useState({ x: 16, y: 56 });
@@ -299,16 +301,39 @@ export function MirClashPanel(props: MirClashPanelProps) {
     }
   };
 
+  // 연결된 이슈의 상태(행에 「이슈: 진행」) — 간섭 상태와 이슈 상태는 함께 움직인다(issues.ts 연동 규칙).
+  const [issueStates, setIssueStates] = useState<Map<string, { status: IssueStatus; type: string }>>(new Map());
+  useEffect(() => {
+    const ids = [...new Set(rows.map((r) => r.issueId).filter((x): x is string => !!x))];
+    if (!ids.length) return;
+    let alive = true;
+    void linkedIssueStates(ids).then((m) => { if (alive) setIssueStates(m); }).catch(() => {});
+    return () => { alive = false; };
+  }, [rows]);
+  const issueLabel = (id: string) => {
+    const st = issueStates.get(id);
+    return st ? statusLabelFor(st.type as IssueType, st.status, STATUS_LABEL[st.status]) : '';
+  };
+
   const changeStatus = async (r: ClashRow, s: ClashStatus) => {
     setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, status: s } : x)));
-    if (dbBacked) {
-      try { await setClashStatus(r.id, s); } catch (e) { setStatus(`상태 저장 실패: ${errMessage(e)}`); }
-    }
+    if (!dbBacked) return;
+    try {
+      await setClashStatus(r.id, s);
+      if (r.issueId) {
+        const next = await syncIssueFromClash(r.issueId, s, authorName);
+        if (next) {
+          const type = (issueStates.get(r.issueId)?.type ?? 'general') as IssueType;
+          setIssueStates((m) => { const n = new Map(m); n.set(r.issueId!, { status: next, type }); return n; });
+          setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 「${statusLabelFor(type, next, STATUS_LABEL[next])}」(으)로 바꿨습니다`);
+        }
+      }
+    } catch (e) { setStatus(`상태 저장 실패: ${errMessage(e)}`); }
   };
 
   // 간섭 → 이슈.
   const [issueFor, setIssueFor] = useState<ClashRow | null>(null);
-  const [form, setForm] = useState({ title: '', desc: '', type: 'quality' as IssueType, category: '', priority: 'high' as IssuePriority, assignee: '', due: '' });
+  const [form, setForm] = useState({ title: '', desc: '', type: 'general' as IssueType, category: '', priority: 'high' as IssuePriority, assignee: '', due: '' });
   const [shot, setShot] = useState<string | null>(null);
   const [attach, setAttach] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -318,7 +343,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
     setForm({
       title: `간섭: ${r.a.name || r.a.category} ↔ ${r.b.name || r.b.category}`,
       desc: `간섭 검출 (관통깊이 ${r.depth.toFixed(3)}m)\nA: ${r.a.name || r.a.category}\nB: ${r.b.name || r.b.category}`,
-      type: 'quality', category: '', priority: 'high', assignee: '', due: '',
+      type: 'general', category: '', priority: 'high', assignee: '', due: '',
     });
     setShot(null); setAttach(true);
     // 두 부재로 화면이 옮겨 간 뒤 한 장.
@@ -351,13 +376,16 @@ export function MirClashPanel(props: MirClashPanelProps) {
         const saved = list?.find((x) => x.a.expressID === r.a.expressID && x.b.expressID === r.b.expressID);
         if (saved) {
           await linkClashIssue(saved.id, issueId);
-          setRows((rs) => rs.map((x) => (x.id === saved.id ? { ...x, issueId } : x)));
+          // 이슈로 넘긴 간섭은 검토중(협업·이슈에서 협의 중).
+          if (saved.status === 'new') await setClashStatus(saved.id, 'reviewing').catch(() => {});
+          setRows((rs) => rs.map((x) => (x.id === saved.id ? { ...x, issueId, status: x.status === 'new' ? 'reviewing' : x.status } : x)));
           setActiveId(saved.id);
           autoSaved = ` · 결과 「${name}」 자동 저장·연결`;
         }
       } else if (dbBacked) {
         await linkClashIssue(r.id, issueId);
-        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId } : x)));
+        if (r.status === 'new') await setClashStatus(r.id, 'reviewing').catch(() => {});
+        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId, status: x.status === 'new' ? 'reviewing' : x.status } : x)));
       }
       setIssueFor(null);
       onIssueCreated?.();
@@ -531,7 +559,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
                         {CLASH_STATUSES.map((s) => <option key={s} value={s}>{CLASH_STATUS_LABEL[s]}</option>)}
                       </select>
                       {r.issueId
-                        ? <span className="mir-clash__linked">이슈 등록됨(협업·이슈에서 협의)</span>
+                        ? <button type="button" className="mir-clash__linked" title="협업·이슈에서 이 이슈 열기 (간섭 상태와 이슈 상태는 함께 바뀝니다)"
+                            onClick={() => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: r.issueId } })}>
+                            이슈{issueLabel(r.issueId) ? `: ${issueLabel(r.issueId)}` : ' 등록됨'} ↗</button>
                         : canEdit && <button type="button" className="btn btn--sm btn--primary" onClick={() => void openIssue(r)}>이슈로 등록</button>}
                     </div>
                   </div>

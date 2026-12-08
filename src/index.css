@@ -8222,8 +8222,20 @@ textarea.input {
   min-width: 0;
 }
 .mir-clash__linked {
-  font-size: 11px;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-brand-solid, var(--accent));
+  background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 8%, var(--color-bg-surface, #fff));
+  border: 1px solid color-mix(in srgb, var(--color-brand-solid, #2563eb) 35%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mir-clash__linked:hover {
+  background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 15%, var(--color-bg-surface, #fff));
 }
 .mir-clash__modal {
   position: absolute;
