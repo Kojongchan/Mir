@@ -1,4 +1,4 @@
-import { DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
+import { AlwaysStencilFunc, KeepStencilOp, NotEqualStencilFunc, ReplaceStencilOp, DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
 
 /**
  * Per-object display state read by the shaders (second viewer, docs/3D뷰_2차_엔진.md). Every vertex carries its
@@ -277,6 +277,12 @@ export function createGhostMaterial(state: ObjectStateTexture): MeshLambertMater
 
 function buildSurface(state: ObjectStateTexture, transparent: boolean, ghostPass: boolean): MeshLambertMaterial {
   const material = new MeshLambertMaterial({ vertexColors: true, flatShading: true, side: DoubleSide, transparent, depthWrite: !transparent });
+  // Stencil: what the surface pass draws marks 1 (ghosted objects are discarded there, so with a ghost view on that is the
+  // kept A·B); the ghost pass draws only where 0, so a see-through object in front never dims the clash pair.
+  material.stencilWrite = true;
+  material.stencilRef = 1;
+  material.stencilFunc = ghostPass ? NotEqualStencilFunc : AlwaysStencilFunc;
+  material.stencilZPass = ghostPass ? KeepStencilOp : ReplaceStencilOp;
   material.onBeforeCompile = shader => {
     shader.uniforms.objectState = { value: state.texture };
     shader.vertexShader = STATE_VERTEX + shader.vertexShader

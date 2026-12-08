@@ -660,13 +660,27 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const sectionRef = useRef<Section | null>(null);
   /** 단면 상자 안내 전의 상태 줄(파일 이름 등) — 상자를 끄거나 평면으로 바꾸면 되돌린다. */
   const statusBeforeBox = useRef('');
+  const selectionNow = useRef<readonly number[]>([]);
+  useEffect(() => { selectionNow.current = selection; }, [selection]);
   useEffect(() => {
     const viewer = viewerRef.current, prev = sectionRef.current;
     sectionRef.current = section;
     if (section?.mode !== 'box') setStatus(s => (s.startsWith('단면 상자') ? statusBeforeBox.current : s));
     if (!viewer) return;
     if (!section) { viewer.sectionClear(); return; }
-    if (section.mode === 'plane' && (!prev || prev.mode !== 'plane' || prev.axis !== section.axis)) viewer.sectionPlane(section.axis);
+    if (section.mode === 'plane' && !prev && selectionNow.current.length) {
+      // 처음 켤 때 선택한 객체가 있으면 그 가운데를 지나는 평면(구조물 가운데는 화면 밖일 때가 많다).
+      viewer.sectionPlane(section.axis);
+      const ids = expand(selectionNow.current), loading = loadBoxes();
+      void loading?.then(boxes => {
+        const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        for (const id of ids) {
+          if (id * 6 + 5 >= boxes.length || Number.isNaN(boxes[id * 6])) continue;
+          for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], boxes[id * 6 + a]); b[a + 3] = Math.max(b[a + 3], boxes[id * 6 + 3 + a]); }
+        }
+        if (b.every(Number.isFinite) && sectionRef.current?.mode === 'plane') viewer.sectionPlane(sectionRef.current.axis, viewer.sceneBoxOf(b).getCenter(new Vector3()));
+      });
+    } else if (section.mode === 'plane' && (!prev || prev.mode !== 'plane' || prev.axis !== section.axis)) viewer.sectionPlane(section.axis);
     viewer.sectionGizmo(section.gizmo);
   }, [section]);
   useEffect(() => { setSection(null); }, [tree]);

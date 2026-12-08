@@ -21,7 +21,7 @@ export class OutlinePass {
   strength = 0.45;
 
   constructor(samples: number) {
-    this.target = new WebGLRenderTarget(1, 1, { count: 2, samples, depthBuffer: true });
+    this.target = new WebGLRenderTarget(1, 1, { count: 2, samples, depthBuffer: true, stencilBuffer: true });
     // Picture in sRGB (8 bit without banding in the darks), ids as raw bytes.
     this.target.textures[0].colorSpace = SRGBColorSpace;
     this.target.textures[1].colorSpace = NoColorSpace;

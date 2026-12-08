@@ -229,7 +229,7 @@ export class TilesViewer {
     // Edge smoothing keeps thin members (rails, railings) continuous from afar instead of breaking into dashes.
     const device = probeDevice();
     this.renderer = new WebGLRenderer({ canvas, antialias: device.antialias, powerPreference: 'high-performance',
-      logarithmicDepthBuffer: true });
+      logarithmicDepthBuffer: true, stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
     this.detectedTier = device.tier;
     this.samples = device.antialias ? 4 : 0;
     this.outline = new OutlinePass(this.samples);

@@ -381,16 +381,18 @@ export function MirClashPanel(props: MirClashPanelProps) {
         <strong>간섭검토</strong>
         <span className="muted">{rows.length ? `총 ${rows.length} · 미해결 ${openCount}` : ''}</span>
         <span className="spacer" />
-        {view && (
-          <>
-            {CLASH_VIEWS.map(([m, label, title]) => (
-              <button key={m} type="button" className={`btn btn--sm${view === m ? ' btn--primary' : ''}`} onClick={() => onView(m)} title={title}>{label}</button>
-            ))}
-            <button type="button" className="btn btn--sm" onClick={() => onView('clear')} title="간섭 표시 지우기">표시 해제</button>
-          </>
-        )}
         <button type="button" className="ic-only" onClick={onClose} aria-label="간섭검토 닫기">✕</button>
       </div>
+      {view && (
+        <div className="mir-clash__views" role="toolbar" aria-label="간섭 보기">
+          <span className="muted">보기</span>
+          {CLASH_VIEWS.map(([m, label, title]) => (
+            <button key={m} type="button" className={`btn btn--sm${view === m ? ' btn--primary' : ''}`} onClick={() => onView(m)} title={title}>{label}</button>
+          ))}
+          <span className="spacer" />
+          <button type="button" className="btn btn--sm" onClick={() => onView('clear')} title="간섭 표시 지우기">표시 해제</button>
+        </div>
+      )}
       <div className="mir-clash__body">
         <div className="mir-clash__sides">{renderTree('A')}{renderTree('B')}</div>
         <div className="mir-clash__opts">
