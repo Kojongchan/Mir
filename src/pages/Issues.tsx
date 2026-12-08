@@ -1878,7 +1878,8 @@ function statusKeysFor(issues: Issue[]): IssueStatus[] {
 function statusFilterLabel(type: IssueType | 'all', s: IssueStatus): string {
   if (s === 'reviewed' || s === 'fixing') return `${STATUS_LABEL[s]} (간섭)`;
   if (type !== 'all') return statusLabelFor(type, s, STATUS_LABEL[s]);
-  const names = [...new Set(ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])).filter((x) => x !== STATUS_LABEL[s]))];
+  const names = [...new Set([...ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])), statusLabelFor('general', s, STATUS_LABEL[s], true)]
+    .filter((x) => x !== STATUS_LABEL[s]))];
   return names.length ? `${STATUS_LABEL[s]} (${names.join('·')})` : STATUS_LABEL[s];
 }
 
