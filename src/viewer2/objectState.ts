@@ -203,8 +203,9 @@ const SECTION_STYLE = /* glsl */`
     float cutD = cutPlane.w - dot(vClipPosition, cutPlane.xyz);
     // Only faces that cross the plane: a face (nearly) parallel to it — a deck top or a bearing plate at the cut height —
     // has an almost constant distance, and rounding made it flicker between line and no line (red specks).
-    float crossing = smoothstep(0.985, 0.95, abs(dot(normal, cutPlane.xyz)));
-    mirCut = max(mirCut, crossing * (1.0 - smoothstep(0.0, 1.6 * fwidth(cutD), cutD)));
+    // (smoothstep needs edge0 < edge1 — reversed or equal edges are undefined in GLSL and gave noise on some GPUs.)
+    float crossing = 1.0 - smoothstep(0.95, 0.985, abs(dot(normal, cutPlane.xyz)));
+    mirCut = max(mirCut, crossing * (1.0 - smoothstep(0.0, max(1.6 * fwidth(cutD), 1e-6), cutD)));
   }
   outgoingLight = mix(outgoingLight, vec3(0.86, 0.12, 0.12), mirCut);
 #endif
