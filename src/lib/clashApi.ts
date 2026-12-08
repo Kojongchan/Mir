@@ -127,6 +127,28 @@ export async function setClashStatus(clashDbId: string, status: ClashStatus): Pr
   if (error) throw error;
 }
 
+/**
+ * 이슈 → 그 이슈를 만든 간섭 결과(저장된 테스트의 한 행). 이슈와 직접 연결된 행이 먼저, 없으면 같은 두 부재(외부 ID, A·B 순서 무관)를
+ * 가진 가장 최근 테스트의 행. 못 찾으면 null(저장하지 않은 검사에서 등록한 이슈).
+ */
+export async function findClashForIssue(projectId: string, issueId: string | null, ga: string, gb: string): Promise<{ testId: string; clashId: string } | null> {
+  const cols = 'id, test_id, clash_tests!inner(project_id, created_at)';
+  if (issueId) {
+    const { data } = await supabase.from('clashes').select(cols).eq('issue_id', issueId).eq('clash_tests.project_id', projectId).limit(1);
+    const hit = (data ?? [])[0] as { id: string; test_id: string } | undefined;
+    if (hit) return { testId: hit.test_id, clashId: hit.id };
+  }
+  if (!ga || !gb) return null;
+  const { data } = await supabase.from('clashes').select(cols)
+    .eq('clash_tests.project_id', projectId)
+    .or(`and(global_id_a.eq."${ga}",global_id_b.eq."${gb}"),and(global_id_a.eq."${gb}",global_id_b.eq."${ga}")`)
+    .limit(50);
+  const rows = (data ?? []) as unknown as { id: string; test_id: string; clash_tests: { created_at: string } | { created_at: string }[] }[];
+  const at = (r: (typeof rows)[number]) => (Array.isArray(r.clash_tests) ? r.clash_tests[0]?.created_at : r.clash_tests?.created_at) ?? '';
+  rows.sort((x, y) => at(y).localeCompare(at(x)));
+  return rows[0] ? { testId: rows[0].test_id, clashId: rows[0].id } : null;
+}
+
 /** 간섭에 생성된 이슈를 연결. */
 export async function linkClashIssue(clashDbId: string, issueId: string): Promise<void> {
   const { error } = await supabase.from('clashes').update({ issue_id: issueId }).eq('id', clashDbId);

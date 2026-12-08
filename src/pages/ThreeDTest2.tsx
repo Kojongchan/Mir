@@ -96,6 +96,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const focusGlobalId = project ? params.get('focusGlobalId') ?? '' : '';
   // 간섭 이슈의 「위치 보기」: 두 부재(?focusClashA=&focusClashB=).
   const focusClashA = project ? params.get('focusClashA') ?? '' : '', focusClashB = project ? params.get('focusClashB') ?? '' : '';
+  const clashIssue = project ? params.get('clashIssue') : null;
+  const clashFocus = useMemo(() => (focusClashA && focusClashB ? { issueId: clashIssue, a: focusClashA, b: focusClashB } : null), [focusClashA, focusClashB, clashIssue]);
   const [clashOpen, setClashOpen] = useState(project && purpose === 'clash');
   // 간섭 결과 보기: A 초록·B 빨강, ghost = 나머지 반투명(아니면 그대로 표시).
   const [clashView, setClashView] = useState<{ a: number; b: number; mode: ClashViewMode } | null>(null);
@@ -610,15 +612,6 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setSelection([id]); setRevealDb(id);
     void zoomTo([id]);
   }, [focusGlobalId, anchors, zoomTo]);
-  useEffect(() => {
-    const key = `${focusClashA}|${focusClashB}`;
-    if (!focusClashA || focusedLink.current === key) return;
-    const ids = [anchors.get(focusClashA), anchors.get(focusClashB)].filter((x): x is number => x !== undefined);
-    if (!ids.length) return;
-    focusedLink.current = key;
-    setSelection(ids); setRevealDb(ids[ids.length - 1]);
-    void zoomTo(ids);
-  }, [focusClashA, focusClashB, anchors, zoomTo]);
   // A viewpoint saved in this engine (협업·이슈 「3D에서 열기」) is the start view of the designated model (above).
 
   /** The view now (camera + snapshot) saved as a viewpoint of the issue — best effort, like the Autodesk viewer. */
@@ -737,6 +730,16 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setClashView(v => ({ a, b, mode: v ? v.mode : 'ghost' }));
     void zoomTo([a, b]);
   }, [zoomTo]);
+  useEffect(() => {
+    const key = `${focusClashA}|${focusClashB}`;
+    if (!focusClashA || focusedLink.current === key) return;
+    const ids = [anchors.get(focusClashA), anchors.get(focusClashB)].filter((x): x is number => x !== undefined);
+    if (!ids.length) return;
+    focusedLink.current = key;
+    // 두 부재를 간섭 보기로(A 초록·B 빨강, 나머지 반투명). 간섭 창은 그 이슈를 만든 결과·항목을 찾아 연다(focus).
+    if (ids.length === 2) showClash(ids[0], ids[1]);
+    else { setSelection(ids); setRevealDb(ids[ids.length - 1]); void zoomTo(ids); }
+  }, [focusClashA, focusClashB, anchors, zoomTo, showClash]);
   /** 보고서용: 한 건을 비추고(바로, 애니메이션 없이) 타일이 다 들어온 뒤 한 장. */
   const captureClash = useCallback(async (a: number, b: number): Promise<string | null> => {
     const viewer = viewerRef.current;
@@ -1100,7 +1103,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {levelsOpen && tree && <MirLevelPanel load={index.levels} onPick={v => void isolateLevel(v)} onShowAll={showAll} onClose={() => setLevelsOpen(false)} />}
           {markupImage && <MirMarkupEditor image={markupImage} fileName={`${(modelName || '3D').replace(/\.[^.]+$/, '')}_마크업.png`} onClose={() => setMarkupImage(null)} />}
           {project && clashOpen && tree && (
-            <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} urls={() => urlsRef.current} boxes={loadBoxes}
+            <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} focus={clashFocus} urls={() => urlsRef.current} boxes={loadBoxes}
               externalOf={index.externalOf} findExternal={index.findExternal} onShow={showClash} snapshot={snapshotUrl}
               view={clashView ? clashView.mode : null}
               onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, mode }))}
@@ -1112,18 +1115,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             {measuring && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="측정">
                 <strong>측정</strong>
-                {(['distance', 'angle', 'area'] as const).map(k => (
-                  <button key={k} type="button" className={`btn btn--sm${measureKind === k ? ' btn--primary' : ''}`}
-                    onClick={() => { setMeasureKind(k); setMeasurePts([]); }}>{k === 'distance' ? '거리' : k === 'angle' ? '각도' : '면적'}</button>
-                ))}
-                <span className="threed-test2__sep" aria-hidden />
+                <span className="mir-seg">
+                  {(['distance', 'angle', 'area'] as const).map(k => (
+                    <button key={k} type="button" className={`btn btn--sm${measureKind === k ? ' btn--primary' : ''}`} aria-pressed={measureKind === k}
+                      onClick={() => { setMeasureKind(k); setMeasurePts([]); }}>{k === 'distance' ? '거리' : k === 'angle' ? '각도' : '면적'}</button>
+                  ))}
+                </span>
                 <button type="button" className={`btn btn--sm${snapOn ? ' btn--primary' : ''}`} onClick={() => setSnapOn(v => !v)}
                   title="스냅: 가까운 꼭짓점(□)·모서리 선(◇)에 붙습니다. 끄면 누른 면 위의 점 그대로">스냅 {snapOn ? '켬' : '끔'}</button>
-                {measureKind === 'distance' && (['free', 'h', 'v'] as const).map(a => (
+                {measureKind === 'distance' && <span className="mir-seg">{(['free', 'h', 'v'] as const).map(a => (
                   <button key={a} type="button" className={`btn btn--sm${measureAxis === a ? ' btn--primary' : ''}`} onClick={() => { setMeasureAxis(a); setMeasurePts([]); }}
                     title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 누른 쪽으로 수평으로 나아가 처음 닿는 객체까지(닿지 않으면 누른 점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 닿는 객체·지형까지(닿지 않으면 누른 점까지의 높이차)'}>
                     {a === 'free' ? '자유' : a === 'h' ? '수평' : '수직'}</button>
-                ))}
+                ))}</span>}
                 <span className="muted">{measureKind === 'distance' ? (measurePts.length ? '끝점을 클릭' : '시작점을 클릭')
                   : measureKind === 'angle' ? ['첫 점을 클릭', '꼭짓점을 클릭', '끝점을 클릭'][measurePts.length] ?? ''
                     : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 누르거나 「닫기」'} · 측정 {measures.length}개</span>
@@ -1143,28 +1147,32 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             {section && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="단면">
                 <strong>단면</strong>
+                <span className="mir-seg">
                 <button type="button" className={`btn btn--sm${section.mode === 'plane' ? ' btn--primary' : ''}`}
                   onClick={() => { viewerRef.current?.sectionPlane(section.axis); setSection({ ...section, mode: 'plane', gizmo: section.gizmo === 'scale' ? 'translate' : section.gizmo }); }}
                   title="평면 하나로 자르기">평면</button>
                 <button type="button" className={`btn btn--sm${section.mode === 'box' ? ' btn--primary' : ''}`} onClick={() => void sectionBoxFit()}
                   title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '모델 전체 크기의 상자 — 손잡이로 줄여 원하는 부분만 남기기'}>
                   {selection.length ? '상자(선택)' : '상자(전체)'}</button>
-                <span className="threed-test2__sep" />
+                </span>
                 {section.mode === 'plane' && (
                   <>
-                    {(['X축', 'Y축', '높이'] as const).map((label, a) => (
-                      <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
-                        onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
-                    ))}
+                    <span className="mir-seg">
+                      {(['X축', 'Y축', '높이'] as const).map((label, a) => (
+                        <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
+                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
+                      ))}
+                    </span>
                     <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.sectionFlip()} title="잘라 내는 쪽 바꾸기">뒤집기</button>
-                    <span className="threed-test2__sep" />
                   </>
                 )}
+                <span className="mir-seg" title="손잡이 종류">
                 {([['translate', '이동'], ['rotate', '회전'], ...(section.mode === 'box' ? [['scale', '크기']] : [])] as ['translate' | 'rotate' | 'scale', string][]).map(([g, label]) => (
                   <button key={g} type="button" className={`btn btn--sm${section.gizmo === g ? ' btn--primary' : ''}`}
                     onClick={() => setSection({ ...section, gizmo: section.gizmo === g ? null : g })}
                     title={`손잡이: ${label} (화살표·고리·상자를 끌기, 다시 누르면 손잡이 숨김)`}>{label}</button>
                 ))}
+                </span>
                 <button type="button" className="btn btn--sm" onClick={() => setSection(null)}>끄기</button>
               </div>
             )}

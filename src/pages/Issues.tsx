@@ -831,7 +831,7 @@ function PinBoard({
                 onClick={() =>
                   navigate(
                     it.global_id_b
-                      ? `/project/${projectId}/clash?focusClashA=${encodeURIComponent(it.global_id!)}&focusClashB=${encodeURIComponent(it.global_id_b)}`
+                      ? `/project/${projectId}/clash?focusClashA=${encodeURIComponent(it.global_id!)}&focusClashB=${encodeURIComponent(it.global_id_b)}&clashIssue=${it.id}`
                       : `/project/${projectId}/model?focusGlobalId=${encodeURIComponent(it.global_id!)}`,
                   )
                 }
@@ -1292,7 +1292,7 @@ function IssueDetail({
                   onClick={() =>
                     navigate(
                       issue.global_id_b
-                        ? `/project/${issue.project_id}/clash?focusClashA=${encodeURIComponent(issue.global_id!)}&focusClashB=${encodeURIComponent(issue.global_id_b)}`
+                        ? `/project/${issue.project_id}/clash?focusClashA=${encodeURIComponent(issue.global_id!)}&focusClashB=${encodeURIComponent(issue.global_id_b)}&clashIssue=${issue.id}`
                         : `/project/${issue.project_id}/model?focusGlobalId=${encodeURIComponent(issue.global_id!)}`,
                     )
                   }

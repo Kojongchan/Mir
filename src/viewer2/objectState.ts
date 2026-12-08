@@ -190,7 +190,7 @@ const APPLY_DEPTH_ORDER = (id: string, view: string) => /* glsl */`
 /**
  * 단면 표현 (Navisworks 단면처럼): with a section on (renderer clipping planes), every surface gets a red line where it
  * meets a cutting plane (the fragment's distance to the plane under 1.6 pixels — the section's outline on every cut
- * object, at a constant width whatever the distance), and the inside of a cut solid — its back faces, seen through the
+ * object, at a constant width whatever the distance; faces parallel to the plane draw none), and the inside of a cut solid — its back faces, seen through the
  * cut — is drawn in the object's own colour without shading, so a cut reads as the object's section instead of dark
  * brown insides.
  */
@@ -201,7 +201,10 @@ const SECTION_STYLE = /* glsl */`
   for (int i = 0; i < UNION_CLIPPING_PLANES; i++) {
     vec4 cutPlane = clippingPlanes[i];
     float cutD = cutPlane.w - dot(vClipPosition, cutPlane.xyz);
-    mirCut = max(mirCut, 1.0 - smoothstep(0.0, 1.6 * fwidth(cutD), cutD));
+    // Only faces that cross the plane: a face (nearly) parallel to it — a deck top or a bearing plate at the cut height —
+    // has an almost constant distance, and rounding made it flicker between line and no line (red specks).
+    float crossing = smoothstep(0.985, 0.95, abs(dot(normal, cutPlane.xyz)));
+    mirCut = max(mirCut, crossing * (1.0 - smoothstep(0.0, 1.6 * fwidth(cutD), cutD)));
   }
   outgoingLight = mix(outgoingLight, vec3(0.86, 0.12, 0.12), mirCut);
 #endif
