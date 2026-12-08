@@ -1878,7 +1878,9 @@ function statusKeysFor(issues: Issue[]): IssueStatus[] {
 function statusFilterLabel(type: IssueType | 'all', s: IssueStatus): string {
   if (s === 'reviewed' || s === 'fixing') return `${STATUS_LABEL[s]} (간섭)`;
   if (type !== 'all') return statusLabelFor(type, s, STATUS_LABEL[s]);
-  const names = [...new Set([...ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])), statusLabelFor('general', s, STATUS_LABEL[s], true)]
+  // 간섭 흐름 이름은 그 흐름에 있는 상태에만(종료는 간섭 흐름에 없음 — 「종료(…·완료)」로 보이던 것).
+  const clashName = CLASH_FLOW.includes(s) ? [statusLabelFor('general', s, STATUS_LABEL[s], true)] : [];
+  const names = [...new Set([...ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])), ...clashName]
     .filter((x) => x !== STATUS_LABEL[s]))];
   return names.length ? `${STATUS_LABEL[s]} (${names.join('·')})` : STATUS_LABEL[s];
 }
