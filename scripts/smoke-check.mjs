@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global document, HTMLInputElement, Event -- page.evaluate / waitForFunction 안의 콜백은 브라우저에서 돈다 */
+/* global document, HTMLInputElement -- page.evaluate / waitForFunction 안의 콜백은 브라우저에서 돈다 */
 // =====================================================================
 // MIR_VDC — 배포 화면 자동 점검(스모크 테스트).
 //
