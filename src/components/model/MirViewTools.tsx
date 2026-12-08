@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 import { MarkupOverlay, type MarkupTool } from '../MarkupOverlay';
-import { REDLINE_COLORS, bakeMarkup, type MarkupShape, type RedlineColor } from '../../lib/viewpoints';
+import {
+  REDLINE_COLORS, addMirViewpoint, bakeMarkup, deleteViewpoint, getMirHome, listMirViewpoints, renameMirViewpoint, setMirHome,
+  type MarkupShape, type MirView, type MirViewScope, type MirViewpoint, type RedlineColor,
+} from '../../lib/viewpoints';
 
 // =====================================================================
 // 통합모델(3D) 자체 엔진 도구 — 기존 Autodesk 뷰어의 홈뷰·관측점·측정·마크업을 옮긴 것.
-// 홈뷰·관측점은 기존 뷰어처럼 이 브라우저에 현장별로 저장한다(시점 = 카메라 위치·바라보는 점).
+// 홈뷰·관측점은 현장 공유(DB, 0045 — 실무자 이상 저장, 구성원 모두 보기). 예전에 이 브라우저에만 저장한 것은
+// 창에서 「현장 공유로 올리기」로 옮긴다.
 // =====================================================================
 
-export type MirView = { position: [number, number, number]; target: [number, number, number] };
-type Viewpoint = { id: string; name: string; view: MirView; thumbnail: string | null; created_at: string };
+export type { MirView } from '../../lib/viewpoints';
+type LocalViewpoint = { id: string; name: string; view: MirView; thumbnail: string | null; created_at: string };
 
-const HOME_KEY = (projectId: string) => `mir.own.homeview.${projectId}`;
-const VP_KEY = (projectId: string) => `mir.own.viewpoints.${projectId}`;
+const HOME_KEY = (key: string) => `mir.own.homeview.${key}`;
+const VP_KEY = (key: string) => `mir.own.viewpoints.${key}`;
 const read = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) as T : fallback; } catch { return fallback; } };
 const write = (key: string, value: unknown) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
 
-export const loadHomeView = (projectId: string): MirView | null => read<MirView | null>(HOME_KEY(projectId), null);
+/** 화면을 열 때의 시작 시점: 현장 공유 홈뷰 → 없으면 예전에 이 브라우저에 저장한 홈뷰. */
+export async function loadHomeView(projectId: string, scope: MirViewScope): Promise<MirView | null> {
+  const shared = await getMirHome(projectId, scope).catch(() => null);
+  return shared ?? read<MirView | null>(HOME_KEY(`${projectId}:${scope}`), null);
+}
 
 async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
   try {
@@ -25,51 +33,121 @@ async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
   } catch { return null; }
 }
 
-/** 홈뷰(이 모델을 열면 처음 보이는 시점)와 관측점(이름 붙인 시점) 창. */
-export function MirViewpointPanel({ viewer, projectId, onClose, onStatus }: {
-  viewer: TilesViewer; projectId: string; onClose: () => void; onStatus: (text: string) => void;
+/** 홈뷰(이 화면을 열면 처음 보이는 시점)와 관측점(이름 붙인 시점) 창 — 현장 공유. */
+export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorName, onClose, onStatus }: {
+  viewer: TilesViewer; projectId: string; scope: MirViewScope; canEdit: boolean; authorName: string | null;
+  onClose: () => void; onStatus: (text: string) => void;
 }) {
-  const [list, setList] = useState<Viewpoint[]>(() => read<Viewpoint[]>(VP_KEY(projectId), []));
-  const [hasHome, setHasHome] = useState(() => !!loadHomeView(projectId));
+  const localKey = `${projectId}:${scope}`;
+  const [list, setList] = useState<MirViewpoint[] | null>(null);
+  const [local, setLocal] = useState<LocalViewpoint[]>(() => read<LocalViewpoint[]>(VP_KEY(localKey), []));
+  const [home, setHome] = useState<MirView | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const save = (next: Viewpoint[]) => { if (write(VP_KEY(projectId), next)) setList(next); else onStatus('이 브라우저 저장 공간이 부족해 관측점을 저장하지 못했습니다.'); };
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const [l, h] = await Promise.all([listMirViewpoints(projectId, scope), getMirHome(projectId, scope)]);
+      setList(l); setHome(h);
+    } catch (e) { setList([]); onStatus(`관측점을 불러오지 못했습니다: ${(e as Error).message}`); }
+  }, [projectId, scope, onStatus]);
+  useEffect(() => { void reload(); }, [reload]);
 
   const add = async () => {
-    if (busy) return;
+    if (busy || !canEdit) return;
     setBusy(true);
-    const view = viewer.getView();
-    const item: Viewpoint = { id: `vp_${Date.now().toString(36)}`, name: name.trim() || `관측점 ${list.length + 1}`, view, thumbnail: await thumbnailOf(viewer), created_at: new Date().toISOString() };
-    save([item, ...list]);
-    setName('');
+    try {
+      const vp = await addMirViewpoint({ projectId, scope, name: name.trim() || `관측점 ${(list?.length ?? 0) + 1}`, view: viewer.getView(), thumbnail: await thumbnailOf(viewer), authorName });
+      setList(l => [vp, ...(l ?? [])]);
+      setName('');
+    } catch (e) { onStatus(`관측점 저장 실패: ${(e as Error).message}`); }
     setBusy(false);
   };
+  const remove = async (vp: MirViewpoint) => {
+    if (!window.confirm(`관측점 「${vp.name}」을 지울까요? 현장의 모두에게서 사라집니다.`)) return;
+    try { await deleteViewpoint(vp.id); setList(l => (l ?? []).filter(x => x.id !== vp.id)); }
+    catch (e) { onStatus(`삭제 실패: ${(e as Error).message}`); }
+  };
+  const rename = async () => {
+    if (!editing) return;
+    const next = editing.name.trim();
+    setEditing(null);
+    if (!next) return;
+    try { await renameMirViewpoint(editing.id, next); setList(l => (l ?? []).map(x => (x.id === editing.id ? { ...x, name: next } : x))); }
+    catch (e) { onStatus(`이름 바꾸기 실패: ${(e as Error).message}`); }
+  };
+  const saveHome = async (view: MirView | null) => {
+    try {
+      await setMirHome(projectId, scope, view, authorName);
+      setHome(view);
+      write(HOME_KEY(localKey), null); // 예전 이 브라우저 홈뷰는 공유 홈뷰로 대체
+      onStatus(view ? '지금 시점을 현장 홈뷰로 저장했습니다. 이 화면을 여는 모두가 이 시점에서 시작합니다.' : '홈뷰를 지웠습니다(처음엔 현장 전체).');
+    } catch (e) { onStatus(`홈뷰 저장 실패: ${(e as Error).message}`); }
+  };
+  /** 예전에 이 브라우저에만 저장한 관측점을 현장 공유로 옮긴다. */
+  const uploadLocal = async () => {
+    if (busy || !canEdit || !local.length) return;
+    setBusy(true);
+    const left: LocalViewpoint[] = [];
+    for (const vp of [...local].reverse()) {
+      try { await addMirViewpoint({ projectId, scope, name: vp.name, view: vp.view, thumbnail: vp.thumbnail, authorName }); }
+      catch { left.unshift(vp); }
+    }
+    write(VP_KEY(localKey), left.length ? left : null);
+    setLocal(left);
+    await reload();
+    onStatus(left.length ? `${local.length - left.length}개를 올렸고 ${left.length}개는 실패했습니다.` : `이 브라우저의 관측점 ${local.length}개를 현장 공유로 올렸습니다.`);
+    setBusy(false);
+  };
+
   return (
     <aside className="mir-vp" aria-label="홈뷰·관측점">
       <div className="threed-test__panel-h">
         <strong>홈뷰·관측점</strong>
+        <span className="muted mir-vp__shared">현장 공유</span>
         <div className="spacer" />
         <button type="button" className="ic-only" onClick={onClose} aria-label="닫기">✕</button>
       </div>
       <div className="mir-vp__body">
         <div className="mir-vp__home">
-          <button type="button" className="btn btn--sm" onClick={() => { const h = loadHomeView(projectId); if (h) viewer.setView(h); else viewer.frameAll(); }}>홈뷰로</button>
-          <button type="button" className="btn btn--sm" onClick={() => { write(HOME_KEY(projectId), viewer.getView()); setHasHome(true); onStatus('지금 시점을 홈뷰로 저장했습니다. 이 모델을 열면 이 시점에서 시작합니다.'); }}>지금 시점을 홈뷰로</button>
-          {hasHome && <button type="button" className="btn btn--sm" onClick={() => { write(HOME_KEY(projectId), null); setHasHome(false); onStatus('홈뷰를 지웠습니다(처음엔 현장 전체).'); }}>홈뷰 초기화</button>}
+          <button type="button" className="btn btn--sm" onClick={() => { if (home) viewer.setView(home); else viewer.frameAll(); }}>홈뷰로</button>
+          {canEdit && <button type="button" className="btn btn--sm" onClick={() => void saveHome(viewer.getView())}>지금 시점을 홈뷰로</button>}
+          {canEdit && home && <button type="button" className="btn btn--sm" onClick={() => void saveHome(null)}>홈뷰 초기화</button>}
         </div>
-        <div className="mir-vp__add">
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="관측점 이름 (예: P12 교각 하부)" onKeyDown={e => { if (e.key === 'Enter') void add(); }} />
-          <button type="button" className="btn btn--sm btn--primary" onClick={() => void add()} disabled={busy}>지금 시점 추가</button>
-        </div>
-        {list.length === 0 && <p className="muted mir-vp__empty">저장한 관측점이 없습니다. 이 브라우저에만 저장됩니다.</p>}
+        {canEdit ? (
+          <div className="mir-vp__add">
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="관측점 이름 (예: P12 교각 하부)" onKeyDown={e => { if (e.key === 'Enter') void add(); }} />
+            <button type="button" className="btn btn--sm btn--primary" onClick={() => void add()} disabled={busy}>지금 시점 추가</button>
+          </div>
+        ) : <p className="muted mir-vp__empty">관측점 저장·홈뷰 지정은 실무자 이상이 할 수 있습니다. 저장된 관측점은 눌러서 이동하세요.</p>}
+        {canEdit && local.length > 0 && (
+          <div className="mir-vp__local">
+            <span>이 브라우저에만 있는 관측점 {local.length}개</span>
+            <button type="button" className="btn btn--sm" onClick={() => void uploadLocal()} disabled={busy}>현장 공유로 올리기</button>
+          </div>
+        )}
+        {list === null ? <p className="muted mir-vp__empty">불러오는 중…</p>
+          : list.length === 0 && <p className="muted mir-vp__empty">저장한 관측점이 없습니다. 저장하면 현장의 모두가 함께 씁니다.</p>}
         <ul className="mir-vp__list">
-          {list.map(vp => (
+          {(list ?? []).map(vp => (
             <li key={vp.id}>
-              <button type="button" className="mir-vp__item" onClick={() => viewer.setView(vp.view)} title={`${vp.name}로 이동`}>
-                {vp.thumbnail ? <img src={vp.thumbnail} alt="" /> : <span className="mir-vp__noimg" />}
-                <span className="mir-vp__name">{vp.name}</span>
-              </button>
-              <button type="button" className="ic-only" onClick={() => save(list.filter(x => x.id !== vp.id))} aria-label={`${vp.name} 삭제`}>✕</button>
+              {editing?.id === vp.id ? (
+                <input className="mir-vp__rename" autoFocus value={editing.name} aria-label="관측점 이름"
+                  onChange={e => setEditing({ id: vp.id, name: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Enter') void rename(); if (e.key === 'Escape') setEditing(null); }}
+                  onBlur={() => void rename()} />
+              ) : (
+                <button type="button" className="mir-vp__item" onClick={() => viewer.setView(vp.view)}
+                  title={`${vp.name}로 이동${vp.author_name ? ` · ${vp.author_name}` : ''} · ${new Date(vp.created_at).toLocaleDateString('ko-KR')}`}>
+                  {vp.thumbnail ? <img src={vp.thumbnail} alt="" /> : <span className="mir-vp__noimg" />}
+                  <span className="mir-vp__name">{vp.name}{vp.author_name && <small className="muted"> · {vp.author_name}</small>}</span>
+                </button>
+              )}
+              {canEdit && editing?.id !== vp.id && <>
+                <button type="button" className="ic-only" onClick={() => setEditing({ id: vp.id, name: vp.name })} aria-label={`${vp.name} 이름 바꾸기`} title="이름 바꾸기">✎</button>
+                <button type="button" className="ic-only" onClick={() => void remove(vp)} aria-label={`${vp.name} 삭제`} title="삭제">✕</button>
+              </>}
             </li>
           ))}
         </ul>

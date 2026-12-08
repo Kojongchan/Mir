@@ -8389,6 +8389,26 @@ textarea.input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mir-vp__shared {
+  margin-left: 6px;
+  font-size: 11px;
+}
+.mir-vp__local {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: var(--color-warning-soft, rgba(217, 119, 6, 0.1));
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  border-radius: 6px;
+}
+.mir-vp__rename {
+  flex: 1;
+  min-width: 0;
+}
 
 /* 거리 측정 표시 */
 .mir-measure {

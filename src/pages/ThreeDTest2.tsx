@@ -503,6 +503,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!project || initError) return;
     let cancelled = false;
     void (async () => {
+      // 현장 공유 홈뷰는 ACC 지정 조회와 함께 받아 둔다(열 때 시작 시점).
+      const homeP = linkedViewRef.current ? Promise.resolve(null) : loadHomeView(projectId, purpose);
       const acc = await getProjectAcc(projectId);
       if (cancelled) return;
       const clash = purpose === 'clash';
@@ -522,7 +524,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         : Promise.resolve(pinnedOnly);
       const file: PickedAccFile = { accProjectId: acc.acc_project_id, accItemId: pinnedItem ?? '', accUrn: null,
         name: pinnedName || (clash ? '간섭 모델' : '통합모델'), size: null, folderId: null, folderIds: [], folderNames: [] };
-      startViewRef.current = linkedViewRef.current ?? loadHomeView(`${projectId}:${purpose}`);
+      startViewRef.current = linkedViewRef.current ?? await homeP;
+      if (cancelled) return;
       linkedViewRef.current = null;
       const guess = last || pinnedUrn;
       let opened: string | null = (await openModel({ ...file, accUrn: guess }, true)) ? guess : null;
@@ -1099,7 +1102,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             <MirMeasureLayer viewer={viewerRef.current} measures={measures} pending={measurePts.map(x => x.p)} kind={measureKind} hover={measuring ? measureHover : null} />
           )}
           {project && vpOpen && viewerRef.current && (
-            <MirViewpointPanel viewer={viewerRef.current} projectId={`${projectId}:${purpose}`} onClose={() => setVpOpen(false)} onStatus={setStatus} />
+            <MirViewpointPanel viewer={viewerRef.current} projectId={projectId} scope={purpose} canEdit={canEdit} authorName={authorName} onClose={() => setVpOpen(false)} onStatus={setStatus} />
           )}
           {zoomBox && (
             <div className="mir-zoombox" aria-label="영역 줌: 확대할 부분을 끌어서 그리세요"
