@@ -4,15 +4,16 @@ import { errMessage, readApiJson } from '../lib/errors';
 import { ModelTree, type TreeData } from './ModelTree';
 import type { ObjectProps } from '../components/model/PropertyPanel';
 import { openPropsCache, propsCacheOf, propsKey } from './propsCache';
+import type { QtyColumns } from './PropSearchIndex';
 
 /** Model index from the cache state (`meta`): tree URL and property shards (scripts/build-meta-index.mjs). */
 export type MetaInfo = { tree: string; shardSize: number; shardCount: number; objects?: number; alias?: string };
 type Pending = {
-  type: 'search' | 'external' | 'levels' | 'level' | 'lookup'; query: string; ids?: string[]; key: string; onProgress: (done: number, total: number) => void;
+  type: 'search' | 'external' | 'levels' | 'level' | 'lookup' | 'quantities'; query: string; ids?: string[]; key: string; onProgress: (done: number, total: number) => void;
   resolve: (answer: Answer) => void; reject: (e: Error) => void;
 };
 type Shard = Record<string, ObjectProps>;
-type Answer = { ids?: number[]; found?: Record<string, number>; levels?: { value: string; count: number }[]; lookup?: Record<string, number[]> };
+type Answer = { ids?: number[]; found?: Record<string, number>; levels?: { value: string; count: number }[]; lookup?: Record<string, number[]>; quantities?: QtyColumns };
 type MetaState = {
   urn: string; shardSize: number; shardCount: number; cacheName: string | null;
   /** Parsed shards in memory (the most recent PARSED_KEPT), and shards known to be in the browser cache. */
@@ -150,7 +151,7 @@ export function useModelIndex() {
           return;
         }
         state.pending.delete(msg.seq!);
-        if (msg.type === 'result') p.resolve({ ids: msg.ids, found: msg.found, levels: msg.levels, lookup: msg.lookup });
+        if (msg.type === 'result') p.resolve({ ids: msg.ids, found: msg.found, levels: msg.levels, lookup: msg.lookup, quantities: msg.quantities });
         else p.reject(new Error(msg.message ?? '검색 실패'));
       };
       worker.onerror = e => {
@@ -202,8 +203,16 @@ export function useModelIndex() {
     return (await ask(meta, 'lookup', '', entries, onProgress)).lookup ?? {};
   }, [ask]);
 
+  /** 물량(QTO): 요소 객체의 분류·구조물·공종·부위·재료·체적·면적·길이(모든 속성 조각을 작업자에서 한 번 읽음). */
+  const quantities = useCallback(async (onProgress: (done: number, total: number) => void = () => {}): Promise<QtyColumns | null> => {
+    const meta = metaRef.current;
+    if (!meta) return null;
+    const q = (await ask(meta, 'quantities', '', undefined, onProgress)).quantities ?? null;
+    return metaRef.current === meta ? q : null;
+  }, [ask]);
+
   /** The external id of one object (from its property shard), or null. */
   const externalOf = useCallback(async (dbId: number): Promise<string | null> => (await loadProps(dbId))?.x ?? null, [loadProps]);
 
-  return { tree, note, open, reset, loadProps, searchValues, lookupValues, prefetch, findExternal, externalOf, levels, levelObjects };
+  return { tree, note, open, reset, loadProps, searchValues, lookupValues, prefetch, findExternal, externalOf, levels, levelObjects, quantities };
 }

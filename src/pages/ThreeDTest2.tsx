@@ -29,7 +29,9 @@ import { readSignedTiles, saveSignedTiles, type SignedTiles } from '../viewer2/s
 import { Sim45dDock } from '../components/sim45d/Sim45dDock';
 import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
 import { useSim45d } from '../components/sim45d/useSim45d';
-import { fourDState } from '../lib/sim45d/timeline';
+import { fourDState, phaseAt } from '../lib/sim45d/timeline';
+import { BillingExport } from '../components/sim45d/BillingExport';
+import type { ModelQtySource } from '../components/sim45d/ModelQty';
 import { linkEntries, resolveLinks } from '../lib/sim45d/viewerLinks';
 
 const authHeaders = async () => {
@@ -322,7 +324,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     out.set([22, 163, 74, 255], clashView.a * 4); // A 초록
     out.set([220, 38, 38, 255], clashView.b * 4); // B 빨강
     return out;
-  }, [painted, clashView]);
+  }, [painted, clashView, fourD]);
   useEffect(() => { viewerRef.current?.setPaint(paintWithClash); }, [paintWithClash]);
   useEffect(() => { viewerRef.current?.setGhost(clashView && clashView.mode !== 'all' ? [clashView.a, clashView.b] : null, clashView && clashView.mode !== 'all' ? clashView.mode : 'ghost'); }, [clashView]);
   useEffect(() => { setClashView(null); setExplode(null); setMinimap(null); setLevelsOpen(false); }, [tree]);
@@ -370,6 +372,37 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       else setStatus('선택한 객체의 위치 정보가 없습니다.');
     } catch (e) { boxesRef.current = null; setStatus(`위치 정보를 불러오지 못했습니다: ${errMessage(e)}`); }
   }, [expand, loadBoxes]);
+  // 물량 탭(모델 물량): 이 모델 속성의 체적·면적·길이 + 3D 선택 + 객체의 기준일 상태(4D 연결 객체만).
+  const qtySeq = useRef(0);
+  const qtyKey = useMemo(() => (tree ? `${modelName}#${++qtySeq.current}` : null), [tree]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { quantities: loadQuantities } = index;
+  const { actsByCode: simActsByCode } = sim45;
+  const monthBounds = useMemo(() => {
+    const d = new Date(simTime);
+    return { start: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), end: new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime(), label: `${d.getMonth() + 1}월` };
+  }, [simTime]);
+  const phaseOf = useCallback((id: number) => {
+    const codes = activitiesOf.get(id);
+    if (!codes) return null;
+    const a = simActsByCode.get(codes[0]);
+    return a ? phaseAt(a, simTime) : null;
+  }, [activitiesOf, simActsByCode, simTime]);
+  const inMonth = useCallback((id: number) => {
+    const codes = activitiesOf.get(id);
+    const a = codes ? simActsByCode.get(codes[0]) : undefined;
+    return !!a && a.end >= monthBounds.start && a.end <= monthBounds.end;
+  }, [activitiesOf, simActsByCode, monthBounds]);
+  const qtySource = useMemo<ModelQtySource>(() => ({
+    modelKey: qtyKey,
+    load: onProgress => loadQuantities(onProgress),
+    selection: selected,
+    onSelect: ids => { setSelection(ids); if (ids.length) { setRevealDb(ids[ids.length - 1]); void zoomTo(ids); } },
+    phaseOf: activitiesOf.size ? phaseOf : undefined,
+    inMonth: activitiesOf.size ? inMonth : undefined,
+    dayLabel: new Date(simTime).toLocaleDateString('ko-KR'),
+    monthLabel: monthBounds.label,
+  }), [qtyKey, loadQuantities, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
+  const [billingOpen, setBillingOpen] = useState(false);
 
   // Click (not drag) selects the object under the pointer — or, choosing where a walk starts, puts the person there;
   // double-click flies toward the clicked point.
@@ -1390,7 +1423,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           )}
         </div>
         {/* 공정·공사비: 3D 아래 도크(3D 영역이 줄어듦 — 패널·성능 표시는 3D 영역 안에 남음). */}
-        {sim && <Sim45dDock sim={sim45} objectCount={selection.length} onSelectActivity={selectActivity} />}
+        {sim && <Sim45dDock sim={sim45} objectCount={selection.length} onSelectActivity={selectActivity} qtySource={qtySource}
+          onBilling={canEdit ? () => setBillingOpen(true) : undefined} />}
+        {sim && billingOpen && sim45.schedule && (
+          <BillingExport projectId={projectId} schedule={sim45.schedule} cost={sim45.cost} time={simTime} onClose={() => setBillingOpen(false)} />
+        )}
       </div>
       {pickerOpen && (
         <AccFilePicker projectId={projectId} canEdit={canEdit} title="3D 모델 열기" actionLabel="열기" accept={isAccModel}

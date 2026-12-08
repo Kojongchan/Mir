@@ -7,6 +7,7 @@ import { ProgressChart, fmtDay, won } from './ProgressChart';
 import { PLAY_SPEED_LABEL, type PlaySpeed, type Sim45d } from './useSim45d';
 import { DAY, progressAt } from '../../lib/sim45d/timeline';
 import { QTY_CLASS_LABEL, QTY_TOLERANCE, qtyVariance, type BoqLine, type QtyRow } from '../../lib/sim45d/types';
+import { ModelQty, type ModelQtySource } from './ModelQty';
 
 /**
  * 공정·공사비(4D/5D) 하단 도크 — 3D 아래에 붙는 탭 패널(Navisworks TimeLiner·SYNCHRO 의 하단 간트 배치).
@@ -29,8 +30,12 @@ const stored = <T,>(key: string, fallback: T, ok: (v: string) => boolean, map: (
 };
 const remember = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* 비공개 창 */ } };
 
-export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity }: {
+export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtySource, onBilling }: {
   sim: Sim45d;
+  /** 물량 탭 「모델 물량」: 열린 3D 모델의 속성 물량(페이지가 넘김). */
+  qtySource?: ModelQtySource;
+  /** 차트 탭 「기성·공정현황으로 보내기」(공사비가 있을 때). */
+  onBilling?: () => void;
   /** 다른 XER 을 잠깐 여는 버튼(없으면 안 보임 — 공정·공사비 8단계는 확정 공정표만). */
   onOpenXer?: () => void;
   /** 3D 에서 선택한 객체 수(연결 현황 안내용). */
@@ -122,7 +127,9 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity }: {
 
       {!collapsed && (
         <div className="sim-dock__body" role="tabpanel">
-          {!s || !range ? (
+          {tab === 'qty' ? (
+            <QtyTab rows={sim.qty} source={qtySource} />
+          ) : !s || !range ? (
             <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
               desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
                 연결된 객체가 기준일에 맞춰 3D 에서 칠해집니다. 확정 공정표가 없으면 4단계에서 안을 채택하거나 5단계에 P6 를 올리세요.
@@ -132,13 +139,19 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity }: {
             <ScheduleGantt schedule={s} acts={sim.actsByCode} range={range} time={sim.time} onTime={sim.setTime}
               selected={sim.selected} onSelect={onSelectActivity ?? sim.selectActivity} linkCount={linkCount} cost={sim.cost} />
           ) : tab === 'chart' ? (
-            <ProgressChart acts={sim.acts} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
+            <div className="sim-chart-wrap">
+              {onBilling && sim.cost.size > 0 && (
+                <div className="sim-chart-wrap__bar">
+                  <span className="muted">공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.</span>
+                  <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>기성·공정현황으로 보내기</button>
+                </div>
+              )}
+              <ProgressChart acts={sim.acts} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
+            </div>
           ) : tab === 'boq' ? (
             <BoqTab rows={sim.boq} note={sim.split
               ? `수량분개: 내역 ${won(sim.split.totals.boq)} 중 이 대상 ${won(sim.split.totals.target)} · 작업 배분 ${won(sim.split.totals.allocated)}${sim.split.totals.unmatched ? ` · 집계표 못 맞춤 ${won(sim.split.totals.unmatched)}` : ''}. 금액 = 대상 수량 × 내역 단가(코드 계산).`
               : '산출내역서 항목의 이 대상 몫과 작업별 배분(수량분개). 금액 = 수량 × 단가(코드 계산).'} />
-          ) : tab === 'qty' ? (
-            <QtyTab rows={sim.qty} />
           ) : (
             <LinksTab sim={sim} objectCount={objectCount} />
           )}
@@ -206,11 +219,27 @@ const QTY_COLUMNS: GridColumn<QtyRow>[] = [
   { key: 'note', label: '근거·주의', width: 280, value: r => r.note ?? '' },
 ];
 
-function QtyTab({ rows }: { rows: QtyRow[] }) {
+const QTY_VIEW_KEY = 'mir.sim45d.qtyView';
+function QtyTab({ rows, source }: { rows: QtyRow[]; source?: ModelQtySource }) {
+  const [view, setView] = useState<'model' | 'compare'>(() => stored(QTY_VIEW_KEY, 'model', v => v === 'model' || v === 'compare', v => v as 'model' | 'compare'));
+  const pick = (v: 'model' | 'compare') => { setView(v); remember(QTY_VIEW_KEY, v); };
   const over = rows.filter(r => { const v = qtyVariance(r); return v !== null && Math.abs(v) > QTY_TOLERANCE; }).length;
+  const switcher = (
+    <span className="mir-seg" role="group" aria-label="물량 보기">
+      <button type="button" className={`btn btn--sm${view === 'model' ? ' btn--primary' : ''}`} aria-pressed={view === 'model'} onClick={() => pick('model')}>모델 물량</button>
+      <button type="button" className={`btn btn--sm${view === 'compare' ? ' btn--primary' : ''}`} aria-pressed={view === 'compare'} onClick={() => pick('compare')}>산출서 대사{rows.length ? ` ${rows.length}` : ''}</button>
+    </span>
+  );
+  if (view === 'model') {
+    return (
+      <TabFrame title="물량" note="열린 3D 모델의 속성(체적·면적·길이)을 구조물·공종·부재별로 — 기준일의 완료·진행·남은 물량과 이번 달 시공량." actions={switcher}>
+        {source ? <ModelQty src={source} /> : <p className="muted">3D 화면에서 열립니다.</p>}
+      </TabFrame>
+    );
+  }
   return (
     <TabFrame title="물량" note={`기존(수량분개한 이 대상의 설계 수량)과 BIM(연결된 객체의 체적·개수)을 부위별로 맞댑니다. 오차 ±${QTY_TOLERANCE * 100}% 초과 ${over}건은 오차 보고서 대상.`}
-      actions={rows.length > 0 && <button type="button" className="btn btn--sm" onClick={() => void exportGridXlsx('물량_대사.xlsx', '물량 대사', QTY_COLUMNS, rows)}><UiIcon name="download" size={14} /> 엑셀</button>}>
+      actions={<>{switcher}{rows.length > 0 && <button type="button" className="btn btn--sm" onClick={() => void exportGridXlsx('물량_대사.xlsx', '물량 대사', QTY_COLUMNS, rows)}><UiIcon name="download" size={14} /> 엑셀</button>}</>}>
       <DataGrid columns={QTY_COLUMNS} rows={rows} rowKey={r => `${r.key}|${r.item}`} groupBy={r => r.group.split(' ')[0]} frozen={2}
         empty={<EmptyState compact icon={<UiIcon name="ruler" size={28} />} title="수량 자료가 아직 없습니다"
           desc="수량분개(9단계)를 저장하고 공정표를 열면, 작업에 연결된 모델 객체의 체적·개수와 설계 수량의 차이와 오차율을 보여줍니다." />} />

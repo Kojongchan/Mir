@@ -363,6 +363,8 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   await page.locator('.sim-setup__steps, .sim-setup__records, .sim-setup__empty').first().waitFor({ timeout: 60000 });
   let note = '4D/5D 화면 열림(대상 없음 — 화면 분리만 확인)';
   const radio = page.locator('.sim-setup__records input[type=radio]').first();
+  // 대상 목록은 단계 바보다 늦게 온다(DB) — 잠깐 기다린다.
+  await radio.waitFor({ timeout: FOURD_PROJECT ? 30000 : 8000 }).catch(() => {});
   if (await radio.count()) {
     await radio.check();
     await page.locator('.sim-setup__step', { hasText: '4D/5D' }).click();

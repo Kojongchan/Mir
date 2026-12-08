@@ -8,9 +8,10 @@ import { propsKey } from './propsCache';
 /**
  * 'search': objects whose properties match `query`; 'external': the objects of the external ids in `ids`;
  * 'levels': level / storey values with counts; 'level': the objects on level `query`;
- * 'lookup': for each exact "label value" of `entries`, its objects (4D/5D).
+ * 'lookup': for each exact "label value" of `entries`, its objects (4D/5D);
+ * 'quantities': 물량(QTO) 칸 — 분류·구조물·공종·부위·재료와 체적·면적·길이(4D/5D 물량 탭).
  */
-type Request = { type: 'search' | 'external' | 'levels' | 'level' | 'lookup'; key: string; urls?: string[]; cacheName?: string | null; query?: string; ids?: string[]; entries?: string[]; seq: number };
+type Request = { type: 'search' | 'external' | 'levels' | 'level' | 'lookup' | 'quantities'; key: string; urls?: string[]; cacheName?: string | null; query?: string; ids?: string[]; entries?: string[]; seq: number };
 let index: PropSearchIndex | null = null;
 let indexKey = '';
 let loading: Promise<void> | null = null;
@@ -60,6 +61,11 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     else if (type === 'levels') postMessage({ type: 'result', seq, levels: index!.levels(), objects: index!.size });
     else if (type === 'level') postMessage({ type: 'result', seq, ids: index!.levelObjects(query ?? ''), objects: index!.size });
     else if (type === 'lookup') postMessage({ type: 'result', seq, lookup: index!.lookup(entries ?? ids ?? []), objects: index!.size });
+    else if (type === 'quantities') {
+      const q = index!.quantities();
+      postMessage({ type: 'result', seq, quantities: q, objects: index!.size },
+        [q.ids.buffer, q.vol.buffer, q.area.buffer, q.len.buffer, ...Object.values(q.text).map(a => a.buffer)]);
+    }
     else postMessage({ type: 'result', seq, ids: index!.search(query ?? ''), objects: index!.size });
   } catch (err) {
     postMessage({ type: 'error', seq, message: (err as Error).message });

@@ -9800,3 +9800,28 @@ textarea.input {
 .sub-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .sub-detail__pay { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sub-detail__pay input { min-width: 0; flex: 1 1 110px; }
+
+/* 4D/5D 물량 탭(모델 물량) */
+.sim-qty { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.sim-qty__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sim-qty__bar label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.sim-qty__total { font-size: 12px; }
+.sim-qty__sel { padding: 4px 8px; font-size: 12px; background: var(--accent-soft, rgba(37, 99, 235, 0.08)); border-radius: 6px; }
+.sim-qty__note { margin: 0; font-size: 11px; }
+.sim-qty__wait { padding: 12px; }
+/* 차트 탭 위 기성 보내기 줄 */
+.sim-chart-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.sim-chart-wrap__bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; }
+.sim-chart-wrap__bar .muted { flex: 1; }
+/* 기성·공정현황으로 보내기 */
+.sim-billing { width: min(860px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
+.sim-billing__body { padding: 12px 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.sim-billing__body h4 { margin: 8px 0 0; }
+.sim-billing__row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sim-billing__row label { display: inline-flex; align-items: center; gap: 6px; }
+.sim-billing__table td, .sim-billing__table th { white-space: nowrap; }
+.sim-billing__actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.sim-billing__actions .muted { margin-right: auto; font-size: 12px; }
+.sim-billing__kpi { margin: 0; }
+.sim-billing__check { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
+.sim-billing .modal-head { display: flex; align-items: center; gap: 8px; }
