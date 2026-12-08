@@ -1,0 +1,75 @@
+name: Smoke check
+
+# 배포 화면 자동 점검(scripts/smoke-check.mjs). Vercel 배포가 끝날 때마다(미리보기·운영) 테스트 계정으로 들어가 주요 조작을
+# 눌러 보고 상태가 맞는지 확인한다. 기본은 읽기만(데이터를 바꾸지 않음). 수동 실행에서 writes=1 이면 TEST 프로젝트에서
+# 간섭↔이슈 상태 연동을 바꿔 보고 되돌린다.
+#
+# 필요한 저장소 Secrets(Settings → Secrets and variables → Actions):
+#   MIR_TEST_USERNAME, MIR_TEST_PASSWORD  — 테스트 계정
+#   VERCEL_BYPASS_SECRET                  — 미리보기 배포 보호 통과(Vercel 프로젝트의 Protection Bypass for Automation)
+# 선택 Variables: SMOKE_PROJECT_NAME(기본 「TEST 프로젝트」)
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: '점검할 주소(예: https://mir-smart.vercel.app 또는 미리보기 주소)'
+        required: true
+        default: 'https://mir-smart.vercel.app'
+      writes:
+        description: "'1' 이면 쓰기 점검(간섭↔이슈 상태 연동, 끝에 되돌림)까지"
+        required: false
+        default: '0'
+
+concurrency:
+  group: smoke-${{ github.event.deployment.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Smoke check (배포 화면 점검)
+    # 배포 이벤트는 「성공」일 때만.
+    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.deployment.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install browser
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright-core" install --with-deps chromium
+      - name: Run smoke check
+        env:
+          SMOKE_BASE: ${{ github.event.inputs.base || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+          SMOKE_WRITES: ${{ github.event.inputs.writes || '0' }}
+          SMOKE_PROJECT_NAME: ${{ vars.SMOKE_PROJECT_NAME }}
+          SMOKE_OUT: ${{ runner.temp }}/smoke-out
+          MIR_TEST_USERNAME: ${{ secrets.MIR_TEST_USERNAME }}
+          MIR_TEST_PASSWORD: ${{ secrets.MIR_TEST_PASSWORD }}
+          VERCEL_BYPASS_SECRET: ${{ secrets.VERCEL_BYPASS_SECRET }}
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          if [ -z "$MIR_TEST_USERNAME" ] || [ -z "$MIR_TEST_PASSWORD" ]; then
+            echo "::warning::Secrets MIR_TEST_USERNAME / MIR_TEST_PASSWORD 가 없어 점검을 건너뜁니다."
+            exit 0
+          fi
+          node scripts/smoke-check.mjs
+      - name: Summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/smoke-out/report.md"
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screens
+          path: ${{ runner.temp }}/smoke-out
+          if-no-files-found: ignore
+          retention-days: 14
