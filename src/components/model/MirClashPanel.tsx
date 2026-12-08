@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  groupClashes, inheritStatuses, clashesToCsv, downloadCsv,
+  groupClashes, inheritStatuses, clashesToCsv, downloadCsv, compareClashResults,
   CLASH_STATUSES, CLASH_STATUS_LABEL, OPEN_CLASH_STATUSES, GROUP_BY_LABEL, SORT_BY_LABEL,
-  type ClashRow, type ClashStatus, type ClashType, type ClashGroupBy, type ClashSortBy,
+  type ClashRow, type ClashStatus, type ClashType, type ClashGroupBy, type ClashSortBy, type ClashComparison, type ClashPairRef,
 } from '../../lib/clash';
+import { clashCompareHtml } from '../../lib/clashCompareReport';
 import {
   listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue, syncIssueFromClash, linkedIssueStates, updateClashDepths,
-  type ClashTestMeta,
+  type ClashTestMeta, type LoadedApsClash,
 } from '../../lib/clashApi';
 import type { ApsMapping } from '../../lib/apsMapping';
 import { estimateClash, runMirClashDetection } from '../../lib/mirClash';
@@ -107,6 +108,12 @@ export function MirClashPanel(props: MirClashPanelProps) {
   const [shown, setShown] = useState(SHOW_STEP);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dbBacked, setDbBacked] = useState(false);
+  // 지난 결과와 비교(새로 생김·남음·해결됨): 불러온 결과의 원자료(외부 ID)와 고른 지난 결과를 맞댄다.
+  const loadedRef = useRef<LoadedApsClash[] | null>(null);
+  const [cmpWith, setCmpWith] = useState('');
+  const [cmp, setCmp] = useState<ClashComparison | null>(null);
+  const [cmpFilter, setCmpFilter] = useState<'all' | 'added' | 'remaining' | 'deeper'>('all');
+  const [showResolved, setShowResolved] = useState(false);
   const [status, setStatus] = useState('');
   const [groupBy, setGroupBy] = useState<ClashGroupBy>('none');
   const [sortBy, setSortBy] = useState<ClashSortBy>('index');
@@ -187,6 +194,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
       const next = inheritStatuses(hits, rows);
       const inherited = next.filter((r) => r.status !== 'new').length;
       setRows(next); setDbBacked(false); setSelTest(''); setActiveId(null);
+      loadedRef.current = null; setCmp(null); setCmpWith(''); setCmpFilter('all');
       setShown(SHOW_STEP);
       setStatus(cancelRef.current ? `중지됨 · 그때까지 ${next.length}건`
         : `간섭 ${next.length.toLocaleString()}건${next.length >= 20000 ? ' (2만 건에서 멈춤 — 대상을 나눠 검사하세요)' : ''}${inherited ? ` (상태 승계 ${inherited}건)` : ''}`);
@@ -228,6 +236,8 @@ export function MirClashPanel(props: MirClashPanelProps) {
       const m = emptyMapping();
       for (const [x, id] of found) { m.globalIdToDbId.set(x, id); m.dbIdToGlobalId.set(id, x); }
       const list = loadedApsToRows(loaded, [{ ...m, size: found.size }]);
+      loadedRef.current = loaded;
+      setCmp(null); setCmpWith(''); setCmpFilter('all'); setShowResolved(false);
       setRows(list);
       setDbBacked(true); setActiveId(null);
       const missing = loaded.filter((c) => !found.has(c.global_id_a ?? '') || !found.has(c.global_id_b ?? '')).length;
@@ -484,7 +494,34 @@ export function MirClashPanel(props: MirClashPanelProps) {
     }
   };
 
-  const visibleRows = useMemo(() => rows.filter((r) => statusFilter.has(r.status)), [rows, statusFilter]);
+  const compareWith = async (prevId: string) => {
+    setCmpWith(prevId); setCmpFilter('all'); setShowResolved(false);
+    if (!prevId || !loadedRef.current) { setCmp(null); return; }
+    setStatus('지난 결과 불러와 비교하는 중…');
+    try {
+      const prev = await loadApsClashes(prevId);
+      const c = compareClashResults(loadedRef.current, prev);
+      setCmp(c);
+      const deeper = c.remaining.filter((x) => (x.cur.depth ?? 0) > (x.prev.depth ?? 0) + 0.005).length;
+      setStatus(`비교: 새로 생김 ${c.added.length.toLocaleString()} · 남음 ${c.remaining.length.toLocaleString()}(깊어짐 ${deeper}) · 해결됨 ${c.resolved.length.toLocaleString()}`);
+    } catch (e) { setStatus(`비교 실패: ${errMessage(e)}`); setCmp(null); }
+  };
+  const cmpIds = useMemo(() => {
+    if (!cmp || cmpFilter === 'all') return null;
+    const list: ClashPairRef[] = cmpFilter === 'added' ? cmp.added
+      : cmp.remaining.filter((x) => cmpFilter === 'remaining' || (x.cur.depth ?? 0) > (x.prev.depth ?? 0) + 0.005).map((x) => x.cur);
+    return new Set(list.map((c) => c.id));
+  }, [cmp, cmpFilter]);
+  const downloadCompare = () => {
+    if (!cmp) return;
+    const cur = tests.find((t) => t.id === selTest), prev = tests.find((t) => t.id === cmpWith);
+    const html = clashCompareHtml(cmp, { current: cur ? `${cur.name} (${new Date(cur.created_at).toLocaleString('ko-KR')})` : '지금 결과',
+      previous: prev ? `${prev.name} (${new Date(prev.created_at).toLocaleString('ko-KR')})` : '지난 결과', project: projectName ?? '' });
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `간섭_비교_${new Date().toISOString().slice(0, 10)}.html`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  const visibleRows = useMemo(() => rows.filter((r) => statusFilter.has(r.status) && (!cmpIds || cmpIds.has(r.id))), [rows, statusFilter, cmpIds]);
   const grouped = useMemo(() => groupClashes(visibleRows, groupBy, sortBy), [visibleRows, groupBy, sortBy]);
   const openCount = rows.filter((r) => OPEN_CLASH_STATUSES.includes(r.status)).length;
   const toggleIn = <T,>(set: (f: (p: Set<T>) => Set<T>) => void, v: T) =>
@@ -593,6 +630,40 @@ export function MirClashPanel(props: MirClashPanelProps) {
               title="불러온 결과의 관통깊이를 지금 계산 방식으로 다시 잽니다(12-08 계산 방식 수정 전에 저장한 결과는 값이 틀릴 수 있음)">깊이 다시 재기</button>
           )}
         </div>
+        {dbBacked && selTest && tests.length > 1 && (
+          <div className="mir-clash__row mir-clash__cmp">
+            <select value={cmpWith} onChange={(e) => void compareWith(e.target.value)} aria-label="지난 결과와 비교">
+              <option value="">지난 결과와 비교…</option>
+              {tests.filter((t) => t.id !== selTest).map((t) => <option key={t.id} value={t.id}>{t.name} · {new Date(t.created_at).toLocaleDateString('ko-KR')}</option>)}
+            </select>
+            <HelpTip label="비교 도움말">
+              불러온 결과와 고른 지난 결과를 <b>같은 부재 쌍</b>(부재 고유 ID, 순서 무관)으로 맞댑니다.<br />
+              <b>새로 생김</b>: 지금만 있음 · <b>남음</b>: 둘 다 있음(<b>깊어짐</b> = 관통깊이가 커짐) · <b>해결됨</b>: 지난번에만 있음(모델 수정으로 없어짐).
+            </HelpTip>
+            {cmp && (<>
+              <span className="mir-seg" role="group" aria-label="비교로 거르기">
+                {([['all', `전체 ${rows.length.toLocaleString()}`], ['added', `새로 생김 ${cmp.added.length.toLocaleString()}`],
+                  ['remaining', `남음 ${cmp.remaining.length.toLocaleString()}`],
+                  ['deeper', `깊어짐 ${cmp.remaining.filter((x) => (x.cur.depth ?? 0) > (x.prev.depth ?? 0) + 0.005).length.toLocaleString()}`]] as const).map(([k, label]) => (
+                  <button key={k} type="button" className={`btn btn--sm${cmpFilter === k ? ' btn--primary' : ''}`} aria-pressed={cmpFilter === k} onClick={() => setCmpFilter(k)}>{label}</button>
+                ))}
+              </span>
+              <button type="button" className={`btn btn--sm${showResolved ? ' btn--primary' : ''}`} aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}
+                title="지난번에는 있었는데 지금은 없는 간섭(해결됨) 목록">해결됨 {cmp.resolved.length.toLocaleString()}</button>
+              <button type="button" className="btn btn--sm" onClick={downloadCompare} title="새로 생김·남음·해결됨을 표로 정리한 .html 보고서">비교 보고서</button>
+            </>)}
+          </div>
+        )}
+        {cmp && showResolved && (
+          <ul className="mir-clash__resolved" aria-label="해결된 간섭">
+            {cmp.resolved.slice(0, 300).map((c) => (
+              <li key={c.id}><span className="mir-clash__ok">해결</span> {c.name_a || c.global_id_a} ↔ {c.name_b || c.global_id_b}
+                <span className="muted"> · 지난 깊이 {(c.depth ?? 0).toFixed(3)} m · {CLASH_STATUS_LABEL[c.status]}</span></li>
+            ))}
+            {cmp.resolved.length > 300 && <li className="muted">외 {(cmp.resolved.length - 300).toLocaleString()}건 — 비교 보고서에 모두 있습니다.</li>}
+            {!cmp.resolved.length && <li className="muted">해결된 간섭이 없습니다.</li>}
+          </ul>
+        )}
         {rows.length > 0 && (
           <div className="mir-clash__row">
             <HelpTip label="그룹·정렬 도움말"><b>그룹</b>: 결과를 카테고리(분류 쌍)·모델(A 객체)·상태별로 묶어 봅니다.<br /><b>정렬</b>: 검출 순서, 관통깊이 큰/작은 순, 상태 순.</HelpTip>

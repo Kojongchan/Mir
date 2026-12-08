@@ -9825,3 +9825,9 @@ textarea.input {
 .sim-billing__kpi { margin: 0; }
 .sim-billing__check { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
 .sim-billing .modal-head { display: flex; align-items: center; gap: 8px; }
+
+/* 간섭: 지난 결과와 비교 */
+.mir-clash__cmp { flex-wrap: wrap; }
+.mir-clash__resolved { list-style: none; margin: 4px 0; padding: 6px 8px; max-height: 180px; overflow: auto; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.mir-clash__resolved li { padding: 2px 0; }
+.mir-clash__ok { display: inline-block; padding: 0 6px; margin-right: 4px; font-size: 11px; color: #fff; background: #16a34a; border-radius: 999px; }
