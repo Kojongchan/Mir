@@ -20,7 +20,7 @@ export function HelpTip({ children, label = '도움말' }: { children: ReactNode
       {/* span(버튼 아님): <label> 안에 있어도 그 label 의 입력칸을 가로채지 않게. 누름은 기본 동작(체크 토글 등)을 막는다. */}
       <span ref={ref} className="help-tip" role="button" tabIndex={0} aria-label={label}
         onMouseEnter={open} onMouseLeave={close} onFocus={open} onBlur={close}
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (at) close(); else open(); }}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); open(); /* 마우스는 올리면 이미 열림 — 누름은 터치용(닫기 = 다른 곳 누름) */ }}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (at) close(); else open(); } if (e.key === 'Escape') close(); }}>
         i
       </span>
