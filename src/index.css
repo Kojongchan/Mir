@@ -7515,12 +7515,13 @@ textarea.input {
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(70%, 760px);
+  /* 좁은 화면(노트북·태블릿)에서도 줄을 넓게 쓰고, 모델 트리·속성 창(z 25) 위에 떠서 가리지 않게(1024px 에서 측정 줄이 속성 창 뒤로 숨던 것). */
+  max-width: min(92%, 760px);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  z-index: 15;
+  z-index: 30;
   pointer-events: none;
 }
 .threed-test2__selbar {
@@ -8393,7 +8394,7 @@ textarea.input {
 .mir-measure {
   position: absolute;
   inset: 0;
-  z-index: 19;
+  z-index: 21; /* 측정 선·값이 이슈 핀(20)에 가리지 않게 */
   width: 100%;
   height: 100%;
   pointer-events: none;

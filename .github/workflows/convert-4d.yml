@@ -120,8 +120,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare storage maintenance runtime
@@ -143,8 +143,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare cache-only runtime
@@ -167,8 +167,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare cache-only runtime
@@ -195,8 +195,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare index runtime
@@ -225,8 +225,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare alias runtime
@@ -262,8 +262,8 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
       records: ${{ steps.records.outputs.cache-matched-key }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare tiles3d runtime
@@ -297,7 +297,7 @@ jobs:
           TILES3D_STAGE: plan
           TILES3D_PARTS: 8
         run: node --max-old-space-size=12288 "$RUNNER_TEMP/tiles3d/build-tiles3d.mjs"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: tiles3d-plan
           path: ${{ runner.temp }}/tiles3d-work/plan.json
@@ -314,8 +314,8 @@ jobs:
       matrix:
         part: ${{ fromJSON(needs.tiles3d-plan.outputs.parts) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare tiles3d runtime
@@ -344,7 +344,7 @@ jobs:
           TILES3D_STAGE: leaves
           TILES3D_PART: ${{ matrix.part }}
         run: node --max-old-space-size=12288 "$RUNNER_TEMP/tiles3d/build-tiles3d.mjs"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: tiles3d-part-${{ matrix.part }}
           path: |
@@ -361,8 +361,8 @@ jobs:
       contents: read
       actions: write # drop the superseded records cache and this run's artifacts
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare tiles3d runtime
@@ -437,8 +437,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Prepare cleanup runtime
@@ -464,8 +464,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Install
@@ -501,10 +501,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 
