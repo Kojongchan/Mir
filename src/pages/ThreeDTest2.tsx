@@ -510,25 +510,39 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       const pinnedItem = clash ? acc.acc_clash_item_id : acc.acc_default_item_id;
       const pinnedName = clash ? acc.acc_clash_name : acc.acc_default_name;
       if (!acc.acc_project_id || !pinnedUrn) { unavailable.current?.(acc.acc_project_id ? 'no-model' : 'no-mapping'); return; }
-      let order: OpenCandidate[] = [{ urn: pinnedUrn, versionNumber: null }];
-      if (pinnedItem) {
-        try {
-          const r = await accFetch({ action: 'versions', project: acc.acc_project_id, item: pinnedItem });
-          order = openOrder(pinnedUrn, r.versions ?? [], 5);
-        } catch { /* the designated version */ }
-      }
+      // ACC 버전 확인(≈4초)과 타일 열기(≈3초)를 차례로 하던 것을 함께: 지난번에 연 버전(처음이면 지정 버전)을 바로 열고,
+      // 버전 목록이 오면 그보다 새 버전에 타일이 있을 때만 바꿔 연다(로딩 측정 12-08: 첫 화면 ≈12초 중 7초가 이 둘).
+      const lastKey = `mir.viewer2.lastOpened:${projectId}:${purpose}`;
+      let last: string | null = null;
+      try { last = localStorage.getItem(lastKey); } catch { /* private mode */ }
+      const pinnedOnly: OpenCandidate[] = [{ urn: pinnedUrn, versionNumber: null }];
+      const ordering: Promise<OpenCandidate[]> = pinnedItem
+        ? accFetch({ action: 'versions', project: acc.acc_project_id, item: pinnedItem })
+          .then(r => openOrder(pinnedUrn, r.versions ?? [], 5)).catch(() => pinnedOnly)
+        : Promise.resolve(pinnedOnly);
       const file: PickedAccFile = { accProjectId: acc.acc_project_id, accItemId: pinnedItem ?? '', accUrn: null,
         name: pinnedName || (clash ? '간섭 모델' : '통합모델'), size: null, folderId: null, folderIds: [], folderNames: [] };
       startViewRef.current = linkedViewRef.current ?? loadHomeView(`${projectId}:${purpose}`);
       linkedViewRef.current = null;
-      for (const c of order) {
+      const guess = last || pinnedUrn;
+      let opened: string | null = (await openModel({ ...file, accUrn: guess }, true)) ? guess : null;
+      if (cancelled) return;
+      const order = await ordering;
+      if (cancelled) return;
+      // 이미 연 것보다 앞(새 버전)인 후보만, 아직 아무것도 못 열었으면 전부. 열린 것이 목록에 없으면(지정 바뀜) 전부.
+      const at = opened ? order.findIndex(c => c.urn === opened) : -1;
+      for (const c of at >= 0 ? order.slice(0, at) : order) {
         if (cancelled) return;
-        if (await openModel({ ...file, accUrn: c.urn }, true)) {
-          if (!cancelled) setPinnedNote(versionNote(c, order[0]));
-          return;
-        }
+        if (await openModel({ ...file, accUrn: c.urn }, true)) { opened = c.urn; break; }
       }
-      if (!cancelled) { setStatus(''); unavailable.current?.('no-tiles'); }
+      if (cancelled) return;
+      if (opened) {
+        const c = order.find(x => x.urn === opened) ?? { urn: opened, versionNumber: null };
+        setPinnedNote(versionNote(c, order[0]));
+        try { localStorage.setItem(lastKey, opened); } catch { /* private mode */ }
+        return;
+      }
+      setStatus(''); unavailable.current?.('no-tiles');
     })().catch(e => { if (!cancelled) setStatus(`열기 실패: ${errMessage(e)}`); });
     return () => { cancelled = true; };
     // openModel changes with the model index; the designated model is opened once per page.

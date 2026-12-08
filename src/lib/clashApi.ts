@@ -105,15 +105,23 @@ export interface LoadedClash {
 
 /** 저장된 테스트의 간섭들을 불러온다. 런타임 modelID 재해석은 호출측 책임. */
 export async function loadClashes(testId: string): Promise<LoadedClash[]> {
-  const { data, error } = await supabase
-    .from('clashes')
-    .select(
-      'id, model_a, express_a, name_a, category_a, model_b, express_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
-    )
-    .eq('test_id', testId)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as LoadedClash[];
+  const PAGE = 1000; // 한 번 조회 최대 1,000행 — 나눠 끝까지(loadApsClashes 참고)
+  const out: LoadedClash[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('clashes')
+      .select(
+        'id, model_a, express_a, name_a, category_a, model_b, express_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
+      )
+      .eq('test_id', testId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...((data ?? []) as LoadedClash[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 export async function deleteClashTest(testId: string): Promise<void> {
@@ -238,15 +246,25 @@ export interface LoadedApsClash {
 
 /** 저장된 APS 간섭(GlobalId 키)을 불러온다. dbId 재해석은 loadedApsToRows 가 담당. */
 export async function loadApsClashes(testId: string): Promise<LoadedApsClash[]> {
-  const { data, error } = await supabase
-    .from('clashes')
-    .select(
-      'id, global_id_a, name_a, category_a, global_id_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
-    )
-    .eq('test_id', testId)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as LoadedApsClash[];
+  // 한 번 조회는 최대 1,000행(DB API 기본 한도) — 1,411건 결과가 1,000건으로 잘려 불러와졌다. 1,000행씩 나눠 끝까지 받는다
+  // (같은 저장 묶음은 created_at 이 같아 id 를 둘째 정렬로 — 나눠 받을 때 빠지거나 겹치지 않게).
+  const PAGE = 1000;
+  const out: LoadedApsClash[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('clashes')
+      .select(
+        'id, global_id_a, name_a, category_a, global_id_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
+      )
+      .eq('test_id', testId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...((data ?? []) as LoadedApsClash[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 /** 여러 매핑에서 GlobalId 를 가진 첫 모델의 {modelID, dbId} 를 찾는다. */

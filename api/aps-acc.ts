@@ -40,15 +40,19 @@ function byName(a: { name?: string }, b: { name?: string }): number {
   return (a.name ?? '').localeCompare(b.name ?? '', undefined, { numeric: true, sensitivity: 'base' });
 }
 
+// 앱 토큰(2-legged, 1시간)은 살아 있는 함수 인스턴스 안에서 다시 쓴다(만료 5분 전까지) — 부를 때마다 발급하던 왕복을 줄임.
+let tokenCache: { token: string; until: number } | null = null;
 async function mintToken(): Promise<string> {
+  if (tokenCache && tokenCache.until > Date.now()) return tokenCache.token;
   const basic = btoa(`${APS_CLIENT_ID}:${APS_CLIENT_SECRET}`);
   const res = await fetch(`${APS}/authentication/v2/token`, {
     method: 'POST',
     headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'data:read viewables:read' }),
   });
-  const d = (await res.json()) as { access_token?: string };
+  const d = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!res.ok || !d.access_token) throw new Error('APS 토큰 발급 실패');
+  tokenCache = { token: d.access_token, until: Date.now() + Math.max(60, (d.expires_in ?? 3600) - 300) * 1000 };
   return d.access_token;
 }
 
@@ -61,6 +65,10 @@ async function dm(path: string, token: string): Promise<any> {
 
 export default async function handler(req: Request): Promise<Response> {
   if (!APS_CLIENT_ID || !APS_CLIENT_SECRET) return json({ error: 'APS 환경변수 미설정' }, 500);
+
+  // 앱 토큰은 로그인 확인과 함께 받아 둔다(차례로 하던 두 왕복을 겹침). 로그인이 아니면 쓰지 않고 버린다.
+  const tokenAhead = mintToken();
+  tokenAhead.catch(() => {}); // 실패는 아래 await 에서 다룬다
 
   // 로그인한 MIR 사용자만.
   if (SUPABASE_URL && SERVICE_ROLE) {
@@ -78,7 +86,7 @@ export default async function handler(req: Request): Promise<Response> {
   const folder = url.searchParams.get('folder') ?? '';
 
   try {
-    const token = await mintToken();
+    const token = await tokenAhead;
 
     if (action === 'hubs') {
       const d = await dm('/project/v1/hubs', token);

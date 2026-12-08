@@ -40,6 +40,25 @@ export interface ProjectRoleState {
 }
 
 /**
+ * 한 화면에서 이 훅을 쓰는 곳이 여럿(메뉴·상단·하단 탭·본문)이라 같은 조회가 4~6번 나갔다(로딩 측정: 차례로 0.7~2.7초).
+ * 프로젝트·사용자별 조회 하나를 30초 동안 함께 쓴다.
+ */
+const roleCache = new Map<string, { at: number; p: Promise<ProjectRole | null> }>();
+function memberRole(projectId: string, userId: string): Promise<ProjectRole | null> {
+  const key = `${projectId}|${userId}`, hit = roleCache.get(key);
+  if (hit && Date.now() - hit.at < 30_000) return hit.p;
+  const p = Promise.resolve(
+    supabase.from('project_members').select('role').eq('project_id', projectId).eq('user_id', userId).maybeSingle(),
+  ).then(({ data, error }) => {
+    if (error) roleCache.delete(key);
+    const r = (data?.role as ProjectRole | undefined) ?? null;
+    return r && ['viewer', 'editor', 'admin'].includes(r) ? r : data ? ('viewer' as const) : null;
+  });
+  roleCache.set(key, { at: Date.now(), p });
+  return p;
+}
+
+/**
  * 현재 사용자의 프로젝트 역할을 읽는다. 시스템 관리자는 모든 프로젝트에서
  * 관리자 권한을 가진다(project_members 행이 없어도). UI 게이팅 전용 — 실제
  * 강제는 RLS(0023)가 한다.
@@ -64,18 +83,11 @@ export function useProjectRole(projectId: string | undefined): ProjectRoleState 
       setLoading(false);
       return;
     }
-    supabase
-      .from('project_members')
-      .select('role')
-      .eq('project_id', projectId)
-      .eq('user_id', profile.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        const r = (data?.role as ProjectRole | undefined) ?? null;
-        setRole(r && ['viewer', 'editor', 'admin'].includes(r) ? r : data ? 'viewer' : null);
-        setLoading(false);
-      });
+    void memberRole(projectId, profile.id).then((r) => {
+      if (cancelled) return;
+      setRole(r);
+      setLoading(false);
+    });
     return () => {
       cancelled = true;
     };

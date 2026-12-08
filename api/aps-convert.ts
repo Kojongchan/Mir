@@ -103,7 +103,8 @@ async function r2PutJson(key: string, value: unknown, onlyIfAbsent = false): Pro
  */
 async function resolveCacheDir(urn: string): Promise<string> {
   const key = await cacheKey(urn);
-  if (await r2Head(`${key}/xkt/manifest.json`) || await r2Head(`${key}/model.glb`) || await r2Head(`${key}/error.json`)) return key;
+  // 세 확인을 함께(차례로 하면 R2 왕복 세 번).
+  if ((await Promise.all([r2Head(`${key}/xkt/manifest.json`), r2Head(`${key}/model.glb`), r2Head(`${key}/error.json`)])).some(Boolean)) return key;
   const owns = (text: string | null) => {
     try { return text ? (JSON.parse(text) as { urn?: string }).urn === urn : false; } catch { return false; }
   };
@@ -383,11 +384,14 @@ export default async function handler(req: Request): Promise<Response> {
       const project = url.searchParams.get('project');
       let dir = await resolveCacheDir(urn);
       let text = await r2GetText(`${dir}/${folder}/current.json`);
+      // 같은 파일 색인 등록(자기 타일이 있는 모델만)은 서명 목록을 새로 만들 때만(아래) — 열 때마다 Autodesk 에 파일 정보를
+      // 묻던 왕복(≈1~2초)을 뺌.
+      const register = text && project ? () => registerFile(project, urn).catch(() => {}) : null;
       if (!text) {
         // 같은 파일을 다른 곳에 올린 것이면 그 타일을 함께 쓴다(저장 공간 그대로).
         const shared = await shareSameFile(project, urn, folder);
         if (shared) { dir = shared; text = await r2GetText(`${dir}/${folder}/current.json`); }
-      } else if (project) await registerFile(project, urn).catch(() => {});
+      }
       if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
       let current: { v?: number; run?: string; files?: unknown; hash?: Record<string, unknown>; builtAt?: string };
       try { current = JSON.parse(text); } catch { return json({ error: '3D Tiles 기록이 손상되었습니다.' }, 500); }
@@ -405,10 +409,9 @@ export default async function handler(req: Request): Promise<Response> {
       // (src/viewer2/signedTiles.ts); the model tree comes along, so the page needs no other call. Signing the 3,682
       // files took about 6 s of a first visit, so the signed list is kept beside the tileset and handed out again
       // while it is good for 6 h more (signed anew about every 3 h), for this run and this model tree.
-      const pointer = await readMetaPointer(dir);
-      const metaKey = pointer ? JSON.stringify([pointer.gen, pointer.alias ?? '', pointer.shardCount, pointer.objects ?? 0]) : '';
       const keptKey = `${dir}/${folder}/signed.json`, now = Date.now();
-      const keptText = await r2GetText(keptKey);
+      const [pointer, keptText] = await Promise.all([readMetaPointer(dir), r2GetText(keptKey)]);
+      const metaKey = pointer ? JSON.stringify([pointer.gen, pointer.alias ?? '', pointer.shardCount, pointer.objects ?? 0]) : '';
       let kept: SignedTileset | null;
       try { kept = JSON.parse(keptText ?? 'null') as SignedTileset | null; } catch { kept = null; }
       if (kept?.v === 1 && kept.run === current.run && kept.metaKey === metaKey && kept.expiresAt - now > SIGNED_REUSE_S * 1000 && kept.urls)
@@ -420,7 +423,10 @@ export default async function handler(req: Request): Promise<Response> {
         metaIndex(dir, SIGNED_FOR_S, pointer),
       ]);
       const fresh: SignedTileset = { v: 1, run: current.run as string, metaKey, expiresAt: now + SIGNED_FOR_S * 1000, urls, meta };
-      await r2PutJson(keptKey, fresh).catch(() => false); // next visitors reuse it; a failed write only costs them the signing
+      await Promise.all([
+        r2PutJson(keptKey, fresh).catch(() => false), // next visitors reuse it; a failed write only costs them the signing
+        register?.(),
+      ]);
       return json({ run: current.run, builtAt: current.builtAt, expiresIn: SIGNED_FOR_S, urls, meta });
     }
     const shard = url.searchParams.get('metaShard');
