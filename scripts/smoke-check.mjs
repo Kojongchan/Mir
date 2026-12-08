@@ -210,6 +210,7 @@ await check('간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)', as
     expect(n !== 1000, '정확히 1,000건 — 잘린 것으로 보임');
     biggest = Math.max(biggest, n);
   }
+  expect(await page.locator('.mir-clash button', { hasText: /^깊이 다시 재기$/ }).count() === 1, '「깊이 다시 재기」 버튼이 없음');
   return `최대 ${biggest.toLocaleString()}건`;
 });
 

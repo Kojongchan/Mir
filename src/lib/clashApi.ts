@@ -130,6 +130,15 @@ export async function deleteClashTest(testId: string): Promise<void> {
   if (error) throw error;
 }
 
+/** 저장된 결과의 관통깊이를 고쳐 쓴다(「깊이 다시 재기」). 500건씩 — 행 id 와 테스트 id(필수 열)만 보내 깊이만 바뀐다. */
+export async function updateClashDepths(testId: string, list: { id: string; depth: number }[]): Promise<void> {
+  for (let i = 0; i < list.length; i += 500) {
+    const chunk = list.slice(i, i + 500).map((x) => ({ id: x.id, test_id: testId, depth: x.depth }));
+    const { error } = await supabase.from('clashes').upsert(chunk, { onConflict: 'id' });
+    if (error) throw error;
+  }
+}
+
 /** 간섭 상태 변경(검토중/해결/승인). admin 만(RLS). */
 export async function setClashStatus(clashDbId: string, status: ClashStatus): Promise<void> {
   const { error } = await supabase.from('clashes').update({ status }).eq('id', clashDbId);
