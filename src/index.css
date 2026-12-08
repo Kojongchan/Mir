@@ -9831,3 +9831,14 @@ textarea.input {
 .mir-clash__resolved { list-style: none; margin: 4px 0; padding: 6px 8px; max-height: 180px; overflow: auto; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; }
 .mir-clash__resolved li { padding: 2px 0; }
 .mir-clash__ok { display: inline-block; padding: 0 6px; margin-right: 4px; font-size: 11px; color: #fff; background: #16a34a; border-radius: 999px; }
+
+/* 도면(2D): 측정·축척·비교 */
+.draw-tools { margin-left: 6px; }
+.draw-compare { max-width: 220px; }
+.draw-measure { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.draw-measure__label { fill: #111; paint-order: stroke; stroke: #fff; stroke-width: 3px; font-weight: 600; }
+.draw-measure-note { padding: 4px 10px; font-size: 12px; background: var(--color-warning-soft, rgba(217, 119, 6, 0.1)); border-bottom: 1px solid var(--border); }
+.draw-calib { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+.draw-calib__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.draw-calib__row input { width: 90px; }
+.draw-calib__row .muted { font-size: 12px; }

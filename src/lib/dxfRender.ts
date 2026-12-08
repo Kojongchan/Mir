@@ -24,6 +24,8 @@ export interface DxfRenderOk {
   ok: true;
   width: number;
   height: number;
+  /** 캔버스 폭이 도면 단위로 얼마인지(측정 축척용: 캔버스 폭 ÷ 그린 배율). */
+  unitsWidth: number;
   /** 미지원(건너뜀) 엔티티 종류와 개수(안내용). */
   skipped: Record<string, number>;
 }
@@ -151,7 +153,7 @@ export function renderDxfToCanvas(
     drawEntity(ctx, e, tx, ty, scale);
   }
 
-  return { ok: true, width: cw, height: ch, skipped };
+  return { ok: true, width: cw, height: ch, unitsWidth: cw / scale, skipped };
 }
 
 function drawEntity(

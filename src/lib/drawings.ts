@@ -21,7 +21,11 @@ export interface Drawing {
   page_count: number;
   created_by: string | null;
   created_at: string;
+  /** 쪽별 측정 축척(0047): k = 실제 길이(m) ÷ 정규화 길이(도면 폭 = 1). */
+  calibration?: Record<string, DrawingCalib>;
 }
+
+export interface DrawingCalib { k: number; how: string }
 
 export interface DrawingPin {
   id: string;
@@ -37,7 +41,7 @@ export interface DrawingPin {
   created_at: string;
 }
 
-const DRAWING_COLS = 'id, project_id, name, kind, storage_path, page_count, created_by, created_at';
+const DRAWING_COLS = 'id, project_id, name, kind, storage_path, page_count, created_by, created_at, calibration';
 const PIN_COLS = 'id, drawing_id, project_id, page, x, y, label, issue_id, created_by, created_at';
 
 /** 도면 종류 추정(확장자). 지원 외는 null. */
@@ -194,4 +198,13 @@ export async function updatePin(
 export async function deletePin(id: string): Promise<void> {
   const { error } = await supabase.from('drawing_pins').delete().eq('id', id);
   if (error) throw error;
+}
+
+/** 도면 한 쪽의 측정 축척 저장(실무자 이상). null 이면 지움. */
+export async function saveDrawingCalibration(d: Drawing, page: number, calib: DrawingCalib | null): Promise<Record<string, DrawingCalib>> {
+  const next = { ...(d.calibration ?? {}) };
+  if (calib) next[String(page)] = calib; else delete next[String(page)];
+  const { error } = await supabase.from('drawings').update({ calibration: next }).eq('id', d.id);
+  if (error) throw error;
+  return next;
 }
