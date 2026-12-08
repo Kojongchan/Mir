@@ -7,9 +7,10 @@ import { propsKey } from './propsCache';
 
 /**
  * 'search': objects whose properties match `query`; 'external': the objects of the external ids in `ids`;
- * 'levels': level / storey values with counts; 'level': the objects on level `query`.
+ * 'levels': level / storey values with counts; 'level': the objects on level `query`;
+ * 'lookup': for each exact "label value" of `entries`, its objects (4D/5D).
  */
-type Request = { type: 'search' | 'external' | 'levels' | 'level'; key: string; urls?: string[]; cacheName?: string | null; query: string; ids?: string[]; seq: number };
+type Request = { type: 'search' | 'external' | 'levels' | 'level' | 'lookup'; key: string; urls?: string[]; cacheName?: string | null; query?: string; ids?: string[]; entries?: string[]; seq: number };
 let index: PropSearchIndex | null = null;
 let indexKey = '';
 let loading: Promise<void> | null = null;
@@ -48,7 +49,7 @@ async function load(urls: string[], key: string, cacheName: string | null | unde
 }
 
 self.onmessage = async (e: MessageEvent<Request>) => {
-  const { type, key, urls, cacheName, query, ids, seq } = e.data;
+  const { type, key, urls, cacheName, query, ids, entries, seq } = e.data;
   try {
     if (indexKey !== key || !index) {
       if (!urls) { postMessage({ type: 'need-urls', seq }); return; }
@@ -57,8 +58,9 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     }
     if (type === 'external') postMessage({ type: 'result', seq, found: index!.findExternal(ids ?? []), objects: index!.size });
     else if (type === 'levels') postMessage({ type: 'result', seq, levels: index!.levels(), objects: index!.size });
-    else if (type === 'level') postMessage({ type: 'result', seq, ids: index!.levelObjects(query), objects: index!.size });
-    else postMessage({ type: 'result', seq, ids: index!.search(query), objects: index!.size });
+    else if (type === 'level') postMessage({ type: 'result', seq, ids: index!.levelObjects(query ?? ''), objects: index!.size });
+    else if (type === 'lookup') postMessage({ type: 'result', seq, lookup: index!.lookup(entries ?? ids ?? []), objects: index!.size });
+    else postMessage({ type: 'result', seq, ids: index!.search(query ?? ''), objects: index!.size });
   } catch (err) {
     postMessage({ type: 'error', seq, message: (err as Error).message });
   }

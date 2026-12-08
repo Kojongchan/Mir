@@ -26,6 +26,11 @@ import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesVi
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
 import { readSignedTiles, saveSignedTiles, type SignedTiles } from '../viewer2/signedTiles';
+import { Sim45dDock } from '../components/sim45d/Sim45dDock';
+import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
+import { useSim45d } from '../components/sim45d/useSim45d';
+import { fourDState } from '../lib/sim45d/timeline';
+import { linkEntries, resolveLinks } from '../lib/sim45d/viewerLinks';
 
 const authHeaders = async () => {
   const { data } = await supabase.auth.getSession();
@@ -78,8 +83,10 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has
  * tiles), without the test notes; `onUnavailable` when there is nothing to show here.
  */
-export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable }: {
+export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable, sim = false }: {
   variant?: 'svf'; project?: boolean;
+  /** 공정·공사비(4D/5D) 화면: 단계 시트 + 하단 도크(공정표·차트·5D 내역·물량·연결). 이 화면의 상태는 이 화면 안에만 있다. */
+  sim?: boolean;
   /** Which designated model a project page opens: 통합모델(3D) (acc_default) or 간섭검토 (acc_clash, with the clash panel). */
   purpose?: 'model' | 'clash';
   onUnavailable?: (why: ViewerUnavailable) => void;
@@ -110,7 +117,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const renewAt = useRef<{ urn: string; at: number } | null>(null);
   const index = useModelIndex();
   const tree = index.tree;
+  // 공정·공사비(4D/5D) 메뉴: 같은 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md
+  const sim45 = useSim45d(projectId, !!sim);
   const [initError, setInitError] = useState('');
+  const [viewerReady, setViewerReady] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -246,7 +256,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     viewer.onStats = next => setStats(prev => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     viewer.onWalk = info => { setWalk(info.on ? info : null); if (info.on) setPlacing(false); };
     viewerRef.current = viewer;
-    return () => { viewer.dispose(); viewerRef.current = null; };
+    setViewerReady(true);
+    return () => { viewer.dispose(); viewerRef.current = null; setViewerReady(false); };
   }, []);
 
   // Narrow screens: the open panel is a bottom sheet; keep the model centred above it.
@@ -271,12 +282,39 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [tree]);
   const selected = useMemo(() => expand(selection), [selection, expand]);
   const highlighted = useMemo(() => expand(highlightIds ?? []), [highlightIds, expand]);
-  const hidden = useMemo(() => expand(hiddenNodes), [hiddenNodes, expand]);
+  // 4D(공정·공사비 메뉴): 기준일의 시공 상태 — 연결된 객체만 칠하고, 미시공은 숨기거나 회색으로. 색 구분보다 우선.
+  const { acts: simActs, links: simLinks, time: simTime, fourD: simFourD, hideFuture: simHideFuture, savedLinks: simSaved, setLinks: simSetLinks } = sim45;
+  // 작업 → 이 모델의 객체: 6단계 연결(다른 파일 — 요소 IfcGUID·UniqueId 로) + 모델 코드(A3)가 작업 코드와 같은 객체. 속성 색인에서 찾는다.
+  const { lookupValues } = index;
+  useEffect(() => {
+    if (!sim || !tree) return;
+    const codes = simActs.filter(a => !a.summary).map(a => a.code);
+    if (!codes.length) { simSetLinks(null); return; }
+    let alive = true;
+    lookupValues(linkEntries(simSaved, codes))
+      .then(found => { if (alive) simSetLinks(resolveLinks(simSaved, codes, found)); })
+      .catch(e => { if (alive) setStatus(`4D 연결 객체를 찾지 못했습니다: ${errMessage(e)}`); });
+    return () => { alive = false; };
+  }, [sim, tree, simActs, simSaved, lookupValues, simSetLinks]);
+  // 칠하기·3D 선택 → 작업은 요소 아래 형상 노드까지
+  const paintLinks = useMemo(() => {
+    const out = new Map<string, number[]>();
+    for (const [code, ids] of simLinks) { const all: number[] = []; for (const id of ids) { if (tree) for (const d of tree.subtree(id)) all.push(d); else all.push(id); } out.set(code, all); }
+    return out;
+  }, [simLinks, tree]);
+  const fourD = useMemo(() => (sim && tree && simFourD && paintLinks.size
+    ? fourDState(simActs, paintLinks, simTime, tree.n, { hideFuture: simHideFuture }) : null),
+  [sim, tree, simFourD, paintLinks, simActs, simTime, simHideFuture]);
+  const hidden = useMemo(() => {
+    const out = expand(hiddenNodes);
+    if (fourD) for (const id of fourD.hidden) out.push(id);
+    return out;
+  }, [hiddenNodes, expand, fourD]);
   useEffect(() => { viewerRef.current?.setStates(selected, highlighted, hidden); }, [selected, highlighted, hidden]);
   // Colour mode → per-object paint under the states (again for each opened model: its tree arrives after the tiles).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
   const paintWithClash = useMemo(() => {
-    const base = painted?.paint ?? null;
+    const base = fourD?.paint ?? painted?.paint ?? null;
     if (!clashView) return base;
     const size = Math.max(base?.length ?? 0, (Math.max(clashView.a, clashView.b) + 1) * 4);
     const out = new Uint8Array(size);
@@ -288,6 +326,28 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   useEffect(() => { viewerRef.current?.setPaint(paintWithClash); }, [paintWithClash]);
   useEffect(() => { viewerRef.current?.setGhost(clashView && clashView.mode !== 'all' ? [clashView.a, clashView.b] : null, clashView && clashView.mode !== 'all' ? clashView.mode : 'ghost'); }, [clashView]);
   useEffect(() => { setClashView(null); setExplode(null); setMinimap(null); setLevelsOpen(false); }, [tree]);
+  // 작업 선택 ↔ 3D 선택: 작업을 누르면 그 객체가 선택되고, 3D 에서 고른 객체는 그 객체가 걸린 작업을 선택한다.
+  const fromDock = useRef(false);
+  const { selectActivity: simSelectActivity, setSelected: simSetSelected } = sim45;
+  const selectActivity = useCallback((code: string, additive: boolean) => {
+    simSelectActivity(code, additive);
+    const ids = simLinks.get(code);
+    if (!ids?.length) return;
+    fromDock.current = true;
+    setSelection(prev => (additive ? [...new Set([...prev, ...ids])] : [...ids]));
+  }, [simSelectActivity, simLinks]);
+  const activitiesOf = useMemo(() => {
+    const m = new Map<number, string[]>();
+    for (const [code, ids] of paintLinks) for (const id of ids) { const l = m.get(id); if (l) l.push(code); else m.set(id, [code]); }
+    return m;
+  }, [paintLinks]);
+  useEffect(() => {
+    if (!sim || !activitiesOf.size) return;
+    if (fromDock.current) { fromDock.current = false; return; }
+    const codes = new Set<string>();
+    for (const id of selection) for (const c of activitiesOf.get(id) ?? []) codes.add(c);
+    simSetSelected(codes);
+  }, [sim, selection, activitiesOf, simSetSelected]);
 
   /** Per-object boxes (objects.bin, tileset frame) for zooming and issue pins; loaded on first use. */
   const loadBoxes = useCallback((): Promise<Float32Array> | null => {
@@ -788,20 +848,32 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       reader.readAsDataURL(blob);
     });
   }, []);
+  // 공정·공사비 8단계: 2단계 자료에서 고른 BIM 모델을 연다(여기서 다른 파일을 고르면 공정·연결과 어긋남 — 사용자 11-02).
+  // 여러 개면 첫 모델, 도구줄에서 그 대상의 모델 중에서만 바꾼다. 단계 시트가 닫혀 3D 를 볼 때 연다.
+  const { targetModels, viewing } = sim45;
+  const [simModelId, setSimModelId] = useState<string | null>(null);
+  const simModel = sim ? targetModels.find(m => m.accItemId === simModelId) ?? targetModels[0] ?? null : null;
+  const openedUrn = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sim || !viewing || !viewerReady || !simModel?.urn || openedUrn.current === simModel.urn) return;
+    openedUrn.current = simModel.urn;
+    void openModel({ accProjectId: simModel.accProjectId, accItemId: simModel.accItemId, accUrn: simModel.urn, name: simModel.name,
+      size: simModel.size, folderId: null, folderIds: [], folderNames: simModel.folderNames });
+  }, [sim, viewing, viewerReady, simModel, openModel]);
 
   /** Project admins: build this model's tiles (Actions job, ≈10–20 min), then open it when the job succeeds. */
   const buildTiles = useCallback(async () => {
     if (!missing?.converted || job) return;
-    setJob({ since: new Date().toISOString(), note: '2차 화면 타일 생성 요청 중…' });
+    setJob({ since: new Date().toISOString(), note: `${tilesName} 생성 요청 중…` });
     try {
       const r = await fetch(`/api/r2-motion?job=tiles3d&projectId=${encodeURIComponent(projectId)}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ urn: missing.file.accUrn }),
+        method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ urn: missing.file.accUrn, ...(variant ? { variant } : {}) }),
       });
       const result = await readApiJson<{ requestedAt?: string; error?: string }>(r);
       if (!r.ok) throw new Error(result.error ?? '요청 실패');
-      setJob({ since: result.requestedAt ?? new Date().toISOString(), note: '2차 화면 타일 생성 중 · 보통 10~20분 걸리며, 끝나면 자동으로 엽니다.' });
+      setJob({ since: result.requestedAt ?? new Date().toISOString(), note: `${tilesName} 생성 중 · 모델 크기에 따라 수 분~수십 분 걸리며, 끝나면 자동으로 엽니다.` });
     } catch (e) { setJob(null); setStatus(`타일 생성 요청 실패: ${errMessage(e)}`); }
-  }, [job, missing, projectId]);
+  }, [job, missing, projectId, variant, tilesName]);
   useEffect(() => {
     if (!job || !missing) return;
     const timer = setInterval(async () => {
@@ -882,8 +954,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const statsShort = stats && `${PROFILES[stats.tier].label} · ${stats.errorTarget}px · ${stats.fps}fps · 삼각형 ${stats.triangles.toLocaleString()}`;
 
   return (
-    <div className={`threed-test threed-test--v2${project ? ' threed-test--project' : ''}`}>
-      {!project && <div className="threed-test__note">
+    <div className={`threed-test threed-test--v2${project ? ' threed-test--project' : ''}${sim ? ' threed-test--sim' : ''}`}>
+      {!project && !sim && <div className="threed-test__note">
         <UiIcon name="cube" size={16} />
         <span>
           {variant === 'svf' ? (
@@ -900,6 +972,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </span>
       </div>}
       <div className="threed-test__viewer">
+        {/* 공정·공사비: 단계 바 + 단계 시트(D30). 시트는 3D 위에 펼쳐지고, 4D/5D 단계에서 접힌다. */}
+        {sim && <Sim45dSetup projectId={projectId} canEdit={canEdit} sim={sim45} />}
         <div className="viewer-bar threed-test__bar">
           {/* The tools: in line on wide screens, one scrolling row on phones (status on its own line below). */}
           <div className="threed-test__tools" onClickCapture={e => {
@@ -909,9 +983,28 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               toast('마크업 사용 중입니다. 「PNG 저장」 또는 「닫기」로 마크업을 끝낸 뒤 다른 도구를 쓰세요.', 'warning');
             }
           }}>
-          <button className="btn btn--sm btn--primary" onClick={() => setPickerOpen(true)} disabled={busy || !!initError} aria-label="ACC에서 열기">
-            <UiIcon name="folder" size={14} /> <span className="threed-test__wide">ACC에서 </span>열기
-          </button>
+          {/* 공정표는 단계 시트가 확정 공정표를 자동으로 연다(다른 XER 열기·닫기 없음 — 사용자 11-02). */}
+          {sim && sim45.schedule && (
+            <span className="sim-toolbar" role="group" aria-label="공정표">
+              <button className="btn btn--sm" onClick={() => sim45.downloadXer(sim45.sourceEncoding ?? 'cp949')}
+                title={`P6 에서 고칠 수 있게 XER 로 내려받기 (${sim45.sourceEncoding === 'utf-8' ? 'UTF-8' : 'CP949'} — 연 파일과 같은 인코딩)`}>
+                <UiIcon name="download" size={14} /> XER
+              </button>
+              <span className="sim-toolbar__name" title={sim45.fileName}>{sim45.schedule.projectName}</span>
+            </span>
+          )}
+          {sim ? (targetModels.length > 1 && (
+            <label className="threed-test2__tier" title="2단계 자료에서 고른 모델(4D 화면 모델·BIM 모델) 중에서 바꾸기">
+              모델
+              <select value={simModel?.accItemId ?? ''} disabled={busy || !!initError} onChange={e => setSimModelId(e.target.value)}>
+                {targetModels.map(m => <option key={m.accItemId} value={m.accItemId}>{m.name}</option>)}
+              </select>
+            </label>
+          )) : (
+            <button className="btn btn--sm btn--primary" onClick={() => setPickerOpen(true)} disabled={busy || !!initError} aria-label="ACC에서 열기">
+              <UiIcon name="folder" size={14} /> <span className="threed-test__wide">ACC에서 </span>열기
+            </button>
+          )}
           <button className="btn btn--sm" onClick={() => viewerRef.current?.frameAll()} disabled={!modelName}>전체 맞춤</button>
           <button className="btn btn--sm" onClick={() => selection.length && void zoomTo([...selection])} disabled={!selection.length}
             title="선택한 객체로 확대 (Ctrl+클릭으로 여러 개 선택 · 해제: 빈 곳 클릭 또는 Esc)">선택 확대</button>
@@ -1026,7 +1119,12 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               {missing.converted ? (
                 <>
                   <p><strong>{missing.file.name}</strong> 은(는) {tilesName}이 아직 없습니다.</p>
-                  {variant ? <p className="threed-test__empty-sub">{project ? '자체 엔진용 타일은 관리자가 모델 변환 작업(GitHub Actions)으로 만듭니다.' : '3차 화면은 시험판이라 시험 타일을 만든 모델만 열립니다(GitHub Actions에서 생성).'}</p> : <>
+                  {variant && sim ? <>
+                  <p className="threed-test__empty-sub">2단계에서 고른 모델로 화면용 타일을 한 번 만들면 이후에는 바로 열립니다(모델 크기에 따라 수 분~수십 분).</p>
+                  {job ? <p className="threed-test__empty-sub">{job.note}</p>
+                    : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>3D 타일 만들기</button>
+                      : <p className="threed-test__empty-sub">프로젝트 관리자가 이 화면에서 만들 수 있습니다.</p>}
+                  </> : variant ? <p className="threed-test__empty-sub">{project ? '자체 엔진용 타일은 관리자가 모델 변환 작업(GitHub Actions)으로 만듭니다.' : '3차 화면은 시험판이라 시험 타일을 만든 모델만 열립니다(GitHub Actions에서 생성).'}</p> : <>
                   <p className="threed-test__empty-sub">2차 화면은 시제품이라 타일을 만든 모델만 열립니다. 변환된 모델로부터 만들며 보통 10~20분 걸립니다.</p>
                   {job ? <p className="threed-test__empty-sub">{job.note}</p>
                     : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>2차 타일 만들기</button>
@@ -1035,8 +1133,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 </>
               ) : (
                 <>
-                  <p><strong>{missing.file.name}</strong> 은(는) 아직 변환되지 않은 모델입니다.</p>
-                  <p className="threed-test__empty-sub">먼저 「3D뷰 (신규 테스트)」에서 이 모델을 열어 변환한 뒤, 여기서 2차 타일을 만들 수 있습니다.</p>
+                  <p><strong>{missing.file.name}</strong> 은(는) 아직 3D 화면용으로 준비되지 않은 모델입니다.</p>
+                  {sim
+                    ? <p className="threed-test__empty-sub">준비(변환 → 속성 색인 → 화면용 타일)는 프로젝트 관리자가 요청합니다. 그 전에는 2단계 「자료」의 BIM 모델 칸에 3D 화면이 준비된 모델(예: 현장 통합 모델)을 함께 고르면 여기서 그 모델로 볼 수 있습니다.</p>
+                    : <p className="threed-test__empty-sub">먼저 「3D뷰 (신규 테스트)」에서 이 모델을 열어 변환한 뒤, 여기서 2차 타일을 만들 수 있습니다.</p>}
                 </>
               )}
             </div>
@@ -1050,9 +1150,14 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {!modelName && !initError && (
             <div className="threed-test__empty">
               <UiIcon name="cube" size={40} />
-              {project
+              {sim ? (
+                <>
+                  <p>{targetModels.length ? '대상 모델을 여는 중…' : '2단계 「자료」의 BIM 모델 칸에서 모델을 고르면 여기서 그 모델이 열립니다.'}</p>
+                  <p className="threed-test__empty-sub">4D 는 그 모델을 확정 공정표의 작업 상태로 칠합니다 — 6단계 연결과 모델의 IPS 코드로 객체를 찾습니다.</p>
+                </>
+              ) : project
                 ? <p>{busy ? '통합모델을 여는 중…' : <>상단 <em>ACC에서 열기</em>로 모델을 여세요. (자체 엔진용 타일이 만들어진 모델만 열립니다)</>}</p>
-                : <p>상단 <em>ACC에서 열기</em>로 모델을 여세요. (2차 엔진용 타일이 생성된 모델만 열립니다)</p>}
+                : <p>상단 <em>ACC에서 열기</em>로 모델을 여세요. ({variant ? '3차 화면 타일을 만든 모델만 열립니다' : '2차 엔진용 타일이 생성된 모델만 열립니다'})</p>}
             </div>
           )}
           {tree && treeOpen && (
@@ -1256,7 +1361,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 )}
                 {hiddenNodes.size > 0 && (
                   <>
-                    <span className="muted">숨김 {hidden.length.toLocaleString()}개</span>
+                    <span className="muted">숨김 {(hidden.length - (fourD?.hidden.length ?? 0)).toLocaleString()}개</span>
                     <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
                   </>
                 )}
@@ -1284,6 +1389,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             </button>
           )}
         </div>
+        {/* 공정·공사비: 3D 아래 도크(3D 영역이 줄어듦 — 패널·성능 표시는 3D 영역 안에 남음). */}
+        {sim && <Sim45dDock sim={sim45} objectCount={selection.length} onSelectActivity={selectActivity} />}
       </div>
       {pickerOpen && (
         <AccFilePicker projectId={projectId} canEdit={canEdit} title="3D 모델 열기" actionLabel="열기" accept={isAccModel}

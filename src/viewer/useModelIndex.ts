@@ -8,11 +8,11 @@ import { openPropsCache, propsCacheOf, propsKey } from './propsCache';
 /** Model index from the cache state (`meta`): tree URL and property shards (scripts/build-meta-index.mjs). */
 export type MetaInfo = { tree: string; shardSize: number; shardCount: number; objects?: number; alias?: string };
 type Pending = {
-  type: 'search' | 'external' | 'levels' | 'level'; query: string; ids?: string[]; key: string; onProgress: (done: number, total: number) => void;
+  type: 'search' | 'external' | 'levels' | 'level' | 'lookup'; query: string; ids?: string[]; key: string; onProgress: (done: number, total: number) => void;
   resolve: (answer: Answer) => void; reject: (e: Error) => void;
 };
 type Shard = Record<string, ObjectProps>;
-type Answer = { ids?: number[]; found?: Record<string, number>; levels?: { value: string; count: number }[] };
+type Answer = { ids?: number[]; found?: Record<string, number>; levels?: { value: string; count: number }[]; lookup?: Record<string, number[]> };
 type MetaState = {
   urn: string; shardSize: number; shardCount: number; cacheName: string | null;
   /** Parsed shards in memory (the most recent PARSED_KEPT), and shards known to be in the browser cache. */
@@ -150,7 +150,7 @@ export function useModelIndex() {
           return;
         }
         state.pending.delete(msg.seq!);
-        if (msg.type === 'result') p.resolve({ ids: msg.ids, found: msg.found, levels: msg.levels });
+        if (msg.type === 'result') p.resolve({ ids: msg.ids, found: msg.found, levels: msg.levels, lookup: msg.lookup });
         else p.reject(new Error(msg.message ?? '검색 실패'));
       };
       worker.onerror = e => {
@@ -195,8 +195,15 @@ export function useModelIndex() {
     return (await ask(meta, 'level', value, undefined, () => {})).ids ?? [];
   }, [ask]);
 
+  /** 4D/5D: for each exact "label value" (e.g. 'IfcGUID 1YtB3…'), the objects that have it (links made on another model). */
+  const lookupValues = useCallback(async (entries: string[], onProgress: (done: number, total: number) => void = () => {}) => {
+    const meta = metaRef.current;
+    if (!meta || !entries.length) return {} as Record<string, number[]>;
+    return (await ask(meta, 'lookup', '', entries, onProgress)).lookup ?? {};
+  }, [ask]);
+
   /** The external id of one object (from its property shard), or null. */
   const externalOf = useCallback(async (dbId: number): Promise<string | null> => (await loadProps(dbId))?.x ?? null, [loadProps]);
 
-  return { tree, note, open, reset, loadProps, searchValues, prefetch, findExternal, externalOf, levels, levelObjects };
+  return { tree, note, open, reset, loadProps, searchValues, lookupValues, prefetch, findExternal, externalOf, levels, levelObjects };
 }

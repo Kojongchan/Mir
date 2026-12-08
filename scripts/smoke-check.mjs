@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global document -- page.evaluate / waitForFunction 안의 콜백은 브라우저에서 돈다 */
 // =====================================================================
 // MIR_VDC — 배포 화면 자동 점검(스모크 테스트).
 //
@@ -44,7 +45,7 @@ const t0 = Date.now();
 /** 한 점검: 실패해도 다음 점검은 계속(로그인·프로젝트 찾기만 예외). */
 async function check(name, fn, { fatal = false } = {}) {
   const started = Date.now();
-  let ok = false, detail = '', skipped = false, shot = '';
+  let ok = false, detail, skipped = false, shot;
   try {
     const r = await fn();
     if (r && typeof r === 'object' && 'skip' in r) { skipped = true; detail = r.skip; }

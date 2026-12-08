@@ -28,13 +28,13 @@ const Drawings = lazy(() => named(import('./pages/Drawings'), 'Drawings'));
 const Quantities = lazy(() => named(import('./pages/Quantities'), 'Quantities'));
 const Admin = lazy(() => named(import('./pages/Admin'), 'Admin'));
 const FileViewer = lazy(() => named(import('./pages/FileViewer'), 'FileViewer'));
-const AccModels = lazy(() => named(import('./pages/AccModels'), 'AccModels'));
 const StyleGuide = lazy(() => named(import('./pages/StyleGuide'), 'StyleGuide'));
 // 3D뷰(신규 테스트) — 자체 뷰어 엔진(Three.js+web-ifc)을 네이티브 메뉴로 검증.
 const ThreeDTest = lazy(() => named(import('./pages/ThreeDTest'), 'ThreeDTest'));
 // 3D뷰(신규 테스트 2차) — 표준 3D Tiles + three.js 엔진 시제품(D23). 기존 화면과 비교용.
 const ThreeDTest2 = lazy(() => named(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
 const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'));
+const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();
@@ -107,8 +107,8 @@ export default function App() {
                 세 뷰가 연동되는 문제가 생긴다(S52 버그). */}
             {/* 통합모델(3D): 현장별 뷰어(0043) — 기본 자체 엔진, 'aps' 현장·타일 없는 모델은 기존 Autodesk 뷰어. */}
             <Route path="model" element={<ModelRoute key="model" />} />
-            {/* 공정관리(4D) = APS(ACC) 모델 위 4D 시뮬(S50). */}
-            <Route path="viewer" element={<AccModels key="fourd" mode4d />} />
+            {/* 예전 공정관리(4D) 주소 → 공정·공사비(4D/5D)(D40). */}
+            <Route path="viewer" element={<Navigate to="../4d5d" replace />} />
             {/* 간섭검토 = APS(ACC) 모델 위 간섭(S49). */}
             {/* 간섭검토: 현장별 뷰어(0043) — 자체 엔진(간섭 모델 acc_clash), 'aps' 현장·타일 없는 모델은 기존 뷰어. */}
             <Route path="clash" element={<ModelRoute key="clash" purpose="clash" />} />
@@ -117,6 +117,10 @@ export default function App() {
             {/* One page, two tilesets: the keys make switching between them start a fresh viewer. */}
             <Route path="model-test-2" element={<ThreeDTest2 key="tiles3d" />} />
             <Route path="model-test-3" element={<ThreeDTest2 key="tiles3d-svf" variant="svf" />} />
+            {/* 공정·공사비(4D/5D): 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md */}
+            {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
+            <Route path="4d5d" element={<FourDFiveDRoute />} />
+            {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}
             <Route path="quantities" element={<Quantities />} />
             <Route path="drawings" element={<Drawings />} />
             <Route path="docs" element={<DocumentManager />} />
