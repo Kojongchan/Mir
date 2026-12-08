@@ -21,6 +21,7 @@ import {
   deleteClashTest,
   setClashStatus,
   linkClashIssue,
+  syncIssueFromClash,
   type ClashTestMeta,
 } from '../lib/clashApi';
 import { runApsClashDetection, targetKey, type ApsMetaResolver } from '../lib/apsClash';
@@ -35,6 +36,7 @@ import { listIssueCategories, type IssueCategory } from '../lib/issueCategories'
 import type { ApsMapping } from '../lib/apsMapping';
 import { listProjectMembers, memberLabel, type ProjectMember } from '../lib/members';
 import { useAuth } from '../auth/AuthProvider';
+import { issueStatusForClash } from '../lib/issues';
 
 interface Props {
   viewer: any;
@@ -279,6 +281,8 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
     if (dbBacked) {
       try {
         await setClashStatus(r.id, s);
+        // 연결된 이슈도 함께(간섭 해결 = 이슈 완료, 승인 = 종료 — issues.ts 연동 규칙).
+        if (r.issueId) await syncIssueFromClash(r.issueId, s, authorName).catch(() => null);
       } catch (e) {
         setStatus(`상태 저장 실패: ${(e as Error).message}`);
       }
@@ -362,6 +366,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
           due_date: issueDue || null,
           global_id: globalId,
           global_id_b: globalIdB,
+          status: issueStatusForClash(r.status), // 간섭과 같은 단계에서 시작(1:1 흐름)
         },
         authorName,
       );

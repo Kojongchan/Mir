@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { linkedClashOf } from '../lib/clashApi';
+import { CLASH_STATUS_LABEL, type ClashStatus } from '../lib/clash';
 import { EmptyState } from '../components/EmptyState';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
+  CLASH_FLOW,
+  statusesOf,
   PRIORITY_LABEL,
   STATUS_LABEL,
   DUE_LABEL,
@@ -491,9 +495,9 @@ export function Issues() {
         {/* 상태 필터 — 칸반은 상태가 열이라 숨김. 그 외엔 드롭다운. */}
         {view !== 'board' && (
           <select className="issue-dd" value={filter} onChange={(e) => setFilter(e.target.value as IssueStatus | 'all')} aria-label="상태 필터">
-            <option value="all">상태: 전체 ({issues.length})</option>
-            {ISSUE_STATUSES.map((s) => (
-              <option key={s} value={s}>{STATUS_LABEL[s]} ({issues.filter((i) => i.status === s).length})</option>
+            <option value="all">상태: 전체 ({typeFilter === 'all' ? issues.length : issues.filter((i) => i.type === typeFilter).length})</option>
+            {statusKeysFor(issues).map((s) => (
+              <option key={s} value={s}>{statusFilterLabel(typeFilter, s)} ({issues.filter((i) => i.status === s && (typeFilter === 'all' || i.type === typeFilter)).length})</option>
             ))}
           </select>
         )}
@@ -572,6 +576,7 @@ export function Issues() {
           catName={catName}
           onStatus={onStatus}
           onOpen={openIssue}
+          typeFilter={typeFilter}
         />
       )}
 
@@ -667,7 +672,9 @@ function KanbanBoard({
   catName,
   onStatus,
   onOpen,
+  typeFilter = 'all',
 }: {
+  typeFilter?: IssueType | 'all';
   issues: Issue[];
   numberOf: Map<string, number>;
   unread: Set<string>;
@@ -693,7 +700,7 @@ function KanbanBoard({
 
   return (
     <div className="kanban-board">
-      {ISSUE_STATUSES.map((s) => {
+      {statusKeysFor(issues).map((s) => {
         const cols = issues.filter((i) => i.status === s);
         return (
           <div
@@ -710,7 +717,7 @@ function KanbanBoard({
             }}
           >
             <div className="kanban-col__h">
-              <span className={`issue-badge issue-${s}`}>{STATUS_LABEL[s]}</span>
+              <span className={`issue-badge issue-${s}`}>{typeFilter === 'all' ? STATUS_LABEL[s] : statusLabelFor(typeFilter, s, STATUS_LABEL[s])}</span>
               <span className="muted">{cols.length}</span>
             </div>
             <div className="kanban-col__b">
@@ -742,7 +749,7 @@ function KanbanBoard({
                     <div className="kanban-card__meta">
                       <span className={`issue-prio issue-prio-${it.priority}`}>{PRIORITY_LABEL[it.priority]}</span>
                       {it.type !== 'general' && (
-                        <span className="muted">{statusLabelFor(it.type, it.status, '')}</span>
+                        <span className="muted">{statusLabelFor(it.type, it.status, '', !!it.global_id_b)}</span>
                       )}
                       {it.assignee_name && <span className="muted ic"><UiIcon name="user" size={12} /> {it.assignee_name}</span>}
                       {it.due_date && (ds === 'overdue' || ds === 'soon') && (
@@ -800,7 +807,7 @@ function PinBoard({
       <button className="cde-link" onClick={() => onOpen(it.id)}>
         #{numberOf.get(it.id)} {it.title}
       </button>
-      <span className={`issue-badge issue-${it.status}`}>{statusLabelFor(it.type, it.status, STATUS_LABEL[it.status])}</span>
+      <span className={`issue-badge issue-${it.status}`}>{statusLabelFor(it.type, it.status, STATUS_LABEL[it.status], !!it.global_id_b)}</span>
       <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>{extra}</span>
     </div>
   );
@@ -831,7 +838,7 @@ function PinBoard({
                 onClick={() =>
                   navigate(
                     it.global_id_b
-                      ? `/project/${projectId}/clash?focusClashA=${encodeURIComponent(it.global_id!)}&focusClashB=${encodeURIComponent(it.global_id_b)}`
+                      ? `/project/${projectId}/clash?focusClashA=${encodeURIComponent(it.global_id!)}&focusClashB=${encodeURIComponent(it.global_id_b)}&clashIssue=${it.id}`
                       : `/project/${projectId}/model?focusGlobalId=${encodeURIComponent(it.global_id!)}`,
                   )
                 }
@@ -922,14 +929,14 @@ function IssueRow({
             <span style={{ fontWeight: unread && !open ? 700 : 400 }}>{issue.title}</span>
           </button>
         </td>
-        <td><span className={`issue-badge issue-${issue.status}`}>{statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status])}</span></td>
+        <td><span className={`issue-badge issue-${issue.status}`}>{statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status], !!issue.global_id_b)}</span></td>
         <td><span className={`issue-prio issue-prio-${issue.priority}`}>{PRIORITY_LABEL[issue.priority]}</span></td>
         <td className="nowrap">{issue.assignee_name || '—'}</td>
         <td><DueCell issue={issue} /></td>
         <td className="right nowrap">
           {canStatus ? (
             <select value={issue.status} onChange={(e) => onStatus(issue, e.target.value as IssueStatus)} aria-label="상태 변경">
-              {ISSUE_STATUSES.map((s) => <option key={s} value={s}>{statusLabelFor(issue.type, s, STATUS_LABEL[s])}</option>)}
+              {statusesOf(issue).map((s) => <option key={s} value={s}>{statusLabelFor(issue.type, s, STATUS_LABEL[s], !!issue.global_id_b)}</option>)}
             </select>
           ) : (
             <span className="muted">—</span>
@@ -1158,7 +1165,7 @@ function IssueDetail({
           <div className="issue-facts">
             <span><b>항목</b> {catName(issue.category_id) ? <span className="issue-cat-badge">{catName(issue.category_id)}</span> : '미지정'}</span>
             <span><b>유형</b> <TypeBadge type={issue.type} /></span>
-            <span><b>상태</b> <span className={`issue-badge issue-${issue.status}`}>{statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status])}</span></span>
+            <span><b>상태</b> <span className={`issue-badge issue-${issue.status}`}>{statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status], !!issue.global_id_b)}</span></span>
             <span><b>우선순위</b> <span className={`issue-prio issue-prio-${issue.priority}`}>{PRIORITY_LABEL[issue.priority]}</span></span>
             <span><b>담당</b> {assignedMember ? memberLabel(assignedMember) : issue.assignee_name || '미지정'}</span>
             <span><b>마감</b> {issue.due_date ? formatDate(issue.due_date) : '—'}</span>
@@ -1292,7 +1299,7 @@ function IssueDetail({
                   onClick={() =>
                     navigate(
                       issue.global_id_b
-                        ? `/project/${issue.project_id}/clash?focusClashA=${encodeURIComponent(issue.global_id!)}&focusClashB=${encodeURIComponent(issue.global_id_b)}`
+                        ? `/project/${issue.project_id}/clash?focusClashA=${encodeURIComponent(issue.global_id!)}&focusClashB=${encodeURIComponent(issue.global_id_b)}&clashIssue=${issue.id}`
                         : `/project/${issue.project_id}/model?focusGlobalId=${encodeURIComponent(issue.global_id!)}`,
                     )
                   }
@@ -1301,6 +1308,7 @@ function IssueDetail({
                   <UiIcon name="pin" size={14} /> 위치 보기 {issue.global_id_b ? '(간섭 뷰)' : '(3D 모델)'}
                 </button>
               )}
+              {issue.global_id_b && <LinkedClashNote issueId={issue.id} status={issue.status} />}
               {hasLocation && (
                 <button
                   onClick={() =>
@@ -1850,4 +1858,43 @@ function eventText(ev: IssueEvent): string {
     case 'comment': return `코멘트 — ${ev.to_value ?? ''}`;
     default: return ev.kind;
   }
+}
+
+/**
+ * 상태 필터 문구: 유형을 고르면 그 유형의 흐름 이름(품질 = 부적합 등록·시정 중…), 전체면 공통 이름에 유형별 예를 덧붙임
+ * (목록 뱃지는 유형별 이름이라 「신규」만 보고는 「부적합 등록」과 같은 것인지 알기 어려웠다).
+ */
+/** 상태 목록: 공통 5단계에 간섭 이슈가 있으면 검토완료·수정중을 그 흐름 순서대로 끼움. */
+function statusKeysFor(issues: Issue[]): IssueStatus[] {
+  if (!issues.some((i) => i.global_id_b)) return ISSUE_STATUSES;
+  const out: IssueStatus[] = [];
+  for (const s of ISSUE_STATUSES) {
+    if (s === 'resolved') for (const x of CLASH_FLOW) if (!ISSUE_STATUSES.includes(x)) out.push(x);
+    out.push(s);
+  }
+  return out;
+}
+
+function statusFilterLabel(type: IssueType | 'all', s: IssueStatus): string {
+  if (s === 'reviewed' || s === 'fixing') return `${STATUS_LABEL[s]} (간섭)`;
+  if (type !== 'all') return statusLabelFor(type, s, STATUS_LABEL[s]);
+  const names = [...new Set([...ISSUE_TYPES.map((t) => statusLabelFor(t, s, STATUS_LABEL[s])), statusLabelFor('general', s, STATUS_LABEL[s], true)]
+    .filter((x) => x !== STATUS_LABEL[s]))];
+  return names.length ? `${STATUS_LABEL[s]} (${names.join('·')})` : STATUS_LABEL[s];
+}
+
+/** 간섭에서 만든 이슈: 연결된 간섭 결과와 그 상태(간섭 상태는 이슈 상태를 따라 바뀜). */
+function LinkedClashNote({ issueId, status }: { issueId: string; status: IssueStatus }) {
+  const [info, setInfo] = useState<{ testName: string; status: ClashStatus } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void linkedClashOf(issueId).then((x) => { if (alive) setInfo(x); }).catch(() => {});
+    return () => { alive = false; };
+  }, [issueId, status]);
+  if (!info) return null;
+  return (
+    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 바꾸면 간섭 결과의 상태도 함께 바뀝니다(완료 = 해결, 종료 = 승인)">
+      간섭 결과 「{info.testName}」 · 간섭 상태 <b>{CLASH_STATUS_LABEL[info.status]}</b>
+    </span>
+  );
 }

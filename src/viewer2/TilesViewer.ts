@@ -10,8 +10,9 @@ import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, MeshBasicM
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { ObjectStateTexture, createPickMaterial, createSurfaceMaterial, createTerrainMaterial } from './objectState';
+import { ObjectStateTexture, createGhostMaterial, createPickMaterial, createSurfaceMaterial, createTerrainMaterial, type GhostMode } from './objectState';
 import { OutlinePass } from './outline';
+import { snapNear, type SnapResult } from './snap';
 import { PROFILES, detailOf, probeDevice, type DeviceProfile, type DeviceTier, type Quality } from './deviceProfile';
 import { runOf, tileCachePlugin, type TileCacheStats } from './tileCache';
 import { nearestFiles, structureFiles, type NearbyFile } from './prefetch';
@@ -115,6 +116,8 @@ export class TilesViewer {
   private state: ObjectStateTexture | null = null;
   private surface: { opaque: Material; transparent: Material } | null = null;
   private pickMaterial: ReturnType<typeof createPickMaterial> | null = null;
+  /** 간섭 보기 반투명·투명: the blended pass over the picture (objectState.ts createGhostMaterial). */
+  private ghostMaterial: ReturnType<typeof createGhostMaterial> | null = null;
   private readonly pickTarget = new WebGLRenderTarget(1, 1);
   private readonly clock = new Clock();
   private readonly resize: ResizeObserver;
@@ -226,7 +229,7 @@ export class TilesViewer {
     // Edge smoothing keeps thin members (rails, railings) continuous from afar instead of breaking into dashes.
     const device = probeDevice();
     this.renderer = new WebGLRenderer({ canvas, antialias: device.antialias, powerPreference: 'high-performance',
-      logarithmicDepthBuffer: true });
+      logarithmicDepthBuffer: true, stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
     this.detectedTier = device.tier;
     this.samples = device.antialias ? 4 : 0;
     this.outline = new OutlinePass(this.samples);
@@ -269,6 +272,7 @@ export class TilesViewer {
     this.state = new ObjectStateTexture(objects);
     this.surface = { opaque: createSurfaceMaterial(this.state, false), transparent: createSurfaceMaterial(this.state, true) };
     this.pickMaterial = createPickMaterial(this.state);
+    this.ghostMaterial = createGhostMaterial(this.state);
     const tiles = new TilesRenderer(`${BASE}tileset.json`);
     // Terrain photos are KTX2 (Basis): transcoded in workers to the GPU's compressed format. The plugin disposes
     // the loader with these tiles, so each opened tileset gets its own.
@@ -435,10 +439,26 @@ export class TilesViewer {
     this.lookAt(target.clone().sub(dir.multiplyScalar(Math.max(eye.distanceTo(target) * ratio, 1))), target);
   }
 
-  /** See-through every object but `keep` (간섭 보기 반투명); null = all solid. */
-  setGhost(keep: Iterable<number> | null): void {
-    this.state?.setGhost(keep);
+  /** 간섭 보기: every object but `keep` see-through ('ghost' 반투명, 'glass' 투명) or hidden ('only'); null = all solid. */
+  setGhost(keep: Iterable<number> | null, mode: GhostMode = 'ghost'): void {
+    this.state?.setGhost(keep, mode);
     this.dirty = true;
+  }
+
+  /** The ghost pass: ghosted objects only, blended over what the scene pass drew into the bound target. */
+  private drawGhosts(): void {
+    if (!this.state?.ghost.on || !this.ghostMaterial) return;
+    const r = this.renderer, autoClear = r.autoClear, background = this.scene.background;
+    const figure = this.walkState?.figure?.group, shown = figure?.visible;
+    if (figure) figure.visible = false;
+    this.scene.background = null;
+    this.scene.overrideMaterial = this.ghostMaterial;
+    r.autoClear = false;
+    r.render(this.scene, this.camera);
+    r.autoClear = autoClear;
+    this.scene.overrideMaterial = null;
+    this.scene.background = background;
+    if (figure) figure.visible = !!shown;
   }
 
   /** Colour per object (colour modes: rgba per dbId, a = 255 painted) under selection and highlight; null = as modelled. */
@@ -457,9 +477,11 @@ export class TilesViewer {
 
   /** Draw the scene to the canvas now (with outlines when on); returns the scene's draw calls and triangles. */
   draw(): { calls: number; triangles: number } {
-    if (this.outline) return this.outline.render(this.renderer, this.scene, this.camera);
+    if (this.outline) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
     this.renderer.render(this.scene, this.camera);
-    return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+    const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+    this.drawGhosts();
+    return counted;
   }
 
   /** Keep the view centred above a panel covering the bottom `px` CSS pixels (0 = none). */
@@ -525,6 +547,67 @@ export class TilesViewer {
     this.dirty = true;
     if (d[0] === 0 && d[1] === 0 && d[2] === 0 && d[3] === 0) return dbId ? { dbId, point: this.controls.getTarget(new Vector3()) } : null;
     return { dbId, point: this.pointAt(x, y, unpackDepth(d, 0) * this.camera.far, view) };
+  }
+
+  /**
+   * 측정 스냅: the pick under (x, y) moved to a vertex or an edge of that object within `px` CSS pixels (snap.ts), or
+   * the face point itself; null when nothing is under the pointer.
+   */
+  snapPick(x: number, y: number, opts: { vertex: boolean; edge: boolean }, px = 12): (SnapResult & { dbId: number }) | null {
+    const hit = this.pick(x, y);
+    if (!hit) return null;
+    if (!this.tiles || !hit.dbId) return { ...hit, kind: 'face' };
+    // Metres per CSS pixel at the hit's distance.
+    const dist = this.camera.position.distanceTo(hit.point);
+    const perPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.canvas.clientHeight);
+    return { ...snapNear(this.tiles.group, hit.dbId, hit.point, perPx * px, opts, this.renderer.clippingPlanes), dbId: hit.dbId };
+  }
+
+  /**
+   * The first surface along a ray from `origin` (scene frame) in direction `dir`, up to `reach` metres, skipping object
+   * `skip` (the object the ray starts on — a vertical from a deck top finds the ground, not the deck's own underside).
+   * Drawn on the GPU like a pick: a one-pixel camera at the origin looking along the ray (hidden, ghosted and cut-away
+   * parts are not hit; the terrain is). Null when nothing is hit.
+   */
+  castRay(origin: Vector3, dir: Vector3, skip = 0, reach = 2000): { point: Vector3; dbId: number } | null {
+    if (!this.pickMaterial || !this.tiles) return null;
+    const d = dir.clone().normalize();
+    const cam = new PerspectiveCamera(0.02, 1, 0.01, reach);
+    if (Math.abs(d.y) > 0.9) cam.up.set(1, 0, 0); // the scene is y-up: a vertical ray needs another up
+    const background = this.scene.background, figure = this.walkState?.figure?.group, shown = figure?.visible;
+    if (figure) figure.visible = false;
+    this.scene.background = null;
+    this.scene.overrideMaterial = this.pickMaterial;
+    const read = (mode: number) => {
+      const pixel = new Uint8Array(4);
+      this.pickMaterial!.uniforms.mode.value = mode;
+      this.pickMaterial!.uniforms.far.value = cam.far;
+      this.renderer.setRenderTarget(this.pickTarget);
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+      this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, 1, 1, pixel);
+      return pixel;
+    };
+    let from = origin.clone(), result: { point: Vector3; dbId: number } | null = null;
+    for (let step = 0; step < 6; step++) {
+      cam.position.copy(from);
+      cam.lookAt(from.clone().add(d));
+      cam.updateMatrixWorld();
+      const depth = read(1);
+      if (depth[0] === 0 && depth[1] === 0 && depth[2] === 0 && depth[3] === 0) break;
+      const id = read(0), dbId = (id[0] << 16) | (id[1] << 8) | id[2];
+      const at = from.clone().addScaledVector(d, unpackDepth(depth, 0) * cam.far);
+      if (skip && dbId === skip) { from = at.addScaledVector(d, 0.005); continue; }
+      result = { point: at, dbId };
+      break;
+    }
+    this.renderer.setRenderTarget(null);
+    this.scene.overrideMaterial = null;
+    this.scene.background = background;
+    if (figure) figure.visible = !!shown;
+    this.dirty = true;
+    return result;
   }
 
   /**
@@ -737,7 +820,7 @@ export class TilesViewer {
     if (this.tiles) { this.world.remove(this.tiles.group); this.tiles.dispose(); this.tiles = null; }
     this.surface?.opaque.dispose(); this.surface?.transparent.dispose(); this.pickMaterial?.dispose();
     this.state?.texture.dispose();
-    this.surface = null; this.pickMaterial = null; this.state = null;
+    this.surface = null; this.pickMaterial = null; this.ghostMaterial?.dispose(); this.ghostMaterial = null; this.state = null;
   }
 
   private applyProfile(tiles: TilesRenderer) {
@@ -1169,7 +1252,8 @@ export class TilesViewer {
     const w = Math.max(1, along(new Vector3(1, 0, 0).applyQuaternion(obj.quaternion)) * 1.1);
     const h = Math.max(1, along(new Vector3(0, 0, 1).applyQuaternion(obj.quaternion)) * 1.1);
     const geo = new PlaneGeometry(w, h).rotateX(-Math.PI / 2);
-    const fill = new Mesh(geo, new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.14, side: DoubleSide, depthTest: true, depthWrite: false }));
+    // 아주 옅게: 잘린 속(원래 색으로 그림)을 주황으로 물들이지 않게(이전 0.14 는 속이 갈색으로 보였다).
+    const fill = new Mesh(geo, new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.05, side: DoubleSide, depthTest: true, depthWrite: false }));
     const edge = new LineSegments(new EdgesGeometry(geo), new LineBasicMaterial({ color: 0xf59e0b, depthTest: false }));
     obj.add(fill, edge);
     this.overlay.add(obj);
@@ -1215,6 +1299,12 @@ export class TilesViewer {
     if (!this.section || !mode || (mode === 'scale' && this.section.mode !== 'box')) { g.detach(); this.dirty = true; return; }
     g.setMode(mode);
     g.setSpace('local'); // along the plane's normal / the box's own axes
+    // 평면: 쓸 수 있는 손잡이만 — 이동은 법선(지역 Y) 화살표 하나, 회전은 평면을 기울이는 두 고리(법선 둘레 회전은 뜻이 없음).
+    const plane = this.section.mode === 'plane';
+    g.showX = !plane || mode === 'rotate';
+    g.showZ = !plane || mode === 'rotate';
+    g.showY = !plane || mode === 'translate';
+    g.setSize(plane ? 0.75 : 0.85);
     g.attach(this.section.obj);
     this.dirty = true;
   }

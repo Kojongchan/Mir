@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
@@ -5,8 +6,9 @@ import { listIssues, createIssue, logIssueEvent, type Issue } from '../lib/issue
 import { listIssueCategories, type IssueCategory } from '../lib/issueCategories';
 import { addIssueViewpoint } from '../lib/issueViewpoints';
 import { MirIssueForm, MirIssuePins, MirIssuePopup, isMirView, type MirViewState } from '../components/model/MirIssueLayer';
-import { MirClashPanel } from '../components/model/MirClashPanel';
-import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureKind } from '../components/model/MirViewTools';
+import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashPanel';
+import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
+import type { SnapKind } from '../viewer2/snap';
 import { AccFilePicker, type PickedAccFile } from '../components/AccFilePicker';
 import { useProjectRole } from '../auth/useProjectRole';
 import { supabase } from '../lib/supabase';
@@ -94,9 +96,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const focusGlobalId = project ? params.get('focusGlobalId') ?? '' : '';
   // 간섭 이슈의 「위치 보기」: 두 부재(?focusClashA=&focusClashB=).
   const focusClashA = project ? params.get('focusClashA') ?? '' : '', focusClashB = project ? params.get('focusClashB') ?? '' : '';
+  const clashIssue = project ? params.get('clashIssue') : null;
+  const clashFocus = useMemo(() => (focusClashA && focusClashB ? { issueId: clashIssue, a: focusClashA, b: focusClashB } : null), [focusClashA, focusClashB, clashIssue]);
   const [clashOpen, setClashOpen] = useState(project && purpose === 'clash');
   // 간섭 결과 보기: A 초록·B 빨강, ghost = 나머지 반투명(아니면 그대로 표시).
-  const [clashView, setClashView] = useState<{ a: number; b: number; ghost: boolean } | null>(null);
+  const [clashView, setClashView] = useState<{ a: number; b: number; mode: ClashViewMode } | null>(null);
   const linkedView = project ? (location.state as { applyApsState?: unknown } | null)?.applyApsState : undefined;
   const linkedViewRef = useRef<MirViewState | null>(isMirView(linkedView) ? linkedView : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -145,9 +149,36 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [measureKind, setMeasureKind] = useState<MeasureKind>('distance');
   const measureKindRef = useRef<MeasureKind>('distance');
   useEffect(() => { measureKindRef.current = measureKind; }, [measureKind]);
-  const [measurePts, setMeasurePts] = useState<{ p: [number, number, number]; z: number }[]>([]);
-  const measurePtsRef = useRef<{ p: [number, number, number]; z: number }[]>([]);
+  const [measurePts, setMeasurePts] = useState<{ p: [number, number, number]; z: number; id: number }[]>([]);
+  const measurePtsRef = useRef<{ p: [number, number, number]; z: number; id: number }[]>([]);
   useEffect(() => { measurePtsRef.current = measurePts; }, [measurePts]);
+  // 스냅(점·선 — CAD 끝점·선 스냅처럼, 끌 수 있음)과 거리의 방향 제한(자유·수평·수직: 첫 점에서 그 방향으로 처음 닿는 객체까지).
+  const [snapOn, setSnapOn] = useState(true);
+  const snapRef = useRef(true);
+  useEffect(() => { snapRef.current = snapOn; }, [snapOn]);
+  const [measureAxis, setMeasureAxis] = useState<MeasureAxis>('free');
+  const axisRef = useRef<MeasureAxis>('free');
+  useEffect(() => { axisRef.current = measureAxis; }, [measureAxis]);
+  /** 마우스 아래 스냅 미리보기(점 위치·종류). */
+  const [measureHover, setMeasureHover] = useState<{ p: [number, number, number]; kind: SnapKind } | null>(null);
+  /** 화면 점 (x, y) → 측정 점: 스냅, 그리고 거리 두 번째 점이면 방향 제한. */
+  const measurePoint = useCallback((x: number, y: number): { p: [number, number, number]; id: number; kind: SnapKind; axis?: 'h' | 'v' } | null => {
+    const viewer = viewerRef.current;
+    if (!viewer) return null;
+    const on = snapRef.current, s = viewer.snapPick(x, y, { vertex: on, edge: on });
+    if (!s) return null;
+    const pts = measurePtsRef.current, axis = axisRef.current;
+    if (measureKindRef.current === 'distance' && pts.length === 1 && axis !== 'free') {
+      const p0 = new Vector3(...pts[0].p);
+      // 장면은 y 가 위. 수직: 누른 점이 위면 위로, 아니면 아래로. 수평: 누른 쪽으로(높이는 첫 점 그대로).
+      const dir = axis === 'v' ? new Vector3(0, s.point.y >= p0.y ? 1 : -1, 0) : new Vector3(s.point.x - p0.x, 0, s.point.z - p0.z);
+      const fallback = axis === 'v' ? new Vector3(p0.x, s.point.y, p0.z) : new Vector3(s.point.x, p0.y, s.point.z);
+      const hit = dir.lengthSq() > 1e-8 ? viewer.castRay(p0, dir, pts[0].id) : null;
+      const q = hit ? hit.point : fallback;
+      return { p: [q.x, q.y, q.z], id: hit?.dbId ?? s.dbId, kind: hit ? 'face' : s.kind, axis };
+    }
+    return { p: [s.point.x, s.point.y, s.point.z], id: s.dbId, kind: s.kind };
+  }, []);
   /** 면적: 지금까지의 점으로 닫는다(3점 이상). */
   const closeArea = useCallback(() => {
     const pts = measurePtsRef.current;
@@ -255,7 +286,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     return out;
   }, [painted, clashView]);
   useEffect(() => { viewerRef.current?.setPaint(paintWithClash); }, [paintWithClash]);
-  useEffect(() => { viewerRef.current?.setGhost(clashView?.ghost ? [clashView.a, clashView.b] : null); }, [clashView]);
+  useEffect(() => { viewerRef.current?.setGhost(clashView && clashView.mode !== 'all' ? [clashView.a, clashView.b] : null, clashView && clashView.mode !== 'all' ? clashView.mode : 'ghost'); }, [clashView]);
   useEffect(() => { setClashView(null); setExplode(null); setMinimap(null); setLevelsOpen(false); }, [tree]);
 
   /** Per-object boxes (objects.bin, tileset frame) for zooming and issue pins; loaded on first use. */
@@ -294,19 +325,18 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       const rect = canvas.getBoundingClientRect();
       if (measuringRef.current) {
         const viewer = viewerRef.current;
-        const hit = viewer?.pick(e.clientX - rect.left, e.clientY - rect.top);
+        const hit = measurePoint(e.clientX - rect.left, e.clientY - rect.top);
         if (!viewer || !hit) { setStatus('측정: 모델 위를 클릭하세요.'); return; }
-        const p: [number, number, number] = [hit.point.x, hit.point.y, hit.point.z];
-        const z = viewer.sceneToModel(p[0], p[1], p[2])[2];
+        const p = hit.p, z = viewer.sceneToModel(p[0], p[1], p[2])[2];
         const kind = measureKindRef.current, pts = measurePtsRef.current;
         // 면적: 첫 점 가까이(12px) 다시 누르면 닫는다.
         if (kind === 'area' && pts.length >= 3) {
           const first = viewer.sceneToScreen(pts[0].p[0], pts[0].p[1], pts[0].p[2]);
           if (first && Math.hypot(first.x - (e.clientX - rect.left), first.y - (e.clientY - rect.top)) < 12) { closeArea(); return; }
         }
-        const next = [...pts, { p, z }];
+        const next = [...pts, { p, z, id: hit.id }];
         const need = kind === 'distance' ? 2 : kind === 'angle' ? 3 : Infinity;
-        if (next.length >= need) { setMeasures(m => [...m, { kind, pts: next.map(x => x.p), zs: next.map(x => x.z) }]); setMeasurePts([]); }
+        if (next.length >= need) { setMeasures(m => [...m, { kind, pts: next.map(x => x.p), zs: next.map(x => x.z), axis: hit.axis }]); setMeasurePts([]); setMeasureHover(null); }
         else setMeasurePts(next);
         return;
       }
@@ -327,11 +357,31 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       const eye = viewer.camera.position.clone().lerp(hit.point, 0.6);
       viewer.lookAt(eye, hit.point);
     };
+    // 측정 중 마우스 아래 스냅 미리보기(80ms 마다, 끄는 중·버튼 누른 채로는 안 함).
+    let hoverAt = 0, hoverTimer = 0;
+    const onMove = (e: PointerEvent) => {
+      if (!measuringRef.current || e.buttons) return;
+      const run = () => {
+        hoverAt = performance.now();
+        const rect = canvas.getBoundingClientRect(), h = measurePoint(e.clientX - rect.left, e.clientY - rect.top);
+        setMeasureHover(h ? { p: h.p, kind: h.kind } : null);
+      };
+      window.clearTimeout(hoverTimer);
+      const wait = 80 - (performance.now() - hoverAt);
+      if (wait <= 0) run(); else hoverTimer = window.setTimeout(run, wait);
+    };
+    const onLeave = () => { window.clearTimeout(hoverTimer); setMeasureHover(null); };
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('dblclick', onDouble);
-    return () => { canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp); canvas.removeEventListener('dblclick', onDouble); };
-  }, []);
+    return () => {
+      window.clearTimeout(hoverTimer);
+      canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp); canvas.removeEventListener('dblclick', onDouble);
+      canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerleave', onLeave);
+    };
+  }, [measurePoint]);
 
   // Keys, unless a dialog or a text field takes them (the search box clears itself on Escape): Escape stops choosing
   // where a walk starts, else clears the selection (up close there may be no empty spot left to click), H hides it, I shows only it, Shift+H shows
@@ -460,25 +510,39 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       const pinnedItem = clash ? acc.acc_clash_item_id : acc.acc_default_item_id;
       const pinnedName = clash ? acc.acc_clash_name : acc.acc_default_name;
       if (!acc.acc_project_id || !pinnedUrn) { unavailable.current?.(acc.acc_project_id ? 'no-model' : 'no-mapping'); return; }
-      let order: OpenCandidate[] = [{ urn: pinnedUrn, versionNumber: null }];
-      if (pinnedItem) {
-        try {
-          const r = await accFetch({ action: 'versions', project: acc.acc_project_id, item: pinnedItem });
-          order = openOrder(pinnedUrn, r.versions ?? [], 5);
-        } catch { /* the designated version */ }
-      }
+      // ACC 버전 확인(≈4초)과 타일 열기(≈3초)를 차례로 하던 것을 함께: 지난번에 연 버전(처음이면 지정 버전)을 바로 열고,
+      // 버전 목록이 오면 그보다 새 버전에 타일이 있을 때만 바꿔 연다(로딩 측정 12-08: 첫 화면 ≈12초 중 7초가 이 둘).
+      const lastKey = `mir.viewer2.lastOpened:${projectId}:${purpose}`;
+      let last: string | null = null;
+      try { last = localStorage.getItem(lastKey); } catch { /* private mode */ }
+      const pinnedOnly: OpenCandidate[] = [{ urn: pinnedUrn, versionNumber: null }];
+      const ordering: Promise<OpenCandidate[]> = pinnedItem
+        ? accFetch({ action: 'versions', project: acc.acc_project_id, item: pinnedItem })
+          .then(r => openOrder(pinnedUrn, r.versions ?? [], 5)).catch(() => pinnedOnly)
+        : Promise.resolve(pinnedOnly);
       const file: PickedAccFile = { accProjectId: acc.acc_project_id, accItemId: pinnedItem ?? '', accUrn: null,
         name: pinnedName || (clash ? '간섭 모델' : '통합모델'), size: null, folderId: null, folderIds: [], folderNames: [] };
       startViewRef.current = linkedViewRef.current ?? loadHomeView(`${projectId}:${purpose}`);
       linkedViewRef.current = null;
-      for (const c of order) {
+      const guess = last || pinnedUrn;
+      let opened: string | null = (await openModel({ ...file, accUrn: guess }, true)) ? guess : null;
+      if (cancelled) return;
+      const order = await ordering;
+      if (cancelled) return;
+      // 이미 연 것보다 앞(새 버전)인 후보만, 아직 아무것도 못 열었으면 전부. 열린 것이 목록에 없으면(지정 바뀜) 전부.
+      const at = opened ? order.findIndex(c => c.urn === opened) : -1;
+      for (const c of at >= 0 ? order.slice(0, at) : order) {
         if (cancelled) return;
-        if (await openModel({ ...file, accUrn: c.urn }, true)) {
-          if (!cancelled) setPinnedNote(versionNote(c, order[0]));
-          return;
-        }
+        if (await openModel({ ...file, accUrn: c.urn }, true)) { opened = c.urn; break; }
       }
-      if (!cancelled) { setStatus(''); unavailable.current?.('no-tiles'); }
+      if (cancelled) return;
+      if (opened) {
+        const c = order.find(x => x.urn === opened) ?? { urn: opened, versionNumber: null };
+        setPinnedNote(versionNote(c, order[0]));
+        try { localStorage.setItem(lastKey, opened); } catch { /* private mode */ }
+        return;
+      }
+      setStatus(''); unavailable.current?.('no-tiles');
     })().catch(e => { if (!cancelled) setStatus(`열기 실패: ${errMessage(e)}`); });
     return () => { cancelled = true; };
     // openModel changes with the model index; the designated model is opened once per page.
@@ -562,15 +626,6 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setSelection([id]); setRevealDb(id);
     void zoomTo([id]);
   }, [focusGlobalId, anchors, zoomTo]);
-  useEffect(() => {
-    const key = `${focusClashA}|${focusClashB}`;
-    if (!focusClashA || focusedLink.current === key) return;
-    const ids = [anchors.get(focusClashA), anchors.get(focusClashB)].filter((x): x is number => x !== undefined);
-    if (!ids.length) return;
-    focusedLink.current = key;
-    setSelection(ids); setRevealDb(ids[ids.length - 1]);
-    void zoomTo(ids);
-  }, [focusClashA, focusClashB, anchors, zoomTo]);
   // A viewpoint saved in this engine (협업·이슈 「3D에서 열기」) is the start view of the designated model (above).
 
   /** The view now (camera + snapshot) saved as a viewpoint of the issue — best effort, like the Autodesk viewer. */
@@ -612,13 +667,27 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const sectionRef = useRef<Section | null>(null);
   /** 단면 상자 안내 전의 상태 줄(파일 이름 등) — 상자를 끄거나 평면으로 바꾸면 되돌린다. */
   const statusBeforeBox = useRef('');
+  const selectionNow = useRef<readonly number[]>([]);
+  useEffect(() => { selectionNow.current = selection; }, [selection]);
   useEffect(() => {
     const viewer = viewerRef.current, prev = sectionRef.current;
     sectionRef.current = section;
     if (section?.mode !== 'box') setStatus(s => (s.startsWith('단면 상자') ? statusBeforeBox.current : s));
     if (!viewer) return;
     if (!section) { viewer.sectionClear(); return; }
-    if (section.mode === 'plane' && (!prev || prev.mode !== 'plane' || prev.axis !== section.axis)) viewer.sectionPlane(section.axis);
+    if (section.mode === 'plane' && !prev && selectionNow.current.length) {
+      // 처음 켤 때 선택한 객체가 있으면 그 가운데를 지나는 평면(구조물 가운데는 화면 밖일 때가 많다).
+      viewer.sectionPlane(section.axis);
+      const ids = expand(selectionNow.current), loading = loadBoxes();
+      void loading?.then(boxes => {
+        const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        for (const id of ids) {
+          if (id * 6 + 5 >= boxes.length || Number.isNaN(boxes[id * 6])) continue;
+          for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], boxes[id * 6 + a]); b[a + 3] = Math.max(b[a + 3], boxes[id * 6 + 3 + a]); }
+        }
+        if (b.every(Number.isFinite) && sectionRef.current?.mode === 'plane') viewer.sectionPlane(sectionRef.current.axis, viewer.sceneBoxOf(b).getCenter(new Vector3()));
+      });
+    } else if (section.mode === 'plane' && (!prev || prev.mode !== 'plane' || prev.axis !== section.axis)) viewer.sectionPlane(section.axis);
     viewer.sectionGizmo(section.gizmo);
   }, [section]);
   useEffect(() => { setSection(null); }, [tree]);
@@ -672,15 +741,25 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   /** 간섭 결과 한 건: 두 부재를 선택해 보여 준다. */
   const showClash = useCallback((a: number, b: number) => {
     setSelection([]); setRevealDb(b);
-    setClashView(v => ({ a, b, ghost: v ? v.ghost : true }));
+    setClashView(v => ({ a, b, mode: v ? v.mode : 'ghost' }));
     void zoomTo([a, b]);
   }, [zoomTo]);
+  useEffect(() => {
+    const key = `${focusClashA}|${focusClashB}`;
+    if (!focusClashA || focusedLink.current === key) return;
+    const ids = [anchors.get(focusClashA), anchors.get(focusClashB)].filter((x): x is number => x !== undefined);
+    if (!ids.length) return;
+    focusedLink.current = key;
+    // 두 부재를 간섭 보기로(A 초록·B 빨강, 나머지 반투명). 간섭 창은 그 이슈를 만든 결과·항목을 찾아 연다(focus).
+    if (ids.length === 2) showClash(ids[0], ids[1]);
+    else { setSelection(ids); setRevealDb(ids[ids.length - 1]); void zoomTo(ids); }
+  }, [focusClashA, focusClashB, anchors, zoomTo, showClash]);
   /** 보고서용: 한 건을 비추고(바로, 애니메이션 없이) 타일이 다 들어온 뒤 한 장. */
   const captureClash = useCallback(async (a: number, b: number): Promise<string | null> => {
     const viewer = viewerRef.current;
     if (!viewer) return null;
     setSelection([]);
-    setClashView({ a, b, ghost: true });
+    setClashView(v => ({ a, b, mode: v && v.mode !== 'all' ? v.mode : 'ghost' }));
     await zoomTo([a, b], false);
     await viewer.settle(8000);
     const blob = await viewer.snapshot(900).catch(() => null);
@@ -1016,8 +1095,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             return popup;
           })()}
           {issueFormOpen && <MirIssueForm categories={issueCats} onSubmit={submitIssue} onClose={() => setIssueFormOpen(false)} />}
-          {project && viewerRef.current && (measures.length > 0 || measurePts.length > 0) && (
-            <MirMeasureLayer viewer={viewerRef.current} measures={measures} pending={measurePts.map(x => x.p)} kind={measureKind} />
+          {project && viewerRef.current && (measures.length > 0 || measurePts.length > 0 || (measuring && measureHover)) && (
+            <MirMeasureLayer viewer={viewerRef.current} measures={measures} pending={measurePts.map(x => x.p)} kind={measureKind} hover={measuring ? measureHover : null} />
           )}
           {project && vpOpen && viewerRef.current && (
             <MirViewpointPanel viewer={viewerRef.current} projectId={`${projectId}:${purpose}`} onClose={() => setVpOpen(false)} onStatus={setStatus} />
@@ -1038,10 +1117,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {levelsOpen && tree && <MirLevelPanel load={index.levels} onPick={v => void isolateLevel(v)} onShowAll={showAll} onClose={() => setLevelsOpen(false)} />}
           {markupImage && <MirMarkupEditor image={markupImage} fileName={`${(modelName || '3D').replace(/\.[^.]+$/, '')}_마크업.png`} onClose={() => setMarkupImage(null)} />}
           {project && clashOpen && tree && (
-            <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} urls={() => urlsRef.current} boxes={loadBoxes}
+            <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} focus={clashFocus} urls={() => urlsRef.current} boxes={loadBoxes}
               externalOf={index.externalOf} findExternal={index.findExternal} onShow={showClash} snapshot={snapshotUrl}
-              view={clashView ? (clashView.ghost ? 'ghost' : 'all') : null}
-              onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, ghost: mode === 'ghost' }))}
+              view={clashView ? clashView.mode : null}
+              onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, mode }))}
               capture={captureClash} fileOf={fileOf}
               onIssueCreated={reloadIssues} onClose={() => { setClashOpen(false); setClashView(null); }} />
           )}
@@ -1050,10 +1129,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             {measuring && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="측정">
                 <strong>측정</strong>
-                {(['distance', 'angle', 'area'] as const).map(k => (
-                  <button key={k} type="button" className={`btn btn--sm${measureKind === k ? ' btn--primary' : ''}`}
-                    onClick={() => { setMeasureKind(k); setMeasurePts([]); }}>{k === 'distance' ? '거리' : k === 'angle' ? '각도' : '면적'}</button>
-                ))}
+                <span className="mir-seg">
+                  {(['distance', 'angle', 'area'] as const).map(k => (
+                    <button key={k} type="button" className={`btn btn--sm${measureKind === k ? ' btn--primary' : ''}`} aria-pressed={measureKind === k}
+                      onClick={() => { setMeasureKind(k); setMeasurePts([]); }}>{k === 'distance' ? '거리' : k === 'angle' ? '각도' : '면적'}</button>
+                  ))}
+                </span>
+                <button type="button" className={`btn btn--sm${snapOn ? ' btn--primary' : ''}`} onClick={() => setSnapOn(v => !v)}
+                  title="스냅: 가까운 꼭짓점(□)·모서리 선(◇)에 붙습니다. 끄면 누른 면 위의 점 그대로">스냅 {snapOn ? '켬' : '끔'}</button>
+                {measureKind === 'distance' && <span className="mir-seg">{(['free', 'h', 'v'] as const).map(a => (
+                  <button key={a} type="button" className={`btn btn--sm${measureAxis === a ? ' btn--primary' : ''}`} onClick={() => { setMeasureAxis(a); setMeasurePts([]); }}
+                    title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 누른 쪽으로 수평으로 나아가 처음 닿는 객체까지(닿지 않으면 누른 점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 닿는 객체·지형까지(닿지 않으면 누른 점까지의 높이차)'}>
+                    {a === 'free' ? '자유' : a === 'h' ? '수평' : '수직'}</button>
+                ))}</span>}
                 <span className="muted">{measureKind === 'distance' ? (measurePts.length ? '끝점을 클릭' : '시작점을 클릭')
                   : measureKind === 'angle' ? ['첫 점을 클릭', '꼭짓점을 클릭', '끝점을 클릭'][measurePts.length] ?? ''
                     : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 누르거나 「닫기」'} · 측정 {measures.length}개</span>
@@ -1073,28 +1161,32 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             {section && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="단면">
                 <strong>단면</strong>
+                <span className="mir-seg">
                 <button type="button" className={`btn btn--sm${section.mode === 'plane' ? ' btn--primary' : ''}`}
                   onClick={() => { viewerRef.current?.sectionPlane(section.axis); setSection({ ...section, mode: 'plane', gizmo: section.gizmo === 'scale' ? 'translate' : section.gizmo }); }}
                   title="평면 하나로 자르기">평면</button>
                 <button type="button" className={`btn btn--sm${section.mode === 'box' ? ' btn--primary' : ''}`} onClick={() => void sectionBoxFit()}
                   title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '모델 전체 크기의 상자 — 손잡이로 줄여 원하는 부분만 남기기'}>
                   {selection.length ? '상자(선택)' : '상자(전체)'}</button>
-                <span className="threed-test2__sep" />
+                </span>
                 {section.mode === 'plane' && (
                   <>
-                    {(['X축', 'Y축', '높이'] as const).map((label, a) => (
-                      <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
-                        onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
-                    ))}
+                    <span className="mir-seg">
+                      {(['X축', 'Y축', '높이'] as const).map((label, a) => (
+                        <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
+                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
+                      ))}
+                    </span>
                     <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.sectionFlip()} title="잘라 내는 쪽 바꾸기">뒤집기</button>
-                    <span className="threed-test2__sep" />
                   </>
                 )}
+                <span className="mir-seg" title="손잡이 종류">
                 {([['translate', '이동'], ['rotate', '회전'], ...(section.mode === 'box' ? [['scale', '크기']] : [])] as ['translate' | 'rotate' | 'scale', string][]).map(([g, label]) => (
                   <button key={g} type="button" className={`btn btn--sm${section.gizmo === g ? ' btn--primary' : ''}`}
                     onClick={() => setSection({ ...section, gizmo: section.gizmo === g ? null : g })}
                     title={`손잡이: ${label} (화살표·고리·상자를 끌기, 다시 누르면 손잡이 숨김)`}>{label}</button>
                 ))}
+                </span>
                 <button type="button" className="btn btn--sm" onClick={() => setSection(null)}>끄기</button>
               </div>
             )}
@@ -1147,7 +1239,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.setWalk(false)} title="보행 끝내기 (일반 조작으로)">끝내기</button>
               </div>
             )}
-            {tree && (selection.length > 0 || hiddenNodes.size > 0 || visibility.past.length > 0) && (
+            {/* 선택이나 숨긴 객체가 있을 때만(다 다시 보이면 닫힘 — 되돌리기 기록만 남아 버튼이 떠 있던 것; Ctrl+Z 는 그대로). */}
+            {tree && (selection.length > 0 || hiddenNodes.size > 0) && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="선택과 보이기">
                 {selection.length > 0 && (
                   <>
@@ -1164,7 +1257,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                     <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
                   </>
                 )}
-                {visibility.past.length > 0 && (
+                {visibility.past.length > 0 && hiddenNodes.size > 0 && (
                   <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨기기·보이기를 한 단계 되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
                 )}
               </div>

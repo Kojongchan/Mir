@@ -244,18 +244,87 @@ function maxPenetration(fromGeom: THREE.BufferGeometry, intoGeom: THREE.BufferGe
     faceIndex: 0,
   };
   let max = 0;
+  /** 한 점: 상대 표면까지 거리, 안쪽이면(법선 부호 + 광선 홀짝 확인) 최대값 갱신. */
+  const probe = (p: THREE.Vector3) => {
+    // minDepth: 표면이 그보다 가까우면 찾는 즉시 멈춘다(그 점은 minDepth 만큼 파고들 수 없음) — 접촉면 정점이 많은 쌍이 빨라진다.
+    const hit = (intoBvh as any).closestPointToPoint(p, target, minDepth);
+    if (!hit || hit.distance < minDepth || hit.distance <= max) return;
+    triNormal(intoPos, hit.faceIndex, _pn);
+    _pd.copy(p).sub(hit.point);
+    if (_pd.dot(_pn) >= 0) return; // 법선 반대쪽이 아니면 바깥
+    // 법선 부호만으로는 모서리·꼭짓점 근처의 바깥 점이 안쪽으로 잡혔다(비스듬한 막대 끝이 판에서 8.7 m 「관통」).
+    // 큰 값으로 바꾸기 전에 광선 교차 홀짝으로 정말 안인지 확인한다.
+    if (!insideByParity(p, intoBvh)) return;
+    max = hit.distance;
+  };
   for (let k = 0; k < total; k += stride) {
     const i = list ? list[k] : k;
     _pv.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     if (!list && !box.containsPoint(_pv)) continue;
-    // minDepth: 표면이 그보다 가까우면 찾는 즉시 멈춘다(그 정점은 minDepth 만큼 파고들 수 없음) — 접촉면 정점이 많은 쌍이 빨라진다.
-    const hit = (intoBvh as any).closestPointToPoint(_pv, target, minDepth);
-    if (!hit || hit.distance < minDepth) continue;
-    triNormal(intoPos, hit.faceIndex, _pn);
-    _pd.copy(_pv).sub(hit.point);
-    if (_pd.dot(_pn) < 0 && hit.distance > max) max = hit.distance; // 내부(법선 반대) = 관통
+    probe(_pv);
+  }
+  // 정점이 겹침 안에 거의 없는 관통(긴 막대가 판을 꿰뚫음 — 막대 정점은 양 끝에만 있다): 겹침 상자 안 삼각형 면 위 점도 잰다.
+  let inBoxCount = total;
+  if (!list) {
+    inBoxCount = 0;
+    for (let i = 0; i < count && inBoxCount < 64; i++) if (box.containsPoint(_pv.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]))) inBoxCount++;
+  }
+  if (inBoxCount < 64) {
+    // 간격: 겹침 상자의 가장 얇은 변의 1/6(판 두께 0.6 m → 0.1 m), 최소 2 cm. 길쭉한 삼각형(막대 옆면)은 긴 변을 따라 촘촘히.
+    const size = box.getSize(new THREE.Vector3());
+    const step = Math.max(Math.min(size.x, size.y, size.z) / 6, 0.02);
+    const P = new THREE.Vector3(), Q = new THREE.Vector3(), R = new THREE.Vector3(), L = new THREE.Vector3(), q = new THREE.Vector3();
+    const tb = new THREE.Box3();
+    // 상자와 만나는 삼각형마다 고르게(앞 삼각형이 표본을 다 쓰지 않게): 삼각형당 최대 표본 = 6000 / 삼각형 수(최소 24).
+    const tris: number[] = [];
+    for (let t = 0; t < count; t += 3) {
+      P.set(pos[t * 3], pos[t * 3 + 1], pos[t * 3 + 2]);
+      Q.set(pos[t * 3 + 3], pos[t * 3 + 4], pos[t * 3 + 5]);
+      R.set(pos[t * 3 + 6], pos[t * 3 + 7], pos[t * 3 + 8]);
+      if (tb.setFromPoints([P, Q, R]).intersectsBox(box)) tris.push(t);
+    }
+    const perTri = Math.max(24, Math.floor(6000 / Math.max(1, tris.length)));
+    for (const t of tris.slice(0, 250)) {
+      P.set(pos[t * 3], pos[t * 3 + 1], pos[t * 3 + 2]);
+      Q.set(pos[t * 3 + 3], pos[t * 3 + 4], pos[t * 3 + 5]);
+      R.set(pos[t * 3 + 6], pos[t * 3 + 7], pos[t * 3 + 8]);
+      // P-Q 를 가장 긴 변으로.
+      const ab = P.distanceTo(Q), bc = Q.distanceTo(R), ca = R.distanceTo(P);
+      if (bc >= ab && bc >= ca) { const x = P.clone(); P.copy(Q); Q.copy(R); R.copy(x); }
+      else if (ca >= ab && ca >= bc) { const x = Q.clone(); Q.copy(P); P.copy(R); R.copy(x); }
+      let along = Math.max(1, Math.ceil(P.distanceTo(Q) / step));
+      let across = Math.max(1, Math.ceil(Math.max(P.distanceTo(R), Q.distanceTo(R)) / step));
+      // 표본 수가 넘치면 두 방향을 같은 비율로 줄인다.
+      const scale = Math.sqrt(perTri / ((along + 1) * (across + 1)));
+      if (scale < 1) { along = Math.max(1, Math.floor(along * scale)); across = Math.max(1, Math.floor(across * scale)); }
+      for (let i = 0; i <= along; i++) {
+        L.copy(P).lerp(Q, i / along);
+        for (let j = 0; j <= across; j++) {
+          q.copy(L).lerp(R, j / across);
+          if (box.containsPoint(q)) probe(q);
+        }
+      }
+    }
   }
   return max;
+}
+
+const _ray = new THREE.Ray();
+const PARITY_DIRS = [new THREE.Vector3(0.577, 0.578, 0.576), new THREE.Vector3(-0.61, 0.49, -0.62), new THREE.Vector3(0.37, -0.81, 0.46)].map(d => d.normalize());
+/**
+ * 점이 닫힌 솔리드 안인가: 세 방향 광선이 표면을 지나는 횟수의 홀짝(홀수 = 안) 다수결 — 한 방향이 모서리·틈에 걸려도 나머지가 이긴다.
+ * 같은 거리의 교차(이웃 삼각형 공유 모서리)는 한 번으로 센다.
+ */
+function insideByParity(p: THREE.Vector3, bvh: MeshBVH): boolean {
+  let votes = 0;
+  for (const d of PARITY_DIRS) {
+    _ray.set(p, d);
+    const ds = bvh.raycast(_ray, THREE.DoubleSide).map(h => h.distance).sort((a, b) => a - b);
+    let n = 0, last = -1;
+    for (const x of ds) { if (x - last > 1e-6) n++; last = x; }
+    if (n % 2 === 1) votes++;
+  }
+  return votes >= 2;
 }
 
 /**

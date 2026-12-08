@@ -5,13 +5,15 @@ import {
   type ClashRow, type ClashStatus, type ClashType, type ClashGroupBy, type ClashSortBy,
 } from '../../lib/clash';
 import {
-  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue,
+  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue, syncIssueFromClash, linkedIssueStates,
   type ClashTestMeta,
 } from '../../lib/clashApi';
 import type { ApsMapping } from '../../lib/apsMapping';
 import { estimateClash, runMirClashDetection } from '../../lib/mirClash';
 import { confirmDialog } from '../../lib/dialogs';
-import { createIssue, ISSUE_PRIORITIES, PRIORITY_LABEL, type IssuePriority } from '../../lib/issues';
+import { useNavigate } from 'react-router-dom';
+import { HelpTip } from '../common/HelpTip';
+import { createIssue, issueStatusForClash, CLASH_FLOW_LABEL, ISSUE_PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type IssuePriority, type IssueStatus } from '../../lib/issues';
 import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
 import { listIssueCategories, type IssueCategory } from '../../lib/issueCategories';
 import { listProjectMembers, memberLabel, type ProjectMember } from '../../lib/members';
@@ -20,6 +22,15 @@ import { clashReportHtml, dataUrlToFile, downloadReport } from '../../lib/apsRep
 import { useAuth } from '../../auth/AuthProvider';
 import { errMessage } from '../../lib/errors';
 import type { ModelTree } from '../../viewer/ModelTree';
+
+/** 간섭 결과 보기: all 전체 표시 · ghost 반투명 · glass 투명 · only 간섭 객체만(나머지 숨김). */
+export type ClashViewMode = 'all' | 'ghost' | 'glass' | 'only';
+const CLASH_VIEWS: [ClashViewMode, string, string][] = [
+  ['all', '전체 표시', '모든 부재를 그대로 표시(A 초록·B 빨강 유지)'],
+  ['ghost', '반투명', 'A·B 만 또렷이, 나머지는 반투명'],
+  ['glass', '투명', 'A·B 만 또렷이, 나머지는 아주 옅게(윤곽만 보일 정도)'],
+  ['only', '간섭 객체만', 'A·B 두 부재만 남기고 나머지는 숨김'],
+];
 
 /**
  * 간섭검토 — 자체 엔진판(기존 Autodesk 뷰어의 ApsClashPanel 과 같은 흐름·같은 저장 형식).
@@ -41,8 +52,8 @@ export interface MirClashPanelProps {
   /** 지금 화면(이슈 첨부 사진, 데이터 URL). */
   snapshot: () => Promise<string | null>;
   /** 결과 보기 방식: ghost = A·B 만 또렷이(나머지 반투명), all = 모두 그대로, null = 결과 표시 없음. */
-  view: 'ghost' | 'all' | null;
-  onView: (mode: 'ghost' | 'all' | 'clear') => void;
+  view: ClashViewMode | null;
+  onView: (mode: ClashViewMode | 'clear') => void;
   /** 보고서: 한 건을 비춘 사진(데이터 URL). */
   capture: (a: number, b: number) => Promise<string | null>;
   /** 객체 → 분야(상위 파일 이름). */
@@ -50,6 +61,11 @@ export interface MirClashPanelProps {
   projectName?: string;
   onIssueCreated?: () => void;
   onClose: () => void;
+  /**
+   * 협업·이슈의 「위치 보기」로 왔을 때: 그 이슈를 만든 간섭 결과(저장된 테스트)를 열고 그 항목을 골라 보여 준다
+   * (이슈 id 로 연결된 행 → 없으면 같은 두 부재의 가장 최근 저장 결과).
+   */
+  focus?: { issueId: string | null; a: string; b: string } | null;
 }
 
 const SHOW_STEP = 300;
@@ -59,9 +75,10 @@ type Mapping = ApsMapping;
 const emptyMapping = (): Mapping => ({ model: { id: 0 }, dbIdToGlobalId: new Map(), globalIdToDbId: new Map(), size: 0 });
 
 export function MirClashPanel(props: MirClashPanelProps) {
-  const { tree, projectId, canEdit, urls, boxes, externalOf, findExternal, onShow, snapshot, view, onView, capture, fileOf, projectName, onIssueCreated, onClose } = props;
+  const { tree, projectId, canEdit, urls, boxes, externalOf, findExternal, onShow, snapshot, view, onView, capture, fileOf, projectName, onIssueCreated, onClose, focus } = props;
   const { profile } = useAuth();
   const authorName = profile?.full_name ?? profile?.username ?? null;
+  const navigate = useNavigate();
 
   // 창 위치(머리줄을 끌어 옮김).
   const [pos, setPos] = useState({ x: 16, y: 56 });
@@ -81,7 +98,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
   const [bSel, setBSel] = useState<{ id: number; name: string } | null>(null);
   const [type, setType] = useState<ClashType>('hard');
   const [tolerance, setTolerance] = useState(0.01);
-  const [skipSameFile, setSkipSameFile] = useState(false);
+  const [skipSameFile, setSkipSameFile] = useState(true); // 기본: 파일 간 간섭만(사용자 12-08)
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ ratio: number; phase: string } | null>(null);
   const cancelRef = useRef(false);
@@ -200,9 +217,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
     return { ...m, size: m.dbIdToGlobalId.size };
   };
 
-  const loadTest = async (testId: string) => {
+  const loadTest = async (testId: string): Promise<ClashRow[] | null> => {
     setSelTest(testId);
-    if (!testId) return;
+    if (!testId) return null;
     setStatus('불러오는 중…');
     try {
       const loaded = await loadApsClashes(testId);
@@ -210,14 +227,50 @@ export function MirClashPanel(props: MirClashPanelProps) {
       const found = await findExternal(gids);
       const m = emptyMapping();
       for (const [x, id] of found) { m.globalIdToDbId.set(x, id); m.dbIdToGlobalId.set(id, x); }
-      setRows(loadedApsToRows(loaded, [{ ...m, size: found.size }]));
+      const list = loadedApsToRows(loaded, [{ ...m, size: found.size }]);
+      setRows(list);
       setDbBacked(true); setActiveId(null);
       const missing = loaded.filter((c) => !found.has(c.global_id_a ?? '') || !found.has(c.global_id_b ?? '')).length;
       setStatus(`불러옴 ${loaded.length}건${missing ? ` · 이 모델에 없는 부재 ${missing}건(표시만)` : ''}`);
+      return list;
     } catch (e) {
       setStatus(`불러오기 실패: ${errMessage(e)}`);
+      return null;
     }
   };
+
+  // 이슈에서 왔을 때: 그 간섭 결과를 열고 그 항목을 골라 비춘다(목록에서 보이게 스크롤).
+  const focusDone = useRef('');
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focus?.a || !focus.b) return;
+    const key = `${focus.issueId}|${focus.a}|${focus.b}`;
+    if (focusDone.current === key) return;
+    focusDone.current = key;
+    void (async () => {
+      setStatus('이 이슈를 만든 간섭 결과를 찾는 중…');
+      const hit = await findClashForIssue(projectId, focus.issueId, focus.a, focus.b).catch(() => null);
+      if (!hit) {
+        setStatus('저장된 간섭 결과에서 이 이슈의 항목을 찾지 못했습니다(결과를 저장하지 않은 검사에서 등록한 이슈) — 두 부재만 표시합니다.');
+        return;
+      }
+      const list = await loadTest(hit.testId);
+      const index = list?.findIndex((x) => x.id === hit.clashId) ?? -1;
+      if (!list || index < 0) return;
+      setGroupBy('none'); setSortBy('index'); setStatusFilter(new Set(CLASH_STATUSES)); setCollapsed(new Set());
+      setShown((v) => Math.max(v, index + 1));
+      show(list[index]);
+      setScrollTo(list[index].id);
+      const test = (await listClashTests(projectId).catch(() => tests)).find((t) => t.id === hit.testId);
+      setStatus(`이슈의 간섭 결과: 「${test?.name ?? '저장된 결과'}」 #${index + 1}`);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.issueId, focus?.a, focus?.b, projectId]);
+  useEffect(() => {
+    if (!scrollTo) return;
+    const el = document.querySelector(`[data-clash-row="${scrollTo}"]`);
+    if (el) { el.scrollIntoView({ block: 'center' }); setScrollTo(null); }
+  }, [scrollTo, rows, shown]);
 
   const save = async () => {
     if (!rows.length) return;
@@ -249,16 +302,39 @@ export function MirClashPanel(props: MirClashPanelProps) {
     }
   };
 
+  // 연결된 이슈의 상태(행에 「이슈: 진행」) — 간섭 상태와 이슈 상태는 함께 움직인다(issues.ts 연동 규칙).
+  const [issueStates, setIssueStates] = useState<Map<string, { status: IssueStatus; type: string }>>(new Map());
+  useEffect(() => {
+    const ids = [...new Set(rows.map((r) => r.issueId).filter((x): x is string => !!x))];
+    if (!ids.length) return;
+    let alive = true;
+    void linkedIssueStates(ids).then((m) => { if (alive) setIssueStates(m); }).catch(() => {});
+    return () => { alive = false; };
+  }, [rows]);
+  const issueLabel = (id: string) => {
+    const st = issueStates.get(id);
+    return st ? CLASH_FLOW_LABEL[st.status] ?? STATUS_LABEL[st.status] : '';
+  };
+
   const changeStatus = async (r: ClashRow, s: ClashStatus) => {
     setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, status: s } : x)));
-    if (dbBacked) {
-      try { await setClashStatus(r.id, s); } catch (e) { setStatus(`상태 저장 실패: ${errMessage(e)}`); }
-    }
+    if (!dbBacked) return;
+    try {
+      await setClashStatus(r.id, s);
+      if (r.issueId) {
+        const next = await syncIssueFromClash(r.issueId, s, authorName);
+        if (next) {
+          const type = (issueStates.get(r.issueId)?.type ?? 'general') as IssueType;
+          setIssueStates((m) => { const n = new Map(m); n.set(r.issueId!, { status: next, type }); return n; });
+          setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 같은 단계로 바꿨습니다`);
+        }
+      }
+    } catch (e) { setStatus(`상태 저장 실패: ${errMessage(e)}`); }
   };
 
   // 간섭 → 이슈.
   const [issueFor, setIssueFor] = useState<ClashRow | null>(null);
-  const [form, setForm] = useState({ title: '', desc: '', type: 'quality' as IssueType, category: '', priority: 'high' as IssuePriority, assignee: '', due: '' });
+  const [form, setForm] = useState({ title: '', desc: '', type: 'general' as IssueType, category: '', priority: 'high' as IssuePriority, assignee: '', due: '' });
   const [shot, setShot] = useState<string | null>(null);
   const [attach, setAttach] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -268,7 +344,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
     setForm({
       title: `간섭: ${r.a.name || r.a.category} ↔ ${r.b.name || r.b.category}`,
       desc: `간섭 검출 (관통깊이 ${r.depth.toFixed(3)}m)\nA: ${r.a.name || r.a.category}\nB: ${r.b.name || r.b.category}`,
-      type: 'quality', category: '', priority: 'high', assignee: '', due: '',
+      type: 'general', category: '', priority: 'high', assignee: '', due: '',
     });
     setShot(null); setAttach(true);
     // 두 부재로 화면이 옮겨 간 뒤 한 장.
@@ -285,18 +361,34 @@ export function MirClashPanel(props: MirClashPanelProps) {
       const issueId = await createIssue(projectId, {
         title: form.title.trim(), description: form.desc, type: form.type, category_id: form.category || null, priority: form.priority,
         assignee_id: form.assignee || null, assignee_name: assignee?.name, due_date: form.due || null, global_id: ga, global_id_b: gb,
+        status: issueStatusForClash(r.status), // 간섭과 같은 단계에서 시작(1:1 흐름)
       }, authorName);
       if (shot && attach) {
         const file = dataUrlToFile(shot, `clash-${Date.now()}.jpg`);
         if (file) await uploadAttachment(projectId, 'issue', issueId, file).catch(() => {});
       }
-      if (dbBacked) {
+      // 저장하지 않은 결과에서 처음 이슈를 만들면 결과를 함께 저장한다 — 이슈에서 「위치 보기」로 이 결과·항목을 다시 열 수 있게.
+      let autoSaved = '';
+      if (!dbBacked && rows.length && (rows.length <= 5000 || confirm(`이슈와 연결하려면 이 검사 결과(${rows.length.toLocaleString()}건)를 저장해야 합니다. 저장할까요?`))) {
+        const name = saveName.trim() || `간섭 ${new Date().toLocaleString('ko-KR')}`;
+        const mapping = await mappingFor(rows);
+        const testId = await saveApsClashTest({ projectId, name, setA: aSel?.name ?? '', setB: bSel?.name ?? '', type, tolerance, rows, mappings: new Map([[0, mapping]]) });
+        await listClashTests(projectId).then(setTests).catch(() => {});
+        const list = await loadTest(testId);
+        const saved = list?.find((x) => x.a.expressID === r.a.expressID && x.b.expressID === r.b.expressID);
+        if (saved) {
+          await linkClashIssue(saved.id, issueId);
+          setRows((rs) => rs.map((x) => (x.id === saved.id ? { ...x, issueId } : x)));
+          setActiveId(saved.id);
+          autoSaved = ` · 결과 「${name}」 자동 저장·연결`;
+        }
+      } else if (dbBacked) {
         await linkClashIssue(r.id, issueId);
         setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId } : x)));
       }
       setIssueFor(null);
       onIssueCreated?.();
-      setStatus(`이슈 생성됨${shot && attach ? ' · 사진 1장 첨부' : ''}`);
+      setStatus(`이슈 생성됨${shot && attach ? ' · 사진 1장 첨부' : ''}${autoSaved}`);
     } catch (e) {
       setStatus(`이슈 생성 실패: ${errMessage(e)}`);
     } finally {
@@ -359,7 +451,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
     };
     return (
       <div className="mir-clash__side">
-        <div className={`mir-clash__side-h is-${side.toLowerCase()}`}>대상 {side}{sel ? ` · ${sel.name}` : ''}</div>
+        <div className={`mir-clash__side-h is-${side.toLowerCase()}`}>대상 {side}{sel ? ` · ${sel.name}` : ''}
+          <HelpTip label={`대상 ${side} 도움말`}>검사할 두 범위 중 {side === 'A' ? '첫째' : '둘째'}. 트리에서 파일·분류·객체 하나를 고르세요(▸ 로 펼침). A 안의 객체와 B 안의 객체가 서로 닿는지 봅니다. A·B 에 같은 범위를 고르면 그 안에서 서로 검사합니다.</HelpTip>
+        </div>
         <div className="mir-clash__tree">{tree.roots.map((r) => node(r, 0))}</div>
       </div>
     );
@@ -372,29 +466,37 @@ export function MirClashPanel(props: MirClashPanelProps) {
         <strong>간섭검토</strong>
         <span className="muted">{rows.length ? `총 ${rows.length} · 미해결 ${openCount}` : ''}</span>
         <span className="spacer" />
-        {view && (
-          <>
-            <button type="button" className={`btn btn--sm${view === 'all' ? ' btn--primary' : ''}`} onClick={() => onView('all')} title="모든 부재를 그대로 표시(A·B 색 유지)">전체 표시</button>
-            <button type="button" className={`btn btn--sm${view === 'ghost' ? ' btn--primary' : ''}`} onClick={() => onView('ghost')} title="간섭 부재만 또렷이, 나머지는 반투명">반투명</button>
-            <button type="button" className="btn btn--sm" onClick={() => onView('clear')} title="간섭 표시 지우기">표시 해제</button>
-          </>
-        )}
         <button type="button" className="ic-only" onClick={onClose} aria-label="간섭검토 닫기">✕</button>
       </div>
+      {view && (
+        <div className="mir-clash__views" role="toolbar" aria-label="간섭 보기">
+          <span className="muted">보기</span>
+          <HelpTip label="보기 도움말">고른 간섭(A 초록·B 빨강)을 화면에 보이는 방법.<br /><b>전체 표시</b>: 모든 객체 그대로 · <b>반투명</b>·<b>투명</b>: 나머지를 흐리게(투명이 더 옅음) · <b>간섭 객체만</b>: 두 객체만 남김. <b>표시 해제</b>: 색·흐림을 지웁니다.</HelpTip>
+          <span className="mir-seg">
+            {CLASH_VIEWS.map(([m, label, title]) => (
+              <button key={m} type="button" className={`btn btn--sm${view === m ? ' btn--primary' : ''}`} aria-pressed={view === m} onClick={() => onView(m)} title={title}>{label}</button>
+            ))}
+          </span>
+          <span className="spacer" />
+          <button type="button" className="btn btn--sm" onClick={() => onView('clear')} title="간섭 표시 지우기">표시 해제</button>
+        </div>
+      )}
       <div className="mir-clash__body">
+        <div className="mir-clash__sec">검사 설정 <span className="muted">— A·B 에서 검사할 범위를 하나씩 고르세요</span></div>
         <div className="mir-clash__sides">{renderTree('A')}{renderTree('B')}</div>
         <div className="mir-clash__opts">
-          <label>유형
+          <label><span>유형 <HelpTip label="유형 도움말"><b>Hard(관통)</b>: 두 객체가 실제로 서로 파고든 곳만 찾습니다.<br /><b>Clearance(이격)</b>: 닿지 않았더라도 허용오차보다 가까이 붙은 곳까지 찾습니다(안전 이격·시공 여유 검토).</HelpTip></span>
             <select value={type} onChange={(e) => setType(e.target.value as ClashType)}>
               <option value="hard">Hard(관통)</option>
               <option value="clearance">Clearance(이격)</option>
             </select>
           </label>
-          <label>허용오차(m)
+          <label><span>허용오차(m) <HelpTip label="허용오차 도움말"><b>Hard</b>: 이보다 얕게 파고든 것은 간섭으로 보지 않습니다(맞닿음·모델링 오차 제외, 보통 0.01 m).<br /><b>Clearance</b>: 두 객체 사이가 이 거리보다 가까우면 간섭으로 봅니다.</HelpTip></span>
             <input type="number" step="0.001" min={0} value={tolerance} onChange={(e) => setTolerance(Math.max(0, Number(e.target.value)))} />
           </label>
           <label className="mir-clash__check" title="한 파일 안의 부재끼리는 검사하지 않습니다(파일 간 간섭만). 모델 전체 검사를 크게 줄입니다.">
             <input type="checkbox" checked={skipSameFile} onChange={(e) => setSkipSameFile(e.target.checked)} disabled={running} />같은 파일끼리 제외
+            <HelpTip label="같은 파일끼리 제외 도움말">켜면(기본) 한 파일 안의 객체끼리는 검사하지 않고 <b>파일과 파일 사이</b> 간섭만 찾습니다. 각 분야 작성자가 이미 맞춘 내부 간섭을 빼서 결과가 깔끔하고 검사 시간이 크게 줄어듭니다. 한 파일 안의 간섭도 보려면 끄세요.</HelpTip>
           </label>
           <button type="button" className="btn btn--sm btn--primary" onClick={() => void run()} disabled={running || !aSel || !bSel}>
             {running ? '검사 중…' : '간섭 검사 실행'}
@@ -405,12 +507,19 @@ export function MirClashPanel(props: MirClashPanelProps) {
         {rows.length > 0 && canEdit && (
           <input className="mir-clash__savename" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="저장 제목(예: 교각 vs 거푸집 간섭 검토)" />
         )}
+        <div className="mir-clash__sec">결과{rows.length > 0 && <span className="muted"> — {rows.length.toLocaleString()}건</span>}
+          <HelpTip label="결과 도움말">
+            <b>저장</b>: 결과에 이름을 붙여 저장하면 다시 불러오고, 이슈와 연결해 진행 상태를 함께 관리합니다(이슈로 등록하면 자동 저장).<br />
+            <b>각 행 오른쪽 숫자(m)</b>: Hard 는 <b>관통깊이</b> — 한 객체가 다른 객체 안으로 가장 깊이 들어간 거리(표면의 여러 점으로 잰 추정값), Clearance 는 두 객체 사이 거리.<br />
+            <b>CSV·보고서</b>: 지금 보이는 결과(필터·정렬 그대로)를 엑셀용 표·사진 보고서로 내려받습니다.
+          </HelpTip>
+        </div>
         <div className="mir-clash__row">
-          <select value={selTest} onChange={(e) => void loadTest(e.target.value)}>
-            <option value="">저장된 테스트…</option>
+          <select value={selTest} onChange={(e) => void loadTest(e.target.value)} aria-label="저장된 결과 불러오기">
+            <option value="">저장된 결과 불러오기…</option>
             {tests.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
-          {canEdit && selTest && <button type="button" className="btn btn--sm" onClick={() => void removeTest(selTest)} title="삭제">삭제</button>}
+          {canEdit && selTest && <button type="button" className="btn btn--sm mir-clash__danger" onClick={() => void removeTest(selTest)} title="불러온 결과 삭제">삭제</button>}
           {canEdit && <button type="button" className="btn btn--sm" onClick={() => void save()} disabled={!rows.length} title="결과 저장">저장</button>}
           <button type="button" className="btn btn--sm" onClick={() => downloadCsv('clash.csv', clashesToCsv(rows))} disabled={!rows.length}>CSV</button>
           <button type="button" className="btn btn--sm" onClick={() => void exportReport(grouped.flatMap((g) => g.rows))} disabled={!rows.length || reportBusy}
@@ -419,17 +528,23 @@ export function MirClashPanel(props: MirClashPanelProps) {
         </div>
         {rows.length > 0 && (
           <div className="mir-clash__row">
+            <HelpTip label="그룹·정렬 도움말"><b>그룹</b>: 결과를 카테고리(분류 쌍)·모델(A 객체)·상태별로 묶어 봅니다.<br /><b>정렬</b>: 검출 순서, 관통깊이 큰/작은 순, 상태 순.</HelpTip>
             <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as ClashGroupBy)}>
               {(Object.keys(GROUP_BY_LABEL) as ClashGroupBy[]).map((k) => <option key={k} value={k}>그룹: {GROUP_BY_LABEL[k]}</option>)}
             </select>
             <select value={sortBy} onChange={(e) => setSortBy(e.target.value as ClashSortBy)}>
               {(Object.keys(SORT_BY_LABEL) as ClashSortBy[]).map((k) => <option key={k} value={k}>정렬: {SORT_BY_LABEL[k]}</option>)}
             </select>
-            {CLASH_STATUSES.map((s) => (
-              <button key={s} type="button" className={`btn btn--sm mir-clash__chip${statusFilter.has(s) ? '' : ' is-off'}`} onClick={() => toggleIn(setStatusFilter, s)}>
-                {CLASH_STATUS_LABEL[s]} {rows.filter((r) => r.status === s).length}
-              </button>
-            ))}
+            <span className="mir-clash__chips" role="group" aria-label="상태로 거르기 (누르면 켜고 끔)">
+              <span className="muted">상태</span>
+              <HelpTip label="상태 도움말">간섭 처리 단계: <b>신규 → 검토중 → 검토완료 → 수정중 → 완료</b>, 그리고 <b>보류</b>. 칩을 누르면 그 단계 결과를 보이거나 숨깁니다. 이슈로 등록한 간섭은 협업·이슈의 상태와 함께 바뀝니다.</HelpTip>
+              {CLASH_STATUSES.map((s) => (
+                <button key={s} type="button" aria-pressed={statusFilter.has(s)} className={`mir-clash__chip is-${s}${statusFilter.has(s) ? ' is-on' : ''}`} onClick={() => toggleIn(setStatusFilter, s)}
+                  title={`${CLASH_STATUS_LABEL[s]} 결과 ${statusFilter.has(s) ? '숨기기' : '보이기'}`}>
+                  <i aria-hidden />{CLASH_STATUS_LABEL[s]} <b>{rows.filter((r) => r.status === s).length.toLocaleString()}</b>
+                </button>
+              ))}
+            </span>
           </div>
         )}
         <div className="mir-clash__list">
@@ -444,7 +559,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
                 n += 1;
                 if (n > shown) return null;
                 return (
-                  <div key={r.id} className={`mir-clash__item${r.id === activeId ? ' is-active' : ''}`}>
+                  <div key={r.id} data-clash-row={r.id} className={`mir-clash__item${r.id === activeId ? ' is-active' : ''}`}>
                     <div className="mir-clash__item-h" onClick={() => show(r)}>
                       <span className="muted">#{n}</span>
                       <span className="mir-clash__pair"><b className="is-a">A</b> {r.a.name || r.a.category} ↔ <b className="is-b">B</b> {r.b.name || r.b.category}</span>
@@ -455,7 +570,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
                         {CLASH_STATUSES.map((s) => <option key={s} value={s}>{CLASH_STATUS_LABEL[s]}</option>)}
                       </select>
                       {r.issueId
-                        ? <span className="mir-clash__linked">이슈 등록됨(협업·이슈에서 협의)</span>
+                        ? <button type="button" className="mir-clash__linked" title="협업·이슈에서 이 이슈 열기 (간섭 상태와 이슈 상태는 함께 바뀝니다)"
+                            onClick={() => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: r.issueId } })}>
+                            이슈{issueLabel(r.issueId) ? `: ${issueLabel(r.issueId)}` : ' 등록됨'} ↗</button>
                         : canEdit && <button type="button" className="btn btn--sm btn--primary" onClick={() => void openIssue(r)}>이슈로 등록</button>}
                     </div>
                   </div>

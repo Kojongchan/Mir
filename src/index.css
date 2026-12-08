@@ -4338,6 +4338,14 @@ button.danger:hover:not(:disabled) {
   background: var(--chip-equip-bg);
   color: var(--chip-equip-fg);
 }
+.issue-reviewed {
+  background: rgba(124, 58, 237, 0.14);
+  color: #6d28d9;
+}
+.issue-fixing {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
 .issue-resolved {
   background: var(--chip-construct-bg);
   color: var(--chip-construct-fg);
@@ -7987,6 +7995,20 @@ textarea.input {
 .mir-clash__head .muted {
   font-size: 12px;
 }
+.mir-clash__views {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border, var(--border));
+  font-size: 12px;
+}
+.mir-clash__views .muted {
+  margin-right: 4px;
+}
+.mir-clash__views .spacer {
+  flex: 1;
+}
 .mir-clash__body {
   flex: 1;
   min-height: 0;
@@ -8099,9 +8121,76 @@ textarea.input {
 .mir-clash__status {
   margin-top: 6px;
 }
-.mir-clash__chip.is-off {
-  opacity: 0.4;
+.mir-clash__sec {
+  margin: 12px 0 2px;
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border-default);
 }
+.mir-clash__sec:first-child {
+  margin-top: 0;
+}
+.mir-clash__sec .muted {
+  font-weight: 400;
+}
+.mir-clash__danger:not(:disabled) {
+  color: var(--color-error);
+}
+.mir-clash__danger:hover:not(:disabled) {
+  border-color: var(--color-error) !important;
+}
+/* 상태 거르기: 켜면 색 점·테두리, 끄면 회색 빈 칩 */
+.mir-clash__chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.mir-clash__chips .muted {
+  margin-right: 2px;
+  font-size: 11px;
+}
+.mir-clash__chip {
+  --chip: #64748b;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-surface);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mir-clash__chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--chip);
+}
+.mir-clash__chip.is-on {
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--chip) 12%, var(--color-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--chip) 55%, transparent);
+}
+.mir-clash__chip.is-on i {
+  background: var(--chip);
+}
+.mir-clash__chip:hover {
+  border-color: var(--chip);
+}
+.mir-clash__chip.is-new { --chip: #dc2626; }
+.mir-clash__chip.is-reviewing { --chip: #2563eb; }
+.mir-clash__chip.is-reviewed { --chip: #7c3aed; }
+.mir-clash__chip.is-fixing { --chip: #d97706; }
+.mir-clash__chip.is-resolved { --chip: #16a34a; }
+.mir-clash__chip.is-on_hold { --chip: #64748b; }
+.mir-clash__chip.is-approved { --chip: #16a34a; }
 .mir-clash__list {
   margin-top: 10px;
 }
@@ -8144,8 +8233,20 @@ textarea.input {
   min-width: 0;
 }
 .mir-clash__linked {
-  font-size: 11px;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-brand-solid, var(--accent));
+  background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 8%, var(--color-bg-surface, #fff));
+  border: 1px solid color-mix(in srgb, var(--color-brand-solid, #2563eb) 35%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mir-clash__linked:hover {
+  background: color-mix(in srgb, var(--color-brand-solid, #2563eb) 15%, var(--color-bg-surface, #fff));
 }
 .mir-clash__modal {
   position: absolute;
@@ -8463,4 +8564,103 @@ textarea.input {
 .mir-clash__more {
   width: 100%;
   margin-top: 8px;
+}
+
+/* 측정 스냅 미리보기 (□ 꼭짓점 · ◇ 모서리 · ○ 면) */
+.mir-snap__mark {
+  fill: none;
+  stroke: #16a34a;
+  stroke-width: 2.5;
+}
+.mir-snap.is-face .mir-snap__mark {
+  stroke: #f59e0b;
+  stroke-width: 2;
+}
+.mir-snap__rubber {
+  stroke: #f59e0b;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+/* ── 3D 화면 버튼: 누를 수 있는 것이 보이게(흰 바탕·테두리), 켜진 것은 파랑. 하나만 고르는 묶음은 세그먼트(.mir-seg). ── */
+:is(.threed-test__bar, .threed-test2__selbar, .mir-clash, .threed-test2__settings-pop) .btn:not(.btn--primary):not(.mir-seg .btn) {
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-default);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.03);
+}
+:is(.threed-test__bar, .threed-test2__selbar, .mir-clash, .threed-test2__settings-pop) .btn:not(.btn--primary):not(.mir-seg .btn):hover:not(:disabled) {
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-strong);
+}
+.mir-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+}
+.mir-seg .btn {
+  height: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.mir-seg .btn:hover:not(:disabled):not(.btn--primary) {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+}
+.mir-seg .btn.btn--primary {
+  background: var(--color-brand-solid);
+  border-color: var(--color-brand-solid);
+  color: var(--color-text-on-brand);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+/* ⓘ 도움말 (HelpTip) */
+.help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 3px;
+  padding: 0;
+  font: italic 700 10px/1 Georgia, 'Times New Roman', serif;
+  color: var(--color-text-secondary, #64748b);
+  background: var(--color-bg-subtle, #f4f4f5);
+  border: 1px solid var(--color-border-strong, #d4d4d8);
+  border-radius: 50%;
+  cursor: help;
+  vertical-align: middle;
+}
+.help-tip:hover,
+.help-tip:focus-visible {
+  color: #fff;
+  background: var(--color-brand-solid, #2563eb);
+  border-color: var(--color-brand-solid, #2563eb);
+}
+.help-tip__pop {
+  position: fixed;
+  z-index: 10000;
+  max-width: 300px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: #f8fafc;
+  background: #1f2937;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: normal;
+  text-align: left;
+}
+.help-tip__pop.is-below {
+  transform: translate(-50%, 0);
+}
+.help-tip__pop b {
+  color: #fff;
 }

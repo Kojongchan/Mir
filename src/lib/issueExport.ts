@@ -38,7 +38,7 @@ export async function exportIssuesXlsx(
     항목: categoryName(it.category_id) || '미지정',
     유형: TYPE_LABEL[it.type],
     제목: it.title,
-    상태: statusLabelFor(it.type, it.status, STATUS_LABEL[it.status]),
+    상태: statusLabelFor(it.type, it.status, STATUS_LABEL[it.status], !!it.global_id_b),
     우선순위: PRIORITY_LABEL[it.priority],
     담당자: it.assignee_name ?? '',
     마감일: fmt(it.due_date),
@@ -175,7 +175,7 @@ export async function exportIssueFormDocx(
     title: issue.title,
     category: categoryName || '미지정',
     type: TYPE_LABEL[issue.type],
-    status: statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status]),
+    status: statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status], !!issue.global_id_b),
     priority: PRIORITY_LABEL[issue.priority],
     assignee: issue.assignee_name ?? '미지정',
     due: fmt(issue.due_date) || '-',
@@ -262,7 +262,7 @@ export async function openIssueFormPrint(
   <tr><th>공사명</th><td>${esc(projectName)}</td></tr>
   <tr><th>제목</th><td>${esc(issue.title)}</td></tr>
   <tr><th>항목 / 유형</th><td>${esc(categoryName || '미지정')} / ${esc(TYPE_LABEL[issue.type])}</td></tr>
-  <tr><th>상태 / 우선순위</th><td>${esc(statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status]))} / ${esc(PRIORITY_LABEL[issue.priority])}</td></tr>
+  <tr><th>상태 / 우선순위</th><td>${esc(statusLabelFor(issue.type, issue.status, STATUS_LABEL[issue.status], !!issue.global_id_b))} / ${esc(PRIORITY_LABEL[issue.priority])}</td></tr>
   <tr><th>담당자</th><td>${esc(issue.assignee_name ?? '미지정')}</td></tr>
   <tr><th>마감일</th><td>${esc(fmt(issue.due_date) || '-')}</td></tr>
   ${typedRows}

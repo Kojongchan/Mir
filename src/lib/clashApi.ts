@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import type { ClashRow, ClashStatus, ClashType } from './clash';
 import type { ElementMeta } from '../viewer/IfcViewer';
 import type { ApsMapping } from './apsMapping';
+import { issueStatusForClash, setIssueStatus, type Issue, type IssueStatus } from './issues';
 
 // =====================================================================
 // 충돌검사 결과 영속화 — Phase 4 / S32 (migration 0015_clash.sql).
@@ -105,15 +106,23 @@ export interface LoadedClash {
 
 /** 저장된 테스트의 간섭들을 불러온다. 런타임 modelID 재해석은 호출측 책임. */
 export async function loadClashes(testId: string): Promise<LoadedClash[]> {
-  const { data, error } = await supabase
-    .from('clashes')
-    .select(
-      'id, model_a, express_a, name_a, category_a, model_b, express_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
-    )
-    .eq('test_id', testId)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as LoadedClash[];
+  const PAGE = 1000; // 한 번 조회 최대 1,000행 — 나눠 끝까지(loadApsClashes 참고)
+  const out: LoadedClash[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('clashes')
+      .select(
+        'id, model_a, express_a, name_a, category_a, model_b, express_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
+      )
+      .eq('test_id', testId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...((data ?? []) as LoadedClash[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 export async function deleteClashTest(testId: string): Promise<void> {
@@ -125,6 +134,61 @@ export async function deleteClashTest(testId: string): Promise<void> {
 export async function setClashStatus(clashDbId: string, status: ClashStatus): Promise<void> {
   const { error } = await supabase.from('clashes').update({ status }).eq('id', clashDbId);
   if (error) throw error;
+}
+
+/**
+ * 이슈 → 그 이슈를 만든 간섭 결과(저장된 테스트의 한 행). 이슈와 직접 연결된 행이 먼저, 없으면 같은 두 부재(외부 ID, A·B 순서 무관)를
+ * 가진 가장 최근 테스트의 행. 못 찾으면 null(저장하지 않은 검사에서 등록한 이슈).
+ */
+export async function findClashForIssue(projectId: string, issueId: string | null, ga: string, gb: string): Promise<{ testId: string; clashId: string } | null> {
+  const cols = 'id, test_id, clash_tests!inner(project_id, created_at)';
+  if (issueId) {
+    const { data } = await supabase.from('clashes').select(cols).eq('issue_id', issueId).eq('clash_tests.project_id', projectId).limit(1);
+    const hit = (data ?? [])[0] as { id: string; test_id: string } | undefined;
+    if (hit) return { testId: hit.test_id, clashId: hit.id };
+  }
+  if (!ga || !gb) return null;
+  const { data } = await supabase.from('clashes').select(cols)
+    .eq('clash_tests.project_id', projectId)
+    .or(`and(global_id_a.eq."${ga}",global_id_b.eq."${gb}"),and(global_id_a.eq."${gb}",global_id_b.eq."${ga}")`)
+    .limit(50);
+  const rows = (data ?? []) as unknown as { id: string; test_id: string; clash_tests: { created_at: string } | { created_at: string }[] }[];
+  const at = (r: (typeof rows)[number]) => (Array.isArray(r.clash_tests) ? r.clash_tests[0]?.created_at : r.clash_tests?.created_at) ?? '';
+  rows.sort((x, y) => at(y).localeCompare(at(x)));
+  return rows[0] ? { testId: rows[0].test_id, clashId: rows[0].id } : null;
+}
+
+/**
+ * 간섭 결과의 상태를 바꿨을 때 연결된 이슈도 따라 바꾼다(issues.ts 연동 규칙). 이력·알림은 이슈 쪽 상태 변경과 같게 남는다.
+ * 반환: 바뀐 이슈 상태(바꿀 것이 없으면 null).
+ */
+export async function syncIssueFromClash(issueId: string, clash: ClashStatus, actorName: string | null): Promise<IssueStatus | null> {
+  // setIssueStatus 가 쓰는 필드만(상태·제목·담당·작성자 — 이력·알림).
+  const { data } = await supabase.from('issues').select('id, project_id, title, status, assignee_id, created_by').eq('id', issueId).maybeSingle();
+  const issue = data as unknown as Issue | null;
+  if (!issue) return null;
+  const next = issueStatusForClash(clash);
+  if (next === issue.status) return null;
+  await setIssueStatus(issue, next, actorName);
+  return next;
+}
+/** 연결된 이슈들의 상태·유형(간섭 목록에 「이슈: 진행」 표시). */
+export async function linkedIssueStates(ids: string[]): Promise<Map<string, { status: IssueStatus; type: string }>> {
+  const out = new Map<string, { status: IssueStatus; type: string }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await supabase.from('issues').select('id, status, type').in('id', ids.slice(i, i + 200));
+    for (const r of (data ?? []) as { id: string; status: IssueStatus; type: string }[]) out.set(r.id, { status: r.status, type: r.type });
+  }
+  return out;
+}
+
+/** 이슈와 연결된 간섭 결과(저장 결과 이름·간섭 상태), 없으면 null. */
+export async function linkedClashOf(issueId: string): Promise<{ testName: string; status: ClashStatus } | null> {
+  const { data } = await supabase.from('clashes').select('status, clash_tests(name)').eq('issue_id', issueId).limit(1);
+  const row = (data ?? [])[0] as unknown as { status: ClashStatus; clash_tests: { name: string } | { name: string }[] | null } | undefined;
+  if (!row) return null;
+  const t = Array.isArray(row.clash_tests) ? row.clash_tests[0] : row.clash_tests;
+  return { testName: t?.name ?? '저장된 간섭 결과', status: row.status };
 }
 
 /** 간섭에 생성된 이슈를 연결. */
@@ -216,15 +280,25 @@ export interface LoadedApsClash {
 
 /** 저장된 APS 간섭(GlobalId 키)을 불러온다. dbId 재해석은 loadedApsToRows 가 담당. */
 export async function loadApsClashes(testId: string): Promise<LoadedApsClash[]> {
-  const { data, error } = await supabase
-    .from('clashes')
-    .select(
-      'id, global_id_a, name_a, category_a, global_id_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
-    )
-    .eq('test_id', testId)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as LoadedApsClash[];
+  // 한 번 조회는 최대 1,000행(DB API 기본 한도) — 1,411건 결과가 1,000건으로 잘려 불러와졌다. 1,000행씩 나눠 끝까지 받는다
+  // (같은 저장 묶음은 created_at 이 같아 id 를 둘째 정렬로 — 나눠 받을 때 빠지거나 겹치지 않게).
+  const PAGE = 1000;
+  const out: LoadedApsClash[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('clashes')
+      .select(
+        'id, global_id_a, name_a, category_a, global_id_b, name_b, category_b, point_x, point_y, point_z, depth, status, issue_id',
+      )
+      .eq('test_id', testId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...((data ?? []) as LoadedApsClash[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
 }
 
 /** 여러 매핑에서 GlobalId 를 가진 첫 모델의 {modelID, dbId} 를 찾는다. */

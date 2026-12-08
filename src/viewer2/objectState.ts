@@ -1,4 +1,4 @@
-import { DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
+import { AlwaysStencilFunc, KeepStencilOp, NotEqualStencilFunc, ReplaceStencilOp, DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
 
 /**
  * Per-object display state read by the shaders (second viewer, docs/3D뷰_2차_엔진.md). Every vertex carries its
@@ -10,8 +10,14 @@ import { DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial
 const WIDTH = 1024;
 export const SELECT_RGB = [38, 128, 255];
 export const HIGHLIGHT_RGB = [255, 158, 20];
-/** Ghosted objects (간섭 보기 반투명): light grey, one pixel in four drawn (screen-door: no sorting, any order). */
+/** Ghosted objects (간섭 보기 반투명·투명): marked only (a = 252); a second, blended pass draws them (createGhostMaterial). */
 const GHOST_RGB = [214, 219, 226];
+/**
+ * 간섭 보기: 'ghost' 반투명 · 'glass' 투명(더 옅게) — the other objects see-through in a blended pass; 'only' 간섭 객체만 —
+ * the other objects hidden.
+ */
+export type GhostMode = 'ghost' | 'glass' | 'only';
+const GHOST_ALPHA: Record<Exclude<GhostMode, 'only'>, number> = { ghost: 0.3, glass: 0.1 };
 
 export class ObjectStateTexture {
   readonly texture: DataTexture;
@@ -21,6 +27,9 @@ export class ObjectStateTexture {
   private paint: Uint8Array | null = null;
   /** Objects kept solid while every other object is ghosted; null = no ghosting. */
   private ghostKeep: ReadonlySet<number> | null = null;
+  private ghostMode: GhostMode = 'ghost';
+  /** Opacity of the ghost pass (shared uniform); `on` whether any object is ghosted (the pass is skipped otherwise). */
+  readonly ghost = { alpha: { value: GHOST_ALPHA.ghost }, on: false };
   private last: { selected: number[]; highlighted: number[]; hidden: number[] } = { selected: [], highlighted: [], hidden: [] };
   /**
    * 분해(Explode): per object an offset (scene frame, xyz) the shaders add times `factor` — objects move apart from a
@@ -44,9 +53,12 @@ export class ObjectStateTexture {
     this.apply(this.last.selected, this.last.highlighted, this.last.hidden);
   }
 
-  /** Ghost every object but `keep` (null: none ghosted). */
-  setGhost(keep: Iterable<number> | null): void {
+  /** Ghost (or, mode 'only', hide) every object but `keep` (null: none). */
+  setGhost(keep: Iterable<number> | null, mode: GhostMode = 'ghost'): void {
     this.ghostKeep = keep ? new Set(keep) : null;
+    this.ghostMode = mode;
+    if (mode !== 'only') this.ghost.alpha.value = GHOST_ALPHA[mode];
+    this.ghost.on = !!this.ghostKeep && mode !== 'only';
     this.apply(this.last.selected, this.last.highlighted, this.last.hidden);
   }
 
@@ -79,11 +91,11 @@ export class ObjectStateTexture {
     this.data.fill(0);
     if (this.paint) this.data.set(this.paint.subarray(0, Math.min(this.paint.length, this.data.length)));
     if (this.ghostKeep) {
-      const keep = this.ghostKeep;
+      const keep = this.ghostKeep, a = this.ghostMode === 'only' ? 1 : 252;
       for (let id = 1; id < this.capacity; id++) {
         if (keep.has(id)) continue;
         const o = id * 4;
-        this.data[o] = GHOST_RGB[0]; this.data[o + 1] = GHOST_RGB[1]; this.data[o + 2] = GHOST_RGB[2]; this.data[o + 3] = 252;
+        this.data[o] = GHOST_RGB[0]; this.data[o + 1] = GHOST_RGB[1]; this.data[o + 2] = GHOST_RGB[2]; this.data[o + 3] = a;
       }
     }
     const put = (id: number, rgb: number[], a: number) => {
@@ -157,10 +169,12 @@ float mirDepthRank(int id, float state) {
 }
 `;
 /**
- * Ghosted (a = 252): only one pixel in each 2×2 block is drawn, so what is behind shows through (screen-door
- * transparency, a fine even dot grid — a diagonal pattern read as hatching).
+ * Ghosted (a = 252): not drawn by the surface pass; the ghost pass (createGhostMaterial) draws them alone, blended over
+ * the picture with depth test and no depth write — smooth see-through instead of the earlier 2×2 dot grid, and the
+ * kept objects in front of a ghost stay as they are.
  */
-const GHOST_DISCARD = 'if (abs(vObjectState.a - 252.0 / 255.0) < 0.5 / 255.0 && mod(floor(gl_FragCoord.x), 2.0) + mod(floor(gl_FragCoord.y), 2.0) > 0.5) discard;';
+const IS_GHOST = 'abs(vObjectState.a - 252.0 / 255.0) < 0.5 / 255.0';
+const GHOST_DISCARD = `if (${IS_GHOST}) discard;`;
 /** `view`: the fragment's view-space offset to the eye (vViewPosition), for the skin push (no branch: derivatives). */
 const APPLY_DEPTH_ORDER = (id: string, view: string) => /* glsl */`
 #include <logdepthbuf_fragment>
@@ -171,6 +185,29 @@ const APPLY_DEPTH_ORDER = (id: string, view: string) => /* glsl */`
     float depth = vIsPerspective == 0.0 ? gl_FragDepth : log2(max(1.0, vFragDepth + push)) * logDepthBufFC * 0.5;
     gl_FragDepth = max(0.0, depth - mirDepthRank(${id}, vObjectState.a) * (1.5e-7 + 0.01 * fwidth(depth)));
   }
+#endif
+`;
+/**
+ * 단면 표현 (Navisworks 단면처럼): with a section on (renderer clipping planes), every surface gets a red line where it
+ * meets a cutting plane (the fragment's distance to the plane under 1.6 pixels — the section's outline on every cut
+ * object, at a constant width whatever the distance; faces parallel to the plane draw none), and the inside of a cut solid — its back faces, seen through the
+ * cut — is drawn in the object's own colour without shading, so a cut reads as the object's section instead of dark
+ * brown insides.
+ */
+const SECTION_STYLE = /* glsl */`
+#if NUM_CLIPPING_PLANES > 0
+  if (!gl_FrontFacing) outgoingLight = diffuseColor.rgb * 0.92;
+  float mirCut = 0.0;
+  for (int i = 0; i < UNION_CLIPPING_PLANES; i++) {
+    vec4 cutPlane = clippingPlanes[i];
+    float cutD = cutPlane.w - dot(vClipPosition, cutPlane.xyz);
+    // Only faces that cross the plane: a face (nearly) parallel to it — a deck top or a bearing plate at the cut height —
+    // has an almost constant distance, and rounding made it flicker between line and no line (red specks).
+    // (smoothstep needs edge0 < edge1 — reversed or equal edges are undefined in GLSL and gave noise on some GPUs.)
+    float crossing = 1.0 - smoothstep(0.95, 0.985, abs(dot(normal, cutPlane.xyz)));
+    mirCut = max(mirCut, crossing * (1.0 - smoothstep(0.0, max(1.6 * fwidth(cutD), 1e-6), cutD)));
+  }
+  outgoingLight = mix(outgoingLight, vec3(0.86, 0.12, 0.12), mirCut);
 #endif
 `;
 const HIDE = /* glsl */`
@@ -230,7 +267,26 @@ export function createFigureMaterial(color: number): MeshLambertMaterial {
  * mobile), object-state recolour/hide. One instance for opaque and one for transparent content.
  */
 export function createSurfaceMaterial(state: ObjectStateTexture, transparent: boolean): MeshLambertMaterial {
+  return buildSurface(state, transparent, false);
+}
+
+/**
+ * The ghost pass (간섭 보기 반투명·투명): only ghosted objects, in their own colour lightened, at the shared opacity, over
+ * the picture (depth test, no depth write). The id output is written with alpha 0, so with normal blending the outline
+ * ids under it stay as they were (a ghost draws no outlines).
+ */
+export function createGhostMaterial(state: ObjectStateTexture): MeshLambertMaterial {
+  return buildSurface(state, true, true);
+}
+
+function buildSurface(state: ObjectStateTexture, transparent: boolean, ghostPass: boolean): MeshLambertMaterial {
   const material = new MeshLambertMaterial({ vertexColors: true, flatShading: true, side: DoubleSide, transparent, depthWrite: !transparent });
+  // Stencil: what the surface pass draws marks 1 (ghosted objects are discarded there, so with a ghost view on that is the
+  // kept A·B); the ghost pass draws only where 0, so a see-through object in front never dims the clash pair.
+  material.stencilWrite = true;
+  material.stencilRef = 1;
+  material.stencilFunc = ghostPass ? NotEqualStencilFunc : AlwaysStencilFunc;
+  material.stencilZPass = ghostPass ? KeepStencilOp : ReplaceStencilOp;
   material.onBeforeCompile = shader => {
     shader.uniforms.objectState = { value: state.texture };
     shader.vertexShader = STATE_VERTEX + shader.vertexShader
@@ -238,14 +294,18 @@ export function createSurfaceMaterial(state: ObjectStateTexture, transparent: bo
       .replace('#include <project_vertex>', `#include <project_vertex>\n  applyExplode(mvPosition); gl_Position = projectionMatrix * mvPosition;\n${HIDE}`);
     shader.uniforms.explodeOffsets = state.explode.offsets;
     shader.uniforms.explodeFactor = state.explode.factor;
+    shader.uniforms.ghostAlpha = state.ghost.alpha;
     shader.vertexShader = withIdVaryings(shader.vertexShader, 'int(_feature_id_0 + 0.5)');
-    shader.fragmentShader = 'varying vec4 vObjectState;\nvarying float vSkinPush;\n' + ID_OUTPUT + DEPTH_ORDER + shader.fragmentShader
+    const colour = ghostPass
+      ? `  if (!(${IS_GHOST})) discard;\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.91), 0.45);\n  diffuseColor.a = ghostAlpha;`
+      : `  diffuseColor.rgb = mix(diffuseColor.rgb, vObjectState.rgb, step(0.5, vObjectState.a));\n  ${GHOST_DISCARD}`;
+    shader.fragmentShader = 'varying vec4 vObjectState;\nvarying float vSkinPush;\nuniform float ghostAlpha;\n' + ID_OUTPUT + DEPTH_ORDER + shader.fragmentShader
       .replace('#include <logdepthbuf_fragment>', APPLY_DEPTH_ORDER('vOutlineId', 'vViewPosition'))
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vObjectState.rgb, step(0.5, vObjectState.a));\n'
-        + `  ${GHOST_DISCARD}`)
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  writeOutlineId(vOutlineId);');
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${colour}\n`)
+      .replace('#include <opaque_fragment>', `${ghostPass ? '' : SECTION_STYLE}\n#include <opaque_fragment>`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>\n  ${ghostPass ? 'mirOutlineId = vec4(0.0);' : 'writeOutlineId(vOutlineId);'}`);
   };
-  material.customProgramCacheKey = () => `mir-surface-${transparent}`;
+  material.customProgramCacheKey = () => `mir-surface-${transparent}${ghostPass ? '-ghost' : ''}`;
   return material;
 }
 

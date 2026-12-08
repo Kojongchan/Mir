@@ -13,19 +13,26 @@ import type { ClashGeom, ElementMeta } from '../viewer/IfcViewer';
 
 export type ClashType = 'hard' | 'clearance';
 
-export type ClashStatus = 'new' | 'reviewing' | 'resolved' | 'approved';
+/**
+ * 간섭 흐름(사용자 12-08): 신규 → 검토중 → 검토완료 → 수정중 → 완료, 보류. 그 간섭으로 만든 이슈도 같은 상태를 1:1 로 쓴다
+ * (issues.ts CLASH_FLOW). approved(승인)는 예전 값 — 고를 수 없고 완료로 보인다.
+ */
+export type ClashStatus = 'new' | 'reviewing' | 'reviewed' | 'fixing' | 'resolved' | 'on_hold' | 'approved';
 
-export const CLASH_STATUSES: ClashStatus[] = ['new', 'reviewing', 'resolved', 'approved'];
+export const CLASH_STATUSES: ClashStatus[] = ['new', 'reviewing', 'reviewed', 'fixing', 'resolved', 'on_hold'];
 
 export const CLASH_STATUS_LABEL: Record<ClashStatus, string> = {
   new: '신규',
   reviewing: '검토중',
-  resolved: '해결',
-  approved: '승인',
+  reviewed: '검토완료',
+  fixing: '수정중',
+  resolved: '완료',
+  on_hold: '보류',
+  approved: '완료',
 };
 
 /** 미해결로 간주하는 상태(요약 카운트용). */
-export const OPEN_CLASH_STATUSES: ClashStatus[] = ['new', 'reviewing'];
+export const OPEN_CLASH_STATUSES: ClashStatus[] = ['new', 'reviewing', 'reviewed', 'fixing', 'on_hold'];
 
 /** 한 건의 간섭. point/depth 는 월드 좌표/근사 관통깊이. */
 export interface ClashHit {
