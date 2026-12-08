@@ -1,4 +1,4 @@
-import type { IssueStatus } from './issues';
+import { CLASH_FLOW_LABEL, type IssueStatus } from './issues';
 import type { IconName } from '../components/icons/Icon';
 
 // =====================================================================
@@ -92,8 +92,12 @@ export const TYPE_STATUS_LABEL: Partial<Record<IssueType, Partial<Record<IssueSt
   quality: { open: '부적합 등록', in_progress: '시정 중', resolved: '시정 완료', closed: '검측 종결' },
 };
 
-/** 이슈 타입+상태 → 표시 라벨(타입별 워크플로우 명칭, 없으면 공통 라벨). */
-export function statusLabelFor(type: IssueType, status: IssueStatus, fallback: string): string {
+/**
+ * 이슈 타입+상태 → 표시 라벨(타입별 워크플로우 명칭, 없으면 공통 라벨). `clash`: 간섭에서 만든 이슈(global_id_b 있음)는 유형과
+ * 상관없이 간섭 흐름(신규·검토중·검토완료·수정중·완료·보류).
+ */
+export function statusLabelFor(type: IssueType, status: IssueStatus, fallback: string, clash = false): string {
+  if (clash) return CLASH_FLOW_LABEL[status] ?? fallback;
   return TYPE_STATUS_LABEL[type]?.[status] ?? fallback;
 }
 

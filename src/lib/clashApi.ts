@@ -167,7 +167,7 @@ export async function syncIssueFromClash(issueId: string, clash: ClashStatus, ac
   const { data } = await supabase.from('issues').select('id, project_id, title, status, assignee_id, created_by').eq('id', issueId).maybeSingle();
   const issue = data as unknown as Issue | null;
   if (!issue) return null;
-  const next = issueStatusForClash(clash, issue.status);
+  const next = issueStatusForClash(clash);
   if (next === issue.status) return null;
   await setIssueStatus(issue, next, actorName);
   return next;

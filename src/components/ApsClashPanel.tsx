@@ -36,6 +36,7 @@ import { listIssueCategories, type IssueCategory } from '../lib/issueCategories'
 import type { ApsMapping } from '../lib/apsMapping';
 import { listProjectMembers, memberLabel, type ProjectMember } from '../lib/members';
 import { useAuth } from '../auth/AuthProvider';
+import { issueStatusForClash } from '../lib/issues';
 
 interface Props {
   viewer: any;
@@ -365,6 +366,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
           due_date: issueDue || null,
           global_id: globalId,
           global_id_b: globalIdB,
+          status: issueStatusForClash(r.status), // 간섭과 같은 단계에서 시작(1:1 흐름)
         },
         authorName,
       );
@@ -376,8 +378,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
       }
       if (dbBacked) {
         await linkClashIssue(r.id, issueId);
-        if (r.status === 'new') await setClashStatus(r.id, 'reviewing').catch(() => {});
-        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId, status: x.status === 'new' ? 'reviewing' : x.status } : x)));
+        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId } : x)));
       }
       setIssueFor(null);
       setIssueShots([]);

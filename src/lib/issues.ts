@@ -6,9 +6,10 @@ import type { IssueType } from './issueTypes';
 // 협업 · 이슈/지적 관리 데이터층 (Phase 12 / S22, 워크플로우 확장 S30).
 // =====================================================================
 
-export type IssueStatus = 'open' | 'in_progress' | 'resolved' | 'closed' | 'on_hold';
+export type IssueStatus = 'open' | 'in_progress' | 'reviewed' | 'fixing' | 'resolved' | 'closed' | 'on_hold';
 export type IssuePriority = 'low' | 'normal' | 'high' | 'urgent';
 
+/** 일반 이슈의 상태(검토완료·수정중은 간섭 이슈 흐름 전용 — CLASH_FLOW). */
 export const ISSUE_STATUSES: IssueStatus[] = [
   'open',
   'in_progress',
@@ -16,11 +17,25 @@ export const ISSUE_STATUSES: IssueStatus[] = [
   'closed',
   'on_hold',
 ];
+/**
+ * 간섭에서 만든 이슈(global_id_b 있음)의 흐름: 신규 → 검토중 → 검토완료 → 수정중 → 완료, 보류 — 간섭 결과 상태와 1:1
+ * (0044 에서 reviewed·fixing 추가).
+ */
+export const CLASH_FLOW: IssueStatus[] = ['open', 'in_progress', 'reviewed', 'fixing', 'resolved', 'on_hold'];
+export const CLASH_FLOW_LABEL: Partial<Record<IssueStatus, string>> = {
+  open: '신규', in_progress: '검토중', reviewed: '검토완료', fixing: '수정중', resolved: '완료', closed: '완료', on_hold: '보류',
+};
+/** 이 이슈가 고를 수 있는 상태(간섭 이슈는 간섭 흐름). */
+export function statusesOf(issue: { global_id_b?: string | null }): IssueStatus[] {
+  return issue.global_id_b ? CLASH_FLOW : ISSUE_STATUSES;
+}
 export const ISSUE_PRIORITIES: IssuePriority[] = ['low', 'normal', 'high', 'urgent'];
 
 export const STATUS_LABEL: Record<IssueStatus, string> = {
   open: '신규',
   in_progress: '진행',
+  reviewed: '검토완료',
+  fixing: '수정중',
   resolved: '완료',
   closed: '종료',
   on_hold: '보류',
@@ -33,7 +48,7 @@ export const PRIORITY_LABEL: Record<IssuePriority, string> = {
 };
 
 /** 미해결로 간주하는 상태(대시보드 카드·마감 임박 계산용). */
-export const OPEN_STATUSES: IssueStatus[] = ['open', 'in_progress', 'on_hold'];
+export const OPEN_STATUSES: IssueStatus[] = ['open', 'in_progress', 'reviewed', 'fixing', 'on_hold'];
 
 export interface Issue {
   id: string;
@@ -159,6 +174,8 @@ export async function createIssue(
     global_id?: string | null;
     global_id_b?: string | null;
     viewpoint_id?: string | null;
+    /** 처음 상태(간섭에서 만들 때 그 간섭의 단계). 없으면 신규. */
+    status?: IssueStatus;
   },
   authorName: string | null,
 ): Promise<string> {
@@ -186,6 +203,7 @@ export async function createIssue(
   if (input.global_id) payload.global_id = input.global_id;
   // global_id_b 는 0028(간섭 이슈 B측) — 값이 있을 때만 포함.
   if (input.global_id_b) payload.global_id_b = input.global_id_b;
+  if (input.status && input.status !== 'open') payload.status = input.status;
   const { data, error } = await supabase.from('issues').insert(payload).select('id').single();
   if (error) throw error;
 
@@ -206,28 +224,27 @@ export async function createIssue(
 }
 
 /**
- * 간섭 결과 ↔ 이슈 상태 연동(같은 흐름의 두 화면).
- *   간섭: 신규 → 검토중 → 해결 → 승인        이슈: 신규·진행·보류 → 완료 → 종료
- *   이슈를 등록하면 간섭은 검토중. 이슈 완료 = 간섭 해결, 이슈 종료 = 간섭 승인. 이슈를 다시 열면(신규·진행·보류) 해결·승인이던
- *   간섭은 검토중으로. 간섭을 해결·승인하면 이슈는 완료·종료, 간섭을 다시 검토중·신규로 돌리면 완료·종료이던 이슈는 진행으로.
- *   (양쪽이 이미 맞는 상태면 바꾸지 않음 — 서로 되돌아 바뀌지 않게.)
+ * 간섭 결과 ↔ 이슈 상태 연동: 같은 흐름(신규·검토중·검토완료·수정중·완료·보류)을 1:1 로 쓴다 — 한쪽을 바꾸면 다른 쪽도 같은 단계.
+ * 이슈 open = 간섭 new, in_progress = reviewing, closed(예전 종료)는 완료로. 간섭 approved(예전 승인)도 완료로.
  */
-export type LinkedClashStatus = 'new' | 'reviewing' | 'resolved' | 'approved';
-export function clashStatusForIssue(issue: IssueStatus, clash: LinkedClashStatus): LinkedClashStatus {
-  if (issue === 'resolved') return 'resolved';
-  if (issue === 'closed') return 'approved';
-  return clash === 'resolved' || clash === 'approved' || clash === 'new' ? 'reviewing' : clash;
+export type LinkedClashStatus = 'new' | 'reviewing' | 'reviewed' | 'fixing' | 'resolved' | 'on_hold' | 'approved';
+const ISSUE_TO_CLASH: Record<IssueStatus, LinkedClashStatus> = {
+  open: 'new', in_progress: 'reviewing', reviewed: 'reviewed', fixing: 'fixing', resolved: 'resolved', closed: 'resolved', on_hold: 'on_hold',
+};
+const CLASH_TO_ISSUE: Record<LinkedClashStatus, IssueStatus> = {
+  new: 'open', reviewing: 'in_progress', reviewed: 'reviewed', fixing: 'fixing', resolved: 'resolved', approved: 'resolved', on_hold: 'on_hold',
+};
+export function clashStatusForIssue(issue: IssueStatus): LinkedClashStatus {
+  return ISSUE_TO_CLASH[issue];
 }
-export function issueStatusForClash(clash: LinkedClashStatus, issue: IssueStatus): IssueStatus {
-  if (clash === 'resolved') return 'resolved';
-  if (clash === 'approved') return 'closed';
-  return issue === 'resolved' || issue === 'closed' ? 'in_progress' : issue;
+export function issueStatusForClash(clash: LinkedClashStatus): IssueStatus {
+  return CLASH_TO_ISSUE[clash];
 }
 async function syncClashesFromIssue(issueId: string, status: IssueStatus): Promise<void> {
   const { data } = await supabase.from('clashes').select('id, status').eq('issue_id', issueId);
   for (const c of (data ?? []) as { id: string; status: LinkedClashStatus }[]) {
-    const next = clashStatusForIssue(status, c.status);
-    if (next !== c.status) await supabase.from('clashes').update({ status: next }).eq('id', c.id);
+    const next = clashStatusForIssue(status);
+    if (next !== c.status && !(c.status === 'approved' && next === 'resolved')) await supabase.from('clashes').update({ status: next }).eq('id', c.id);
   }
 }
 

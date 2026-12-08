@@ -12,8 +12,8 @@ import type { ApsMapping } from '../../lib/apsMapping';
 import { estimateClash, runMirClashDetection } from '../../lib/mirClash';
 import { confirmDialog } from '../../lib/dialogs';
 import { useNavigate } from 'react-router-dom';
-import { createIssue, ISSUE_PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type IssuePriority, type IssueStatus } from '../../lib/issues';
-import { ISSUE_TYPES, TYPE_LABEL, statusLabelFor, type IssueType } from '../../lib/issueTypes';
+import { createIssue, issueStatusForClash, CLASH_FLOW_LABEL, ISSUE_PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type IssuePriority, type IssueStatus } from '../../lib/issues';
+import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
 import { listIssueCategories, type IssueCategory } from '../../lib/issueCategories';
 import { listProjectMembers, memberLabel, type ProjectMember } from '../../lib/members';
 import { uploadAttachment } from '../../lib/attachments';
@@ -312,7 +312,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
   }, [rows]);
   const issueLabel = (id: string) => {
     const st = issueStates.get(id);
-    return st ? statusLabelFor(st.type as IssueType, st.status, STATUS_LABEL[st.status]) : '';
+    return st ? CLASH_FLOW_LABEL[st.status] ?? STATUS_LABEL[st.status] : '';
   };
 
   const changeStatus = async (r: ClashRow, s: ClashStatus) => {
@@ -325,7 +325,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
         if (next) {
           const type = (issueStates.get(r.issueId)?.type ?? 'general') as IssueType;
           setIssueStates((m) => { const n = new Map(m); n.set(r.issueId!, { status: next, type }); return n; });
-          setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 「${statusLabelFor(type, next, STATUS_LABEL[next])}」(으)로 바꿨습니다`);
+          setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 같은 단계로 바꿨습니다`);
         }
       }
     } catch (e) { setStatus(`상태 저장 실패: ${errMessage(e)}`); }
@@ -360,6 +360,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
       const issueId = await createIssue(projectId, {
         title: form.title.trim(), description: form.desc, type: form.type, category_id: form.category || null, priority: form.priority,
         assignee_id: form.assignee || null, assignee_name: assignee?.name, due_date: form.due || null, global_id: ga, global_id_b: gb,
+        status: issueStatusForClash(r.status), // 간섭과 같은 단계에서 시작(1:1 흐름)
       }, authorName);
       if (shot && attach) {
         const file = dataUrlToFile(shot, `clash-${Date.now()}.jpg`);
@@ -376,16 +377,13 @@ export function MirClashPanel(props: MirClashPanelProps) {
         const saved = list?.find((x) => x.a.expressID === r.a.expressID && x.b.expressID === r.b.expressID);
         if (saved) {
           await linkClashIssue(saved.id, issueId);
-          // 이슈로 넘긴 간섭은 검토중(협업·이슈에서 협의 중).
-          if (saved.status === 'new') await setClashStatus(saved.id, 'reviewing').catch(() => {});
-          setRows((rs) => rs.map((x) => (x.id === saved.id ? { ...x, issueId, status: x.status === 'new' ? 'reviewing' : x.status } : x)));
+          setRows((rs) => rs.map((x) => (x.id === saved.id ? { ...x, issueId } : x)));
           setActiveId(saved.id);
           autoSaved = ` · 결과 「${name}」 자동 저장·연결`;
         }
       } else if (dbBacked) {
         await linkClashIssue(r.id, issueId);
-        if (r.status === 'new') await setClashStatus(r.id, 'reviewing').catch(() => {});
-        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId, status: x.status === 'new' ? 'reviewing' : x.status } : x)));
+        setRows((rs) => rs.map((x) => (x.id === r.id ? { ...x, issueId } : x)));
       }
       setIssueFor(null);
       onIssueCreated?.();

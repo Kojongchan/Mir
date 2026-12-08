@@ -1239,7 +1239,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.setWalk(false)} title="보행 끝내기 (일반 조작으로)">끝내기</button>
               </div>
             )}
-            {tree && (selection.length > 0 || hiddenNodes.size > 0 || visibility.past.length > 0) && (
+            {/* 선택이나 숨긴 객체가 있을 때만(다 다시 보이면 닫힘 — 되돌리기 기록만 남아 버튼이 떠 있던 것; Ctrl+Z 는 그대로). */}
+            {tree && (selection.length > 0 || hiddenNodes.size > 0) && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="선택과 보이기">
                 {selection.length > 0 && (
                   <>
@@ -1256,7 +1257,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                     <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
                   </>
                 )}
-                {visibility.past.length > 0 && (
+                {visibility.past.length > 0 && hiddenNodes.size > 0 && (
                   <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨기기·보이기를 한 단계 되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
                 )}
               </div>

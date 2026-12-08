@@ -179,7 +179,7 @@ export function ClashPanel({ viewer, projectId, modelIdMap, onClose }: Props) {
 
   // 상태별 카운트(필터 칩 라벨), 상태필터 통과 행, 묶음/정렬 결과, 전역 번호.
   const statusCounts = useMemo(() => {
-    const c: Record<ClashStatus, number> = { new: 0, reviewing: 0, resolved: 0, approved: 0 };
+    const c: Record<ClashStatus, number> = { new: 0, reviewing: 0, reviewed: 0, fixing: 0, resolved: 0, on_hold: 0, approved: 0 };
     for (const r of rows) c[r.status]++;
     return c;
   }, [rows]);

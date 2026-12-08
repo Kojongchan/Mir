@@ -4338,6 +4338,14 @@ button.danger:hover:not(:disabled) {
   background: var(--chip-equip-bg);
   color: var(--chip-equip-fg);
 }
+.issue-reviewed {
+  background: rgba(124, 58, 237, 0.14);
+  color: #6d28d9;
+}
+.issue-fixing {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
 .issue-resolved {
   background: var(--chip-construct-bg);
   color: var(--chip-construct-fg);
@@ -8177,9 +8185,12 @@ textarea.input {
   border-color: var(--chip);
 }
 .mir-clash__chip.is-new { --chip: #dc2626; }
-.mir-clash__chip.is-reviewing { --chip: #d97706; }
+.mir-clash__chip.is-reviewing { --chip: #2563eb; }
+.mir-clash__chip.is-reviewed { --chip: #7c3aed; }
+.mir-clash__chip.is-fixing { --chip: #d97706; }
 .mir-clash__chip.is-resolved { --chip: #16a34a; }
-.mir-clash__chip.is-approved { --chip: #2563eb; }
+.mir-clash__chip.is-on_hold { --chip: #64748b; }
+.mir-clash__chip.is-approved { --chip: #16a34a; }
 .mir-clash__list {
   margin-top: 10px;
 }
