@@ -36,6 +36,24 @@ export interface MirClashInput {
   maxHits?: number;
   /** 객체 → 묶음 번호(예: 최상위 파일). 주면 같은 묶음끼리의 쌍은 검사하지 않는다(「같은 파일끼리 제외」). */
   groupOf?: (dbId: number) => number;
+  /**
+   * 이 쌍들만 검사(경계상자 후보 찾기를 건너뜀) — 저장된 결과의 깊이를 지금 계산 방식으로 다시 잴 때(「깊이 다시 재기」).
+   * 상자가 겹치지 않게 된 쌍은 빠진다.
+   */
+  pairs?: { a: Int32Array; b: Int32Array };
+}
+
+/** 정해 준 쌍 중 지금 경계상자(허용오차만큼 넓힘)가 겹치는 것만(다시 재기). */
+function givenPairs(boxes: Float32Array, given: { a: Int32Array; b: Int32Array }, pad: number): Pairs & { truncated: boolean } {
+  const a: number[] = [], b: number[] = [];
+  for (let i = 0; i < given.a.length; i++) {
+    const ba = boxOf(boxes, given.a[i]), bb = boxOf(boxes, given.b[i]);
+    if (!ba || !bb) continue;
+    let ok = true;
+    for (let k = 0; k < 3 && ok; k++) ok = ba[k] - pad <= bb[k + 3] && bb[k] - pad <= ba[k + 3];
+    if (ok) { a.push(given.a[i]); b.push(given.b[i]); }
+  }
+  return { a: Int32Array.from(a), b: Int32Array.from(b), count: a.length, truncated: false };
 }
 
 /** 후보쌍: a[i]·b[i] (A 쪽·B 쪽 dbId), 훑은 순서 = 대략 x 순서. */
@@ -143,7 +161,7 @@ export async function runMirClashDetection(input: MirClashInput): Promise<ClashH
   const pad = Math.max(0, tolerance);
   onProgress?.(0.01, '경계상자 비교');
   await yieldToUi();
-  const pairs = candidatePairs(boxes, idsA, idsB, pad, 3_000_000, input.groupOf);
+  const pairs = input.pairs ? givenPairs(boxes, input.pairs, pad) : candidatePairs(boxes, idsA, idsB, pad, 3_000_000, input.groupOf);
   if (pairs.truncated) throw new Error('후보 쌍이 300만 개를 넘습니다. 대상을 파일·분류 단위로 나누거나 「같은 파일끼리 제외」를 켜세요.');
   if (!pairs.count || shouldCancel?.()) { onProgress?.(1, '완료'); return []; }
   const leaves: LeafTile[] = await leafTiles(urls);

@@ -5,7 +5,7 @@ import {
   type ClashRow, type ClashStatus, type ClashType, type ClashGroupBy, type ClashSortBy,
 } from '../../lib/clash';
 import {
-  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue, syncIssueFromClash, linkedIssueStates,
+  listClashTests, saveApsClashTest, loadApsClashes, loadedApsToRows, deleteClashTest, setClashStatus, linkClashIssue, findClashForIssue, syncIssueFromClash, linkedIssueStates, updateClashDepths,
   type ClashTestMeta,
 } from '../../lib/clashApi';
 import type { ApsMapping } from '../../lib/apsMapping';
@@ -291,6 +291,69 @@ export function MirClashPanel(props: MirClashPanelProps) {
     }
   };
 
+  /**
+   * 깊이 다시 재기: 불러온 저장 결과의 객체 쌍만 지금 계산 방식으로 관통깊이를 다시 잰다(전체 검사를 다시 돌리지 않음). 12-08 에
+   * 안쪽 판정이 고쳐져(모서리 근처 바깥 점이 수 m 로 잡히던 것) 그 전에 저장한 값은 틀릴 수 있다. 실무자는 DB 값도 고친다.
+   */
+  const remeasure = async () => {
+    if (running || !selTest) return;
+    const u = urls(), b = boxes();
+    if (!u || !b) { setStatus('모델이 아직 열리지 않았습니다.'); return; }
+    const test = tests.find((t) => t.id === selTest);
+    const testType: ClashType = test?.type === 'clearance' ? 'clearance' : 'hard';
+    const testTol = Number(test?.tolerance ?? 0) || 0;
+    const valid = rows.filter((r) => r.a.expressID >= 0 && r.b.expressID >= 0);
+    if (!valid.length) { setStatus('이 모델에서 찾은 부재 쌍이 없습니다.'); return; }
+    const ok = await confirmDialog(
+      `불러온 결과 ${valid.length.toLocaleString()}건의 ${testType === 'hard' ? '관통깊이' : '거리'}를 지금 계산 방식으로 다시 잽니다.\n`
+      + (canEdit ? '다시 잰 값은 저장된 결과에도 반영됩니다. ' : '(보기 권한: 화면에만 반영) ')
+      + '계속할까요?',
+      { title: '깊이 다시 재기', confirmLabel: '다시 재기' });
+    if (!ok) return;
+    setRunning(true);
+    cancelRef.current = false;
+    setProgress({ ratio: 0, phase: '준비' });
+    try {
+      const allBoxes = await b;
+      const hits = await runMirClashDetection({
+        urls: u, boxes: allBoxes, idsA: [], idsB: [], type: testType,
+        // 관통: 허용오차 미만도 재서 보여 준다(0). 이격: 저장 때 허용오차 안의 쌍만 의미가 있다.
+        tolerance: testType === 'hard' ? 0 : testTol, meta,
+        pairs: { a: Int32Array.from(valid.map((r) => r.a.expressID)), b: Int32Array.from(valid.map((r) => r.b.expressID)) },
+        maxHits: valid.length + 10,
+        onProgress: (ratio, phase) => setProgress({ ratio, phase: phase.replace('간섭 검사', '깊이 다시 재기') }),
+        shouldCancel: () => cancelRef.current,
+      });
+      if (cancelRef.current) { setStatus('깊이 다시 재기를 중지했습니다(바뀐 것 없음).'); return; }
+      const depthOf = new Map<string, number>();
+      for (const h of hits) {
+        const k = `${h.a.expressID}|${h.b.expressID}`;
+        depthOf.set(k, Math.max(depthOf.get(k) ?? 0, h.depth));
+      }
+      let changed = 0, shallow = 0, apart = 0;
+      const updates: { id: string; depth: number }[] = [];
+      const next = rows.map((r) => {
+        if (r.a.expressID < 0 || r.b.expressID < 0) return r;
+        const d = depthOf.get(`${r.a.expressID}|${r.b.expressID}`);
+        const depth = d ?? 0;
+        if (d === undefined) apart++;
+        else if (testType === 'hard' && depth < testTol) shallow++;
+        if (Math.abs(depth - r.depth) > 0.0005) { changed++; updates.push({ id: r.id, depth }); }
+        return { ...r, depth };
+      });
+      setRows(next);
+      if (canEdit && dbBacked && updates.length) await updateClashDepths(selTest, updates);
+      setStatus(`깊이 다시 재기: ${valid.length.toLocaleString()}건 중 값이 바뀐 것 ${changed.toLocaleString()}건`
+        + (shallow ? ` · 허용오차(${testTol} m) 미만 ${shallow.toLocaleString()}건` : '')
+        + (apart ? ` · 지금은 닿지 않음 ${apart.toLocaleString()}건(0 m)` : '')
+        + (canEdit && updates.length ? ' · 저장된 결과에 반영' : ''));
+    } catch (e) {
+      setStatus(`깊이 다시 재기 실패: ${errMessage(e)}`);
+    } finally {
+      setRunning(false); setProgress(null);
+    }
+  };
+
   const removeTest = async (testId: string) => {
     if (!confirm('이 간섭 테스트를 삭제할까요?')) return;
     try {
@@ -525,6 +588,10 @@ export function MirClashPanel(props: MirClashPanelProps) {
           <button type="button" className="btn btn--sm" onClick={() => void exportReport(grouped.flatMap((g) => g.rows))} disabled={!rows.length || reportBusy}
             title="보이는 결과(필터·정렬 그대로) 최대 60건을 사진과 함께 .html 보고서로">{reportBusy ? '보고서 만드는 중…' : '보고서'}</button>
           {reportBusy && <button type="button" className="btn btn--sm" onClick={() => { reportCancel.current = true; }}>사진 그만 찍기</button>}
+          {dbBacked && rows.length > 0 && (
+            <button type="button" className="btn btn--sm" onClick={() => void remeasure()} disabled={running}
+              title="불러온 결과의 관통깊이를 지금 계산 방식으로 다시 잽니다(12-08 계산 방식 수정 전에 저장한 결과는 값이 틀릴 수 있음)">깊이 다시 재기</button>
+          )}
         </div>
         {rows.length > 0 && (
           <div className="mir-clash__row">
