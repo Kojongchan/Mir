@@ -1,0 +1,328 @@
+#!/usr/bin/env node
+// =====================================================================
+// MIR_VDC — 배포 화면 자동 점검(스모크 테스트).
+//
+// 미리보기(또는 운영) 주소에 테스트 계정으로 들어가 주요 조작을 차례로 눌러 보고, 화면 상태가 맞는지 확인한다.
+// 「고친 곳 말고 다른 곳이 같이 깨지는」 상태 꼬임(되돌리기 줄이 남음, 불러온 결과가 잘림 등)을 배포 전에 잡는 용도.
+// 기본은 읽기만 한다(데이터를 바꾸지 않음). SMOKE_WRITES=1 이면 TEST 프로젝트에서 간섭↔이슈 상태 연동을 바꿔 보고 되돌린다.
+//
+//   SMOKE_BASE=https://…vercel.app node scripts/smoke-check.mjs
+//
+// 환경 변수:
+//   SMOKE_BASE            점검할 주소(필수)
+//   MIR_TEST_USERNAME     테스트 계정(필수) / MIR_TEST_PASSWORD
+//   VERCEL_BYPASS_SECRET  미리보기 배포 보호 통과(있으면 *.vercel.app 요청에만 붙임)
+//   SMOKE_PROJECT_NAME    점검할 프로젝트 이름(기본 「TEST 프로젝트」 — 실제 ID 는 저장소에 두지 않음)
+//   SMOKE_OUT             결과·캡처 폴더(기본 ./smoke-out)
+//   SMOKE_WRITES          '1' 이면 쓰기 점검(연동)까지
+// 결과: <SMOKE_OUT>/report.md(표), results.json, 단계별 캡처 PNG. 실패가 하나라도 있으면 종료 코드 1.
+// =====================================================================
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
+
+const BASE = (process.env.SMOKE_BASE || '').replace(/\/$/, '');
+const USER = process.env.MIR_TEST_USERNAME, PASS = process.env.MIR_TEST_PASSWORD;
+const BYPASS = process.env.VERCEL_BYPASS_SECRET || '';
+const PROJECT_NAME = process.env.SMOKE_PROJECT_NAME || 'TEST 프로젝트';
+const OUT = path.resolve(process.env.SMOKE_OUT || 'smoke-out');
+const WRITES = process.env.SMOKE_WRITES === '1';
+if (!BASE || !USER || !PASS) {
+  console.error('SMOKE_BASE, MIR_TEST_USERNAME, MIR_TEST_PASSWORD 가 필요합니다.');
+  process.exit(2);
+}
+fs.mkdirSync(OUT, { recursive: true });
+
+const results = [];
+let page, projectId = '', shotNo = 0;
+const t0 = Date.now();
+
+/** 한 점검: 실패해도 다음 점검은 계속(로그인·프로젝트 찾기만 예외). */
+async function check(name, fn, { fatal = false } = {}) {
+  const started = Date.now();
+  let ok = false, detail = '', skipped = false, shot = '';
+  try {
+    const r = await fn();
+    if (r && typeof r === 'object' && 'skip' in r) { skipped = true; detail = r.skip; }
+    else { ok = true; detail = typeof r === 'string' ? r : ''; }
+  } catch (e) {
+    detail = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 300);
+  }
+  try {
+    shot = `${String(++shotNo).padStart(2, '0')}.png`;
+    await page.screenshot({ path: path.join(OUT, shot) });
+  } catch { shot = ''; }
+  const secs = ((Date.now() - started) / 1000).toFixed(1);
+  results.push({ name, ok, skipped, detail, secs, shot });
+  console.log(`${skipped ? 'SKIP' : ok ? 'PASS' : 'FAIL'}  ${name} (${secs}s)${detail ? ' — ' + detail : ''}`);
+  if (!ok && !skipped && fatal) await finish();
+}
+
+function expect(cond, msg) { if (!cond) throw new Error(msg); }
+const sleep = (ms) => page.waitForTimeout(ms);
+const toolbar = (label) => page.locator(`div[role="toolbar"][aria-label="${label}"]`);
+const barButton = (text) => page.locator('.threed-test__bar button, .threed-test__bar summary').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first();
+
+async function finish() {
+  const failed = results.filter((r) => !r.ok && !r.skipped).length;
+  const lines = [
+    `## 배포 화면 자동 점검 — ${failed ? `❌ 실패 ${failed}건` : '✅ 모두 통과'}`,
+    '',
+    `대상: ${BASE} · 프로젝트: ${PROJECT_NAME} · 쓰기 점검: ${WRITES ? '함' : '안 함'} · 걸린 시간 ${((Date.now() - t0) / 1000).toFixed(0)}초`,
+    '',
+    '| 결과 | 점검 | 시간 | 내용 | 캡처 |',
+    '|---|---|---|---|---|',
+    ...results.map((r) => `| ${r.skipped ? '⏭ 건너뜀' : r.ok ? '✅' : '❌'} | ${r.name} | ${r.secs}s | ${(r.detail || '').replace(/\|/g, '/')} | ${r.shot} |`),
+  ];
+  fs.writeFileSync(path.join(OUT, 'report.md'), lines.join('\n') + '\n');
+  fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ base: BASE, results }, null, 2));
+  console.log(`\n${failed ? `실패 ${failed}건` : '모두 통과'} — ${path.join(OUT, 'report.md')}`);
+  try { await page?.context().browser()?.close(); } catch { /* closing */ }
+  process.exit(failed ? 1 : 0);
+}
+
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, locale: 'ko-KR' });
+if (BYPASS) {
+  // 배포 보호 통과 머리글은 vercel.app 주소에만(다른 곳으로 새지 않게).
+  await ctx.route(/^https:\/\/[^/]*\.vercel\.app\//, (r) => r.continue({ headers: { ...r.request().headers(), 'x-vercel-protection-bypass': BYPASS } }));
+}
+page = await ctx.newPage();
+const pageErrors = [];
+page.on('pageerror', (e) => pageErrors.push(e.message.slice(0, 200)));
+const gotoRetry = async (url) => {
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try { await page.goto(url, { timeout: 60000 }); return; } catch (e) { last = e; await sleep(3000); }
+  }
+  throw last;
+};
+
+// ── 1. 로그인·프로젝트 ───────────────────────────────────────────────
+await check('로그인', async () => {
+  await gotoRetry(`${BASE}/login`);
+  await page.locator('input').first().waitFor({ timeout: 60000 });
+  await page.locator('input').nth(0).fill(USER);
+  await page.locator('input').nth(1).fill(PASS);
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 60000 });
+}, { fatal: true });
+
+await check(`프로젝트 찾기(${PROJECT_NAME})`, async () => {
+  if (!/\/project\//.test(page.url())) {
+    await page.locator('.project-item', { hasText: PROJECT_NAME }).first().click({ timeout: 60000 });
+  }
+  await page.waitForURL(/\/project\/[0-9a-f-]{36}/, { timeout: 60000 });
+  projectId = page.url().match(/\/project\/([0-9a-f-]{36})/)[1];
+  return '찾음';
+}, { fatal: true });
+const P = () => `${BASE}/project/${projectId}`;
+
+// ── 2. 협업·이슈 ─────────────────────────────────────────────────────
+await check('이슈 목록·상태 필터', async () => {
+  await gotoRetry(`${P()}/issues`);
+  const filter = page.locator('select[aria-label="상태 필터"]');
+  await filter.waitFor({ timeout: 60000 });
+  // 목록이 다 들어올 때까지(「상태: 전체 (N)」의 N 이 0 이 아니게 — 이슈가 없는 프로젝트면 20초 뒤 그대로).
+  await page.waitForFunction(() => {
+    const t = document.querySelector('select[aria-label="상태 필터"]')?.options[0]?.textContent || '';
+    return !/\(0\)/.test(t) && document.querySelectorAll('tr button.cde-link').length > 0;
+  }, null, { timeout: 20000 }).catch(() => {});
+  const opts = await filter.evaluate((e) => [...e.options].map((o) => o.textContent));
+  expect(opts.length >= 6, `상태 필터 선택지가 ${opts.length}개`);
+  expect(!opts.some((o) => /종료 \([^)]*·완료\)/.test(o)), '종료 설명에 간섭 「완료」가 붙음');
+  return `선택지 ${opts.length}개`;
+});
+
+await check('간섭 이슈 상태 선택지(6단계)', async () => {
+  // 간섭에서 만든 이슈(제목 「간섭」)의 상태 선택지는 신규·검토중·검토완료·수정중·완료·보류.
+  const row = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
+  if (!(await row.count())) return { skip: '간섭 이슈가 없음' };
+  const labels = await row.locator('select').first().evaluate((e) => [...e.options].map((o) => o.textContent.trim()));
+  expect(JSON.stringify(labels) === JSON.stringify(['신규', '검토중', '검토완료', '수정중', '완료', '보류']), `선택지: ${labels.join('/')}`);
+  return labels.join('/');
+});
+
+let clashLinkUrl = '';
+await check('간섭 이슈 상세: 연결된 간섭 결과 표시', async () => {
+  // 목록의 이슈 줄만(펼친 상세 줄도 「간섭」 글자를 가져 순서가 밀리지 않게).
+  const rows = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' });
+  const n = Math.min(await rows.count(), 8);
+  for (let i = 0; i < n; i++) {
+    await rows.nth(i).locator('button.cde-link').first().click();
+    const note = page.getByText(/간섭 결과 「/).first();
+    // 간섭 결과는 펼친 뒤 따로 불러와 늦게 뜬다 — 기다린다.
+    if (await note.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
+      const btn = page.getByRole('button', { name: /위치 보기 \(간섭 뷰\)/ }).first();
+      await btn.click();
+      await page.waitForURL(/\/clash\?/, { timeout: 30000 });
+      clashLinkUrl = page.url();
+      return (await note.textContent().catch(() => '')) || '표시됨';
+    }
+    await rows.nth(i).locator('button.cde-link').first().click(); // 다시 접기
+  }
+  return { skip: '저장 결과와 연결된 간섭 이슈가 없음' };
+});
+
+await check('이슈 → 간섭 항목 열기', async () => {
+  if (!clashLinkUrl) return { skip: '앞 단계에서 링크를 찾지 못함' };
+  await page.locator('.mir-clash').waitFor({ timeout: 180000 });
+  await page.waitForFunction(() => /이슈의 간섭 결과|찾지 못했습니다/.test(document.querySelector('.mir-clash__status')?.textContent || ''), null, { timeout: 180000 });
+  const status = await page.locator('.mir-clash__status').innerText();
+  expect(/이슈의 간섭 결과/.test(status), status);
+  expect(await page.locator('.mir-clash__item.is-active').count() === 1, '선택된 항목이 없음');
+  expect(await page.locator('div[role="toolbar"][aria-label="간섭 보기"]').count() === 1, '간섭 보기 줄이 없음');
+  return status;
+});
+
+// ── 3. 간섭검토 창 ───────────────────────────────────────────────────
+await check('간섭 창: 기본값·도움말', async () => {
+  await gotoRetry(`${P()}/clash`);
+  await page.locator('.mir-clash').waitFor({ timeout: 180000 });
+  expect(await page.locator('.mir-clash__check input').isChecked(), '「같은 파일끼리 제외」 기본 꺼짐');
+  const tips = page.locator('.mir-clash .help-tip');
+  expect((await tips.count()) >= 6, `도움말 ${await tips.count()}개`);
+  await tips.nth(2).hover();
+  await page.locator('.help-tip__pop').waitFor({ timeout: 5000 });
+  const before = await page.locator('.mir-clash__check input').isChecked();
+  await page.locator('.mir-clash__check .help-tip').click();
+  expect(before === (await page.locator('.mir-clash__check input').isChecked()), '도움말을 누르니 체크가 바뀜');
+  await page.mouse.move(5, 5);
+  return `도움말 ${await tips.count()}개`;
+});
+
+await check('간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)', async () => {
+  const sel = page.locator('select[aria-label="저장된 결과 불러오기"]');
+  const values = await sel.evaluate((e) => [...e.options].map((o) => o.value).filter(Boolean));
+  if (!values.length) return { skip: '저장된 결과가 없음' };
+  // 가장 큰 결과를 찾을 수 없으니 몇 개를 차례로 불러 1,000건 넘는 것이 있으면 정확히 넘는지 본다(잘리면 정확히 1,000).
+  let biggest = 0;
+  for (const v of values.slice(0, 4)) {
+    await sel.selectOption(v);
+    await page.waitForFunction(() => /불러옴|불러오기 실패/.test(document.querySelector('.mir-clash__status')?.textContent || ''), null, { timeout: 120000 });
+    const st = await page.locator('.mir-clash__status').innerText();
+    expect(!/실패/.test(st), st);
+    const n = Number((st.match(/불러옴 ([\d,]+)건/) || [])[1]?.replace(/,/g, '') || 0);
+    expect(n !== 1000, '정확히 1,000건 — 잘린 것으로 보임');
+    biggest = Math.max(biggest, n);
+  }
+  return `최대 ${biggest.toLocaleString()}건`;
+});
+
+await check('간섭 창: 보기 4가지·표시 해제', async () => {
+  const head = page.locator('.mir-clash__item-h').first();
+  if (!(await head.count())) return { skip: '결과가 없음' };
+  await head.click();
+  const bar = page.locator('div[role="toolbar"][aria-label="간섭 보기"]');
+  await bar.waitFor({ timeout: 30000 });
+  for (const m of ['전체 표시', '반투명', '투명', '간섭 객체만']) {
+    const b = bar.locator('button', { hasText: new RegExp(`^${m}$`) });
+    await b.click();
+    expect((await b.getAttribute('aria-pressed')) === 'true', `${m} 가 켜지지 않음`);
+  }
+  await bar.locator('button', { hasText: '표시 해제' }).click();
+  await sleep(500);
+  expect((await bar.count()) === 0, '표시 해제 뒤에도 보기 줄이 남음');
+  return '전체 표시·반투명·투명·간섭 객체만';
+});
+
+// ── 4. 통합모델(3D) ──────────────────────────────────────────────────
+await check('통합모델 열기(모델 트리)', async () => {
+  await page.evaluate(() => { try { localStorage.setItem('mir.viewer2.stats', '1'); } catch { /* private */ } });
+  const t = Date.now();
+  await gotoRetry(`${P()}/model`);
+  await page.locator('.threed-test__panel--left').waitFor({ timeout: 240000 });
+  const treeSecs = ((Date.now() - t) / 1000).toFixed(1);
+  await page.waitForFunction(() => /첫 화면/.test(document.querySelector('.threed-test2__stats')?.textContent || ''), null, { timeout: 120000 }).catch(() => {});
+  const first = (await page.locator('.threed-test2__stats').innerText().catch(() => '')).match(/첫 화면 ([\d.]+s)/)?.[1] ?? '?';
+  return `트리 ${treeSecs}s · 첫 화면(엔진) ${first}`;
+});
+
+await check('숨기기 → 다시 보이기: 되돌리기 줄 닫힘', async () => {
+  const box = page.locator('.threed-test__panel--left input[type=checkbox]').nth(1);
+  await box.uncheck();
+  await sleep(800);
+  expect((await toolbar('선택과 보이기').count()) === 1, '숨긴 뒤 「선택과 보이기」 줄이 없음');
+  expect((await page.getByRole('button', { name: /되돌리기/ }).count()) === 1, '숨긴 뒤 되돌리기 버튼이 없음');
+  await box.check();
+  await sleep(800);
+  expect((await toolbar('선택과 보이기').count()) === 0, '다시 켠 뒤에도 줄이 남음');
+  return '숨김 → 줄 표시, 다시 켬 → 닫힘';
+});
+
+await check('측정: 종류·스냅·방향, 끝내기', async () => {
+  await barButton('측정').click();
+  const bar = toolbar('측정');
+  await bar.waitFor({ timeout: 10000 });
+  for (const k of ['각도', '면적', '거리']) {
+    const b = bar.locator('button', { hasText: new RegExp(`^${k}$`) });
+    await b.click();
+    expect((await b.getAttribute('aria-pressed')) === 'true', `${k} 가 켜지지 않음`);
+  }
+  expect(await bar.locator('button', { hasText: /^스냅 (켬|끔)$/ }).count() === 1, '스냅 버튼 없음');
+  for (const a of ['수평', '수직', '자유']) await bar.locator('button', { hasText: new RegExp(`^${a}$`) }).click();
+  // 모델 가운데를 눌러 점 하나(맞지 않아도 됨 — 안내만 바뀜), 끝내기.
+  const box = await page.locator('canvas').first().boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await sleep(1500);
+  await bar.locator('button', { hasText: '끝내기' }).click();
+  await sleep(500);
+  expect((await toolbar('측정').count()) === 0, '끝내기 뒤에도 측정 줄이 남음');
+  return '거리·각도·면적, 자유·수평·수직, 끝내기';
+});
+
+await check('단면: 평면 축·상자·손잡이, 끄기', async () => {
+  await barButton('단면').click();
+  const bar = toolbar('단면');
+  await bar.waitFor({ timeout: 10000 });
+  for (const a of ['X축', 'Y축', '높이']) {
+    const b = bar.locator('button', { hasText: new RegExp(`^${a}$`) });
+    await b.click();
+    expect((await b.getAttribute('class'))?.includes('btn--primary'), `${a} 가 켜지지 않음`);
+  }
+  await bar.locator('button', { hasText: /^회전$/ }).click();
+  await bar.locator('button', { hasText: /^상자/ }).click();
+  await sleep(1000);
+  expect(await bar.locator('button', { hasText: /^크기$/ }).count() === 1, '상자에 「크기」 손잡이가 없음');
+  await bar.locator('button', { hasText: /^끄기$/ }).click();
+  await sleep(500);
+  expect((await toolbar('단면').count()) === 0, '끄기 뒤에도 단면 줄이 남음');
+  expect(!((await barButton('단면').getAttribute('class')) || '').includes('btn--primary'), '끄기 뒤에도 단면 버튼이 켜져 있음');
+  return '평면 X·Y·높이, 상자, 끄기';
+});
+
+// ── 5. 쓰기 점검(선택): 간섭 ↔ 이슈 상태 연동, 끝에 원래대로 ─────────
+if (WRITES) {
+  await check('쓰기: 이슈 상태 → 간섭 상태 연동(되돌림)', async () => {
+    if (!clashLinkUrl) return { skip: '연결된 간섭 이슈가 없음' };
+    await gotoRetry(`${P()}/issues`);
+    const row = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
+    const sel = row.locator('select').first();
+    const original = await sel.inputValue();
+    const target = original === 'fixing' ? 'reviewed' : 'fixing';
+    await sel.selectOption(target);
+    await sleep(4000);
+    // 그 이슈의 간섭 항목: 상태가 같은 단계(수정중/검토완료)여야.
+    await gotoRetry(clashLinkUrl);
+    await page.waitForFunction(() => /이슈의 간섭 결과/.test(document.querySelector('.mir-clash__status')?.textContent || ''), null, { timeout: 180000 });
+    const clashSel = page.locator('.mir-clash__item.is-active select');
+    const got = await clashSel.inputValue();
+    // 되돌림
+    await gotoRetry(`${P()}/issues`);
+    await page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first().locator('select').first().selectOption(original);
+    await sleep(4000);
+    expect(got === target, `간섭 상태 ${got} (기대 ${target})`);
+    return `${target} 로 바꿔 연동 확인 → ${original} 로 되돌림`;
+  });
+}
+
+await check('페이지 오류 없음', async () => {
+  expect(pageErrors.length === 0, `페이지 오류 ${pageErrors.length}건: ${pageErrors.slice(0, 2).join(' / ')}`);
+  return '없음';
+});
+
+await finish();
