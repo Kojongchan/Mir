@@ -12,6 +12,7 @@ import type { ApsMapping } from '../../lib/apsMapping';
 import { estimateClash, runMirClashDetection } from '../../lib/mirClash';
 import { confirmDialog } from '../../lib/dialogs';
 import { useNavigate } from 'react-router-dom';
+import { HelpTip } from '../common/HelpTip';
 import { createIssue, issueStatusForClash, CLASH_FLOW_LABEL, ISSUE_PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type IssuePriority, type IssueStatus } from '../../lib/issues';
 import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
 import { listIssueCategories, type IssueCategory } from '../../lib/issueCategories';
@@ -97,7 +98,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
   const [bSel, setBSel] = useState<{ id: number; name: string } | null>(null);
   const [type, setType] = useState<ClashType>('hard');
   const [tolerance, setTolerance] = useState(0.01);
-  const [skipSameFile, setSkipSameFile] = useState(false);
+  const [skipSameFile, setSkipSameFile] = useState(true); // 기본: 파일 간 간섭만(사용자 12-08)
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ ratio: number; phase: string } | null>(null);
   const cancelRef = useRef(false);
@@ -450,7 +451,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
     };
     return (
       <div className="mir-clash__side">
-        <div className={`mir-clash__side-h is-${side.toLowerCase()}`}>대상 {side}{sel ? ` · ${sel.name}` : ''}</div>
+        <div className={`mir-clash__side-h is-${side.toLowerCase()}`}>대상 {side}{sel ? ` · ${sel.name}` : ''}
+          <HelpTip label={`대상 ${side} 도움말`}>검사할 두 범위 중 {side === 'A' ? '첫째' : '둘째'}. 트리에서 파일·분류·객체 하나를 고르세요(▸ 로 펼침). A 안의 객체와 B 안의 객체가 서로 닿는지 봅니다. A·B 에 같은 범위를 고르면 그 안에서 서로 검사합니다.</HelpTip>
+        </div>
         <div className="mir-clash__tree">{tree.roots.map((r) => node(r, 0))}</div>
       </div>
     );
@@ -468,6 +471,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
       {view && (
         <div className="mir-clash__views" role="toolbar" aria-label="간섭 보기">
           <span className="muted">보기</span>
+          <HelpTip label="보기 도움말">고른 간섭(A 초록·B 빨강)을 화면에 보이는 방법.<br /><b>전체 표시</b>: 모든 객체 그대로 · <b>반투명</b>·<b>투명</b>: 나머지를 흐리게(투명이 더 옅음) · <b>간섭 객체만</b>: 두 객체만 남김. <b>표시 해제</b>: 색·흐림을 지웁니다.</HelpTip>
           <span className="mir-seg">
             {CLASH_VIEWS.map(([m, label, title]) => (
               <button key={m} type="button" className={`btn btn--sm${view === m ? ' btn--primary' : ''}`} aria-pressed={view === m} onClick={() => onView(m)} title={title}>{label}</button>
@@ -481,17 +485,18 @@ export function MirClashPanel(props: MirClashPanelProps) {
         <div className="mir-clash__sec">검사 설정 <span className="muted">— A·B 에서 검사할 범위를 하나씩 고르세요</span></div>
         <div className="mir-clash__sides">{renderTree('A')}{renderTree('B')}</div>
         <div className="mir-clash__opts">
-          <label>유형
+          <label><span>유형 <HelpTip label="유형 도움말"><b>Hard(관통)</b>: 두 객체가 실제로 서로 파고든 곳만 찾습니다.<br /><b>Clearance(이격)</b>: 닿지 않았더라도 허용오차보다 가까이 붙은 곳까지 찾습니다(안전 이격·시공 여유 검토).</HelpTip></span>
             <select value={type} onChange={(e) => setType(e.target.value as ClashType)}>
               <option value="hard">Hard(관통)</option>
               <option value="clearance">Clearance(이격)</option>
             </select>
           </label>
-          <label>허용오차(m)
+          <label><span>허용오차(m) <HelpTip label="허용오차 도움말"><b>Hard</b>: 이보다 얕게 파고든 것은 간섭으로 보지 않습니다(맞닿음·모델링 오차 제외, 보통 0.01 m).<br /><b>Clearance</b>: 두 객체 사이가 이 거리보다 가까우면 간섭으로 봅니다.</HelpTip></span>
             <input type="number" step="0.001" min={0} value={tolerance} onChange={(e) => setTolerance(Math.max(0, Number(e.target.value)))} />
           </label>
           <label className="mir-clash__check" title="한 파일 안의 부재끼리는 검사하지 않습니다(파일 간 간섭만). 모델 전체 검사를 크게 줄입니다.">
             <input type="checkbox" checked={skipSameFile} onChange={(e) => setSkipSameFile(e.target.checked)} disabled={running} />같은 파일끼리 제외
+            <HelpTip label="같은 파일끼리 제외 도움말">켜면(기본) 한 파일 안의 객체끼리는 검사하지 않고 <b>파일과 파일 사이</b> 간섭만 찾습니다. 각 분야 작성자가 이미 맞춘 내부 간섭을 빼서 결과가 깔끔하고 검사 시간이 크게 줄어듭니다. 한 파일 안의 간섭도 보려면 끄세요.</HelpTip>
           </label>
           <button type="button" className="btn btn--sm btn--primary" onClick={() => void run()} disabled={running || !aSel || !bSel}>
             {running ? '검사 중…' : '간섭 검사 실행'}
@@ -502,7 +507,13 @@ export function MirClashPanel(props: MirClashPanelProps) {
         {rows.length > 0 && canEdit && (
           <input className="mir-clash__savename" value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="저장 제목(예: 교각 vs 거푸집 간섭 검토)" />
         )}
-        <div className="mir-clash__sec">결과{rows.length > 0 && <span className="muted"> — {rows.length.toLocaleString()}건</span>}</div>
+        <div className="mir-clash__sec">결과{rows.length > 0 && <span className="muted"> — {rows.length.toLocaleString()}건</span>}
+          <HelpTip label="결과 도움말">
+            <b>저장</b>: 결과에 이름을 붙여 저장하면 다시 불러오고, 이슈와 연결해 진행 상태를 함께 관리합니다(이슈로 등록하면 자동 저장).<br />
+            <b>각 행 오른쪽 숫자(m)</b>: Hard 는 <b>관통깊이</b> — 한 객체가 다른 객체 안으로 가장 깊이 들어간 거리(표면의 여러 점으로 잰 추정값), Clearance 는 두 객체 사이 거리.<br />
+            <b>CSV·보고서</b>: 지금 보이는 결과(필터·정렬 그대로)를 엑셀용 표·사진 보고서로 내려받습니다.
+          </HelpTip>
+        </div>
         <div className="mir-clash__row">
           <select value={selTest} onChange={(e) => void loadTest(e.target.value)} aria-label="저장된 결과 불러오기">
             <option value="">저장된 결과 불러오기…</option>
@@ -517,6 +528,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
         </div>
         {rows.length > 0 && (
           <div className="mir-clash__row">
+            <HelpTip label="그룹·정렬 도움말"><b>그룹</b>: 결과를 카테고리(분류 쌍)·모델(A 객체)·상태별로 묶어 봅니다.<br /><b>정렬</b>: 검출 순서, 관통깊이 큰/작은 순, 상태 순.</HelpTip>
             <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as ClashGroupBy)}>
               {(Object.keys(GROUP_BY_LABEL) as ClashGroupBy[]).map((k) => <option key={k} value={k}>그룹: {GROUP_BY_LABEL[k]}</option>)}
             </select>
@@ -525,6 +537,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
             </select>
             <span className="mir-clash__chips" role="group" aria-label="상태로 거르기 (누르면 켜고 끔)">
               <span className="muted">상태</span>
+              <HelpTip label="상태 도움말">간섭 처리 단계: <b>신규 → 검토중 → 검토완료 → 수정중 → 완료</b>, 그리고 <b>보류</b>. 칩을 누르면 그 단계 결과를 보이거나 숨깁니다. 이슈로 등록한 간섭은 협업·이슈의 상태와 함께 바뀝니다.</HelpTip>
               {CLASH_STATUSES.map((s) => (
                 <button key={s} type="button" aria-pressed={statusFilter.has(s)} className={`mir-clash__chip is-${s}${statusFilter.has(s) ? ' is-on' : ''}`} onClick={() => toggleIn(setStatusFilter, s)}
                   title={`${CLASH_STATUS_LABEL[s]} 결과 ${statusFilter.has(s) ? '숨기기' : '보이기'}`}>

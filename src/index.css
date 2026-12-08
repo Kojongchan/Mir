@@ -8617,3 +8617,50 @@ textarea.input {
   color: var(--color-text-on-brand);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
+
+/* ⓘ 도움말 (HelpTip) */
+.help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 3px;
+  padding: 0;
+  font: italic 700 10px/1 Georgia, 'Times New Roman', serif;
+  color: var(--color-text-secondary, #64748b);
+  background: var(--color-bg-subtle, #f4f4f5);
+  border: 1px solid var(--color-border-strong, #d4d4d8);
+  border-radius: 50%;
+  cursor: help;
+  vertical-align: middle;
+}
+.help-tip:hover,
+.help-tip:focus-visible {
+  color: #fff;
+  background: var(--color-brand-solid, #2563eb);
+  border-color: var(--color-brand-solid, #2563eb);
+}
+.help-tip__pop {
+  position: fixed;
+  z-index: 10000;
+  max-width: 300px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: #f8fafc;
+  background: #1f2937;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  white-space: normal;
+  text-align: left;
+}
+.help-tip__pop.is-below {
+  transform: translate(-50%, 0);
+}
+.help-tip__pop b {
+  color: #fff;
+}
