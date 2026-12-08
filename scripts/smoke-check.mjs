@@ -140,7 +140,7 @@ await check('이슈 목록·상태 필터', async () => {
 
 await check('간섭 이슈 상태 선택지(6단계)', async () => {
   // 간섭에서 만든 이슈(제목 「간섭」)의 상태 선택지는 신규·검토중·검토완료·수정중·완료·보류.
-  const row = page.locator('tr', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
+  const row = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
   if (!(await row.count())) return { skip: '간섭 이슈가 없음' };
   const labels = await row.locator('select').first().evaluate((e) => [...e.options].map((o) => o.textContent.trim()));
   expect(JSON.stringify(labels) === JSON.stringify(['신규', '검토중', '검토완료', '수정중', '완료', '보류']), `선택지: ${labels.join('/')}`);
@@ -149,12 +149,14 @@ await check('간섭 이슈 상태 선택지(6단계)', async () => {
 
 let clashLinkUrl = '';
 await check('간섭 이슈 상세: 연결된 간섭 결과 표시', async () => {
-  const rows = page.locator('tr', { hasText: '간섭' });
+  // 목록의 이슈 줄만(펼친 상세 줄도 「간섭」 글자를 가져 순서가 밀리지 않게).
+  const rows = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' });
   const n = Math.min(await rows.count(), 8);
   for (let i = 0; i < n; i++) {
     await rows.nth(i).locator('button.cde-link').first().click();
     const note = page.getByText(/간섭 결과 「/).first();
-    if (await note.isVisible({ timeout: 4000 }).catch(() => false)) {
+    // 간섭 결과는 펼친 뒤 따로 불러와 늦게 뜬다 — 기다린다.
+    if (await note.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
       const btn = page.getByRole('button', { name: /위치 보기 \(간섭 뷰\)/ }).first();
       await btn.click();
       await page.waitForURL(/\/clash\?/, { timeout: 30000 });
@@ -298,7 +300,7 @@ if (WRITES) {
   await check('쓰기: 이슈 상태 → 간섭 상태 연동(되돌림)', async () => {
     if (!clashLinkUrl) return { skip: '연결된 간섭 이슈가 없음' };
     await gotoRetry(`${P()}/issues`);
-    const row = page.locator('tr', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
+    const row = page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first();
     const sel = row.locator('select').first();
     const original = await sel.inputValue();
     const target = original === 'fixing' ? 'reviewed' : 'fixing';
@@ -311,7 +313,7 @@ if (WRITES) {
     const got = await clashSel.inputValue();
     // 되돌림
     await gotoRetry(`${P()}/issues`);
-    await page.locator('tr', { hasText: '간섭' }).filter({ has: page.locator('select') }).first().locator('select').first().selectOption(original);
+    await page.locator('tr:has(> td.cde-fname)', { hasText: '간섭' }).filter({ has: page.locator('select') }).first().locator('select').first().selectOption(original);
     await sleep(4000);
     expect(got === target, `간섭 상태 ${got} (기대 ${target})`);
     return `${target} 로 바꿔 연동 확인 → ${original} 로 되돌림`;
