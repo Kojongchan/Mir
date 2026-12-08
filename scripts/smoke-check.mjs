@@ -30,6 +30,8 @@ const BASE = (process.env.SMOKE_BASE || '').replace(/\/$/, '');
 const USER = process.env.MIR_TEST_USERNAME, PASS = process.env.MIR_TEST_PASSWORD;
 const BYPASS = process.env.VERCEL_BYPASS_SECRET || '';
 const PROJECT_NAME = process.env.SMOKE_PROJECT_NAME || 'TEST 프로젝트';
+// 4D/5D 상태 분리 점검에 쓸 현장(4D/5D 대상이 있는 곳). 없으면 위 현장에서 화면만 확인.
+const FOURD_PROJECT = process.env.SMOKE_4D_PROJECT || '';
 const OUT = path.resolve(process.env.SMOKE_OUT || 'smoke-out');
 const WRITES = process.env.SMOKE_WRITES === '1';
 if (!BASE || !USER || !PASS) {
@@ -348,6 +350,42 @@ if (WRITES) {
     return `${target} 로 바꿔 연동 확인 → ${original} 로 되돌림`;
   });
 }
+
+await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async () => {
+  // 4D/5D 에서 기준일 중간 + 미시공 숨김 → 왼쪽 메뉴로(새로고침 없이) 통합모델 → 숨김 줄·4D 패널 없어야.
+  if (FOURD_PROJECT) {
+    await gotoRetry(`${BASE}/`);
+    await page.locator('.project-item', { hasText: FOURD_PROJECT }).first().click();
+    await page.waitForURL(/\/project\/[0-9a-f-]{36}/);
+  } else await gotoRetry(P());
+  await page.locator('nav.app-sidebar a', { hasText: '공정·공사비' }).click();
+  await page.waitForURL(/\/4d5d/);
+  await page.locator('.sim-setup__steps, .sim-setup__records, .sim-setup__empty').first().waitFor({ timeout: 60000 });
+  let note = '4D/5D 화면 열림(대상 없음 — 화면 분리만 확인)';
+  const radio = page.locator('.sim-setup__records input[type=radio]').first();
+  if (await radio.count()) {
+    await radio.check();
+    await page.locator('.sim-setup__step', { hasText: '4D/5D' }).click();
+    await page.locator('section[aria-label="공정·공사비 패널"]').waitFor({ timeout: 60000 });
+    const slider = page.locator('input[aria-label="기준일"]');
+    await page.waitForFunction(() => { const r = document.querySelector('input[aria-label="기준일"]'); return r && !r.disabled; }, null, { timeout: 300000 });
+    const hide = page.locator('label', { hasText: '미시공 숨김' }).locator('input');
+    if (!(await hide.isChecked())) await hide.check();
+    await slider.evaluate(el => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String((Number(el.min) + Number(el.max)) / 2));
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await sleep(3000);
+    note = `4D 기준일 중간·미시공 숨김(${(await page.locator('.sim-dock__kpi').innerText()).split('·')[0].trim()})`;
+  }
+  await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).click();
+  await page.waitForURL(/\/model/);
+  await barButton('시점').waitFor({ timeout: 180000 });
+  await sleep(5000);
+  expect(await page.locator('section[aria-label="공정·공사비 패널"]').count() === 0, '통합모델에 4D/5D 패널이 남음');
+  expect(await page.locator('button', { hasText: '되돌리기' }).count() === 0, '통합모델에 숨김(되돌리기 줄)이 남음');
+  return `${note} → 통합모델: 패널·숨김 없음`;
+});
 
 await check('페이지 오류 없음', async () => {
   expect(pageErrors.length === 0, `페이지 오류 ${pageErrors.length}건: ${pageErrors.slice(0, 2).join(' / ')}`);

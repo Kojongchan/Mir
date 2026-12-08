@@ -7,7 +7,7 @@ name: Smoke check
 # 필요한 저장소 Secrets(Settings → Secrets and variables → Actions):
 #   MIR_TEST_USERNAME, MIR_TEST_PASSWORD  — 테스트 계정
 #   VERCEL_BYPASS_SECRET                  — 미리보기 배포 보호 통과(Vercel 프로젝트의 Protection Bypass for Automation)
-# 선택 Variables: SMOKE_PROJECT_NAME(기본 「TEST 프로젝트」)
+# 선택 Variables: SMOKE_PROJECT_NAME(기본 「TEST 프로젝트」), SMOKE_4D_PROJECT(4D/5D 대상이 있는 현장 이름 일부 — 4D 상태 분리 점검)
 
 on:
   deployment_status:
@@ -49,6 +49,7 @@ jobs:
           SMOKE_BASE: ${{ github.event.inputs.base || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
           SMOKE_WRITES: ${{ github.event.inputs.writes || '0' }}
           SMOKE_PROJECT_NAME: ${{ vars.SMOKE_PROJECT_NAME }}
+          SMOKE_4D_PROJECT: ${{ vars.SMOKE_4D_PROJECT }}
           SMOKE_OUT: ${{ runner.temp }}/smoke-out
           MIR_TEST_USERNAME: ${{ secrets.MIR_TEST_USERNAME }}
           MIR_TEST_PASSWORD: ${{ secrets.MIR_TEST_PASSWORD }}
