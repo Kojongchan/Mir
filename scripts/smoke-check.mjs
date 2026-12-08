@@ -217,6 +217,18 @@ await check('간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)', as
   return `최대 ${biggest.toLocaleString()}건`;
 });
 
+await check('간섭 창: 지난 결과와 비교(새로 생김·남음·해결됨)', async () => {
+  const cmp = page.locator('select[aria-label="지난 결과와 비교"]');
+  if (!(await cmp.count())) return { skip: '저장된 결과가 하나뿐' };
+  await cmp.selectOption({ index: 1 });
+  await page.waitForFunction(() => /비교:|비교 실패/.test(document.querySelector('.mir-clash__status')?.textContent || ''), null, { timeout: 120000 });
+  const st = await page.locator('.mir-clash__status').innerText();
+  expect(/비교:/.test(st), st);
+  expect(await page.locator('.mir-clash__cmp button', { hasText: '비교 보고서' }).count() === 1, '비교 보고서 버튼 없음');
+  await cmp.selectOption({ index: 0 });
+  return st.replace(/^비교:\s*/, '');
+});
+
 await check('간섭 창: 보기 4가지·표시 해제', async () => {
   const head = page.locator('.mir-clash__item-h').first();
   if (!(await head.count())) return { skip: '결과가 없음' };
