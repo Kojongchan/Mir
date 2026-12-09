@@ -95,14 +95,17 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has
  * tiles), without the test notes; `onUnavailable` when there is nothing to show here.
  */
-/** 가벼운 시험 타일을 볼지(주소 ?tiles=lite 면 이 브라우저에 기억, ?tiles=svf 면 해제). */
-function liteTilesWanted(): boolean {
+/**
+ * 정밀(svf) 화면의 타일: 기본은 가벼운 타일(tiles3d-lite — 형상 그대로 삼각형만 줄임, 없는 모델은 서버가 지금 타일로 대신).
+ * 비교용으로 주소 ?tiles=svf 면 이 브라우저는 지금 타일을 계속 보고, ?tiles=lite 면 기본으로 돌아간다.
+ */
+function svfTiles(): 'lite' | 'svf' {
   try {
     const q = new URLSearchParams(window.location.search).get('tiles');
-    if (q === 'lite') localStorage.setItem('mir.viewer2.tiles', 'lite');
-    else if (q === 'svf') localStorage.removeItem('mir.viewer2.tiles');
-    return localStorage.getItem('mir.viewer2.tiles') === 'lite';
-  } catch { return false; }
+    if (q === 'svf') localStorage.setItem('mir.viewer2.tiles', 'svf');
+    else if (q === 'lite') localStorage.removeItem('mir.viewer2.tiles');
+    return localStorage.getItem('mir.viewer2.tiles') === 'svf' ? 'svf' : 'lite';
+  } catch { return 'lite'; }
 }
 
 export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable, sim = false }: {
@@ -114,8 +117,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   onUnavailable?: (why: ViewerUnavailable) => void;
 } = {}) {
   const { projectId = '' } = useParams();
-  // 가벼운 시험 타일(tiles3d-lite, 형상 그대로 삼각형만 줄임) 비교용: 주소 ?tiles=lite 또는 브라우저 저장 mir.viewer2.tiles = lite.
-  const [tilesVariant] = useState(() => (variant === 'svf' && liteTilesWanted() ? 'lite' : variant));
+  const [tilesVariant] = useState(() => (variant === 'svf' ? svfTiles() : variant));
   const tilesQuery = tilesVariant ? `tiles3d=1&variant=${tilesVariant}` : 'tiles3d=1';
   const tilesName = project ? '자체 엔진용 타일' : variant ? '3차 화면용(SVF 정밀) 타일' : '2차 화면용 타일';
   const { canEdit, canManage } = useProjectRole(projectId);
