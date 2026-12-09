@@ -53,6 +53,15 @@ const storedQuality = (): Quality => {
   try { const q = localStorage.getItem(QUALITY_KEY); return q && q in QUALITIES ? (q as Quality) : 'standard'; } catch { return 'standard'; }
 };
 
+/**
+ * The device tier chosen in 보기 설정, remembered in this browser (auto when none): a fast development or test PC set to
+ * 「현장 PC」 sees and measures what the site PCs get (user 12-09: 개발 PC 가 아니라 현장 PC 기준).
+ */
+const TIER_KEY = 'mir.viewer2.tier';
+const storedTier = (): DeviceTier | 'auto' => {
+  try { const t = localStorage.getItem(TIER_KEY); return t === 'high' || t === 'pc' || t === 'mobile' ? t : 'auto'; } catch { return 'auto'; }
+};
+
 /** Outlines between objects (on unless turned off) and the colour mode, remembered in this browser. */
 const OUTLINE_KEY = 'mir.viewer2.outlines', COLOR_KEY = 'mir.viewer2.colorMode', STATS_KEY = 'mir.viewer2.stats';
 const storedOutlines = () => { try { return localStorage.getItem(OUTLINE_KEY) !== '0'; } catch { return true; } };
@@ -166,7 +175,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [job, setJob] = useState<{ since: string; note: string } | null>(null);
   const [terrainOn, setTerrainOn] = useState(true);
   const [capturing, setCapturing] = useState(false);
-  const [tier, setTier] = useState<DeviceTier | 'auto'>('auto');
+  const [tier, setTier] = useState<DeviceTier | 'auto'>(storedTier);
   const [quality, setQuality] = useState<Quality>(storedQuality);
   const [outlines, setOutlines] = useState(storedOutlines);
   // Walk mode (3차): on with its speed, gravity and collision, or null; `placing`: waiting for the click on where to start.
@@ -277,7 +286,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   useEffect(() => {
     if (!canvasRef.current) return;
     let viewer: TilesViewer;
-    try { viewer = new TilesViewer(canvasRef.current); }
+    const chosenTier = storedTier();
+    try { viewer = new TilesViewer(canvasRef.current, chosenTier === 'auto' ? undefined : chosenTier); }
     catch (e) { setInitError(errMessage(e)); return; }
     viewer.setQuality(storedQuality());
     viewer.setOutlines(storedOutlines());
@@ -1096,6 +1106,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                   setTier(value);
                   const viewer = viewerRef.current;
                   viewer?.setTier(value === 'auto' ? viewer.detectedTier : value);
+                  try { if (value === 'auto') localStorage.removeItem(TIER_KEY); else localStorage.setItem(TIER_KEY, value); } catch { /* private mode */ }
                 }}>
                   <option value="auto">자동{stats ? ` (${PROFILES[stats.tier].label})` : ''}</option>
                   <option value="high">{PROFILES.high.label}</option>
