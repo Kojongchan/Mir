@@ -558,7 +558,7 @@ jobs:
           git -c user.name=ui-check -c user.email=ui-check@users.noreply.github.com commit -qm "UI check run ${{ github.run_number }}"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/diag/ui-check HEAD:refs/diag/ui-check-${{ github.run_number }}
   convert:
-    if: github.event.inputs.diag_only != 'compact-xkt' && github.event.inputs.diag_only != 'motion-cache' && github.event.inputs.diag_only != 'lod-cache' && github.event.inputs.diag_only != 'meta-index' && github.event.inputs.diag_only != 'ui-check' && github.event.inputs.diag_only != 'entity-alias' && github.event.inputs.diag_only != 'tiles3d' && github.event.inputs.diag_only != 'r2-cleanup' && github.event.inputs.diag_only != 'model-volumes'
+    if: github.event.inputs.diag_only != 'compact-xkt' && github.event.inputs.diag_only != 'motion-cache' && github.event.inputs.diag_only != 'lod-cache' && github.event.inputs.diag_only != 'meta-index' && github.event.inputs.diag_only != 'ui-check' && github.event.inputs.diag_only != 'entity-alias' && github.event.inputs.diag_only != 'tiles3d' && github.event.inputs.diag_only != 'r2-cleanup' && github.event.inputs.diag_only != 'model-volumes' && github.event.inputs.diag_only != 'geom-audit'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
