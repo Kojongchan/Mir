@@ -1,5 +1,5 @@
 name: 4D 모델 변환(SVF→GLB)
-run-name: ${{ github.event.inputs.diag_only == 'compact-xkt' && 'R2 XKT storage compaction' || github.event.inputs.diag_only == 'motion-cache' && 'R2 model motion cache' || github.event.inputs.diag_only == 'lod-cache' && 'R2 model LOD cache' || github.event.inputs.diag_only == 'meta-index' && 'R2 model tree and property index' || github.event.inputs.diag_only == 'ui-check' && '3D page check with real data' || github.event.inputs.diag_only == 'entity-alias' && 'R2 renamed-fragment table' || github.event.inputs.diag_only == 'tiles3d' && 'R2 3D Tiles for the second viewer' || github.event.inputs.diag_only == 'r2-cleanup' && 'R2 approved storage cleanup' || github.event.inputs.diag_only == 'model-volumes' && 'R2 model object volumes (4D/5D)' || '4D model conversion' }}
+run-name: ${{ github.event.inputs.diag_only == 'compact-xkt' && 'R2 XKT storage compaction' || github.event.inputs.diag_only == 'motion-cache' && 'R2 model motion cache' || github.event.inputs.diag_only == 'lod-cache' && 'R2 model LOD cache' || github.event.inputs.diag_only == 'meta-index' && 'R2 model tree and property index' || github.event.inputs.diag_only == 'ui-check' && '3D page check with real data' || github.event.inputs.diag_only == 'entity-alias' && 'R2 renamed-fragment table' || github.event.inputs.diag_only == 'tiles3d' && 'R2 3D Tiles for the second viewer' || github.event.inputs.diag_only == 'r2-cleanup' && 'R2 approved storage cleanup' || github.event.inputs.diag_only == 'model-volumes' && 'R2 model object volumes (4D/5D)' || github.event.inputs.diag_only == 'geom-audit' && 'Model geometry audit (read-only)' || '4D model conversion' }}
 
 # 4D 공정관리 자체 뷰어용: ACC 모델(SVF)을 glTF/GLB 로 변환해 Supabase Storage 에
 # 올린다. 대형 모델 변환은 Vercel 서버리스 한도를 넘으므로 여기(러너: 7GB/14GB/6h)서
@@ -103,7 +103,7 @@ on:
         required: false
         default: ''
       diag_options:
-        description: "진단 옵션 — tiles3d: 'svf=1', 'parts=<병렬 작업 수, 기본 8>', 'region=<타일 번호>:<개수>', 'compare=1|strict'(공개본과 파일 비교) · ui-check: 'page=2,cpu=4,mobile=1,tiles=all'"
+        description: "진단 옵션 — tiles3d: 'svf=1', 'parts=<병렬 작업 수, 기본 8>', 'region=<타일 번호>:<개수>', 'compare=1|strict'(공개본과 파일 비교) · ui-check: 'page=2,cpu=4,mobile=1,tiles=all' · geom-audit: 'objects=<dbId+dbId>,heavy=300,sample=800'"
         required: false
         default: ''
 
@@ -246,6 +246,38 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           VOLUMES_WORK: ${{ runner.temp }}/volumes-work
         run: node --max-old-space-size=6144 "$RUNNER_TEMP/volumes/build-model-volumes.mjs"
+  # Read-only geometry audit of the model's SVF for the tile build (scripts/geom-audit.mjs): shared geometry,
+  # duplicates, tolerance-bounded reduction, exact triangles of chosen objects (diag_options objects=<dbId+dbId>).
+  # Writes nothing: results are in the log.
+  geom-audit:
+    if: github.event.inputs.diag_only == 'geom-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Prepare audit runtime
+        run: |
+          mkdir -p "$RUNNER_TEMP/audit"
+          cp scripts/geom-audit.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/cache-key.mjs "$RUNNER_TEMP/audit/"
+          npm install --prefix "$RUNNER_TEMP/audit" --ignore-scripts --no-audit --no-fund @aws-sdk/client-s3@3 meshoptimizer@1.3.0 svf-utils@8.0.0 adm-zip@0.5.18
+      - name: Measure (read-only)
+        env:
+          MODEL_CACHE_PREFIX: ${{ github.event.inputs.item }}
+          DIAG_OPTIONS: ${{ github.event.inputs.diag_options }}
+          URN: ${{ github.event.inputs.urn }}
+          APS_REGION: ${{ github.event.inputs.region }}
+          APS_CLIENT_ID: ${{ secrets.APS_CLIENT_ID }}
+          APS_CLIENT_SECRET: ${{ secrets.APS_CLIENT_SECRET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: node --max-old-space-size=12288 "$RUNNER_TEMP/audit/geom-audit.mjs"
   # Owners of fragments convert2xkt renamed `entity-N` (several fragments of one object in a tile), from the
   # SVF fragment list and the original tiles (scripts/build-entity-alias.mjs). Tiles are not changed.
   entity-alias:
