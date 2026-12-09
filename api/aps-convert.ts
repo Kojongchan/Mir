@@ -378,20 +378,23 @@ export default async function handler(req: Request): Promise<Response> {
     // its files by relative path; the viewer maps those paths to these URLs. variant=svf: the third viewer's trial
     // tileset (original level from the SVF's exact coordinates), published apart under tiles3d-svf/.
     if (url.searchParams.get('tiles3d') === '1') {
-      // variant=lite: the lightened trial of the svf tileset (same shape, fewer triangles; docs/3D엔진_진단.md 6), under tiles3d-lite/.
+      // variant=lite: the lightened svf tileset (same shape, fewer triangles; docs/3D엔진_진단.md 6) under tiles3d-lite/, and
+      // where a model has none yet, its svf tileset as it is.
       const variant = url.searchParams.get('variant');
       if (variant !== null && variant !== 'svf' && variant !== 'lite') return json({ error: 'variant 오류' }, 400);
-      const folder = variant === 'svf' ? 'tiles3d-svf' : variant === 'lite' ? 'tiles3d-lite' : 'tiles3d';
+      const folders = variant === 'lite' ? ['tiles3d-lite', 'tiles3d-svf'] : [variant === 'svf' ? 'tiles3d-svf' : 'tiles3d'];
+      let folder = folders[0];
       const project = url.searchParams.get('project');
       let dir = await resolveCacheDir(urn);
-      let text = await r2GetText(`${dir}/${folder}/current.json`);
+      let text: string | null = null;
+      for (const f of folders) { text = await r2GetText(`${dir}/${f}/current.json`); if (text) { folder = f; break; } }
       // 같은 파일 색인 등록(자기 타일이 있는 모델만)은 서명 목록을 새로 만들 때만(아래) — 열 때마다 Autodesk 에 파일 정보를
       // 묻던 왕복(≈1~2초)을 뺌.
       const register = text && project ? () => registerFile(project, urn).catch(() => {}) : null;
-      if (!text) {
-        // 같은 파일을 다른 곳에 올린 것이면 그 타일을 함께 쓴다(저장 공간 그대로).
-        const shared = await shareSameFile(project, urn, folder);
-        if (shared) { dir = shared; text = await r2GetText(`${dir}/${folder}/current.json`); }
+      // 같은 파일을 다른 곳에 올린 것이면 그 타일을 함께 쓴다(저장 공간 그대로).
+      for (const f of text ? [] : folders) {
+        const shared = await shareSameFile(project, urn, f);
+        if (shared) { dir = shared; folder = f; text = await r2GetText(`${dir}/${f}/current.json`); break; }
       }
       if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : variant === 'lite' ? '이 모델은 가벼운 시험 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
       let current: { v?: number; run?: string; files?: unknown; hash?: Record<string, unknown>; builtAt?: string };
