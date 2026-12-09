@@ -378,9 +378,10 @@ export default async function handler(req: Request): Promise<Response> {
     // its files by relative path; the viewer maps those paths to these URLs. variant=svf: the third viewer's trial
     // tileset (original level from the SVF's exact coordinates), published apart under tiles3d-svf/.
     if (url.searchParams.get('tiles3d') === '1') {
+      // variant=lite: the lightened trial of the svf tileset (same shape, fewer triangles; docs/3D엔진_진단.md 6), under tiles3d-lite/.
       const variant = url.searchParams.get('variant');
-      if (variant !== null && variant !== 'svf') return json({ error: 'variant 오류' }, 400);
-      const folder = variant === 'svf' ? 'tiles3d-svf' : 'tiles3d';
+      if (variant !== null && variant !== 'svf' && variant !== 'lite') return json({ error: 'variant 오류' }, 400);
+      const folder = variant === 'svf' ? 'tiles3d-svf' : variant === 'lite' ? 'tiles3d-lite' : 'tiles3d';
       const project = url.searchParams.get('project');
       let dir = await resolveCacheDir(urn);
       let text = await r2GetText(`${dir}/${folder}/current.json`);
@@ -392,7 +393,7 @@ export default async function handler(req: Request): Promise<Response> {
         const shared = await shareSameFile(project, urn, folder);
         if (shared) { dir = shared; text = await r2GetText(`${dir}/${folder}/current.json`); }
       }
-      if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
+      if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : variant === 'lite' ? '이 모델은 가벼운 시험 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
       let current: { v?: number; run?: string; files?: unknown; hash?: Record<string, unknown>; builtAt?: string };
       try { current = JSON.parse(text); } catch { return json({ error: '3D Tiles 기록이 손상되었습니다.' }, 500); }
       if (!(current.v === 1 || (current.v === 2 && current.hash && typeof current.hash === 'object')) || !/^runs\/[a-zA-Z0-9-]+$/.test(current.run ?? '')

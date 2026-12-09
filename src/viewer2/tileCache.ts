@@ -16,10 +16,11 @@ export function cacheKeyOf(run: string, path: string, url: string | undefined): 
 
 /**
  * Model folder and run of a signed tileset URL (…/<model>/tiles3d/runs/<id>/tileset.json), or null. The third
- * viewer's trial tileset (…/tiles3d-svf/…) gets its own cache (`<model>-svf`), so switching viewers keeps both.
+ * viewer's trial tileset (…/tiles3d-svf/…) gets its own cache (`<model>-svf`), so switching viewers keeps both; the
+ * lightened trial (…/tiles3d-lite/…) likewise (`<model>-lite`).
  */
 export function runOf(tilesetUrl: string): { model: string; run: string } | null {
-  const m = /\/([A-Za-z0-9]{1,40})\/tiles3d(-svf)?\/(runs\/[A-Za-z0-9-]+)\/tileset\.json(?:\?|$)/.exec(tilesetUrl);
+  const m = /\/([A-Za-z0-9]{1,40})\/tiles3d(-svf|-lite)?\/(runs\/[A-Za-z0-9-]+)\/tileset\.json(?:\?|$)/.exec(tilesetUrl);
   return m ? { model: m[1] + (m[2] ?? ''), run: m[3] } : null;
 }
 

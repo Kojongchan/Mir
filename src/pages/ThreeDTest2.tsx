@@ -86,6 +86,16 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has
  * tiles), without the test notes; `onUnavailable` when there is nothing to show here.
  */
+/** 가벼운 시험 타일을 볼지(주소 ?tiles=lite 면 이 브라우저에 기억, ?tiles=svf 면 해제). */
+function liteTilesWanted(): boolean {
+  try {
+    const q = new URLSearchParams(window.location.search).get('tiles');
+    if (q === 'lite') localStorage.setItem('mir.viewer2.tiles', 'lite');
+    else if (q === 'svf') localStorage.removeItem('mir.viewer2.tiles');
+    return localStorage.getItem('mir.viewer2.tiles') === 'lite';
+  } catch { return false; }
+}
+
 export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable, sim = false }: {
   variant?: 'svf'; project?: boolean;
   /** 공정·공사비(4D/5D) 화면: 단계 시트 + 하단 도크(공정표·차트·5D 내역·물량·연결). 이 화면의 상태는 이 화면 안에만 있다. */
@@ -95,7 +105,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   onUnavailable?: (why: ViewerUnavailable) => void;
 } = {}) {
   const { projectId = '' } = useParams();
-  const tilesQuery = variant ? `tiles3d=1&variant=${variant}` : 'tiles3d=1';
+  // 가벼운 시험 타일(tiles3d-lite, 형상 그대로 삼각형만 줄임) 비교용: 주소 ?tiles=lite 또는 브라우저 저장 mir.viewer2.tiles = lite.
+  const [tilesVariant] = useState(() => (variant === 'svf' && liteTilesWanted() ? 'lite' : variant));
+  const tilesQuery = tilesVariant ? `tiles3d=1&variant=${tilesVariant}` : 'tiles3d=1';
   const tilesName = project ? '자체 엔진용 타일' : variant ? '3차 화면용(SVF 정밀) 타일' : '2차 화면용 타일';
   const { canEdit, canManage } = useProjectRole(projectId);
   const { profile } = useAuth();

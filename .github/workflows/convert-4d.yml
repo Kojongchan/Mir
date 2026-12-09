@@ -103,7 +103,7 @@ on:
         required: false
         default: ''
       diag_options:
-        description: "진단 옵션 — tiles3d: 'svf=1', 'parts=<병렬 작업 수, 기본 8>', 'region=<타일 번호>:<개수>', 'compare=1|strict'(공개본과 파일 비교) · ui-check: 'page=2,cpu=4,mobile=1,tiles=all' · geom-audit: 'objects=<dbId+dbId>,heavy=300,sample=800'"
+        description: "진단 옵션 — tiles3d: 'svf=1', 'out=lite'(svf=1 과 함께: 형상 그대로 가볍게 만든 타일을 tiles3d-lite/ 에 따로), 'parts=<병렬 작업 수, 기본 8>', 'region=<타일 번호>:<개수>', 'compare=1|strict'(공개본과 파일 비교) · ui-check: 'page=2,cpu=4,mobile=1,tiles=all' · geom-audit: 'objects=<dbId+dbId>,heavy=300,sample=800'"
         required: false
         default: ''
 
@@ -331,15 +331,15 @@ jobs:
       - name: Prepare tiles3d runtime
         run: |
           mkdir -p "$RUNNER_TEMP/tiles3d"
-          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs "$RUNNER_TEMP/tiles3d/"
+          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs scripts/exact-reduce.mjs scripts/duplicate-files.mjs "$RUNNER_TEMP/tiles3d/"
           npm install --prefix "$RUNNER_TEMP/tiles3d" --ignore-scripts --no-audit --no-fund @aws-sdk/client-s3@3 meshoptimizer@1.3.0 svf-utils@8.0.0 adm-zip@0.5.18 three@0.171.0 three-mesh-bvh@0.7.8 acorn@8.19.0
       - name: Tile records kept from the last build
         id: records
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/tiles3d-records
-          key: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}
-          restore-keys: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-
+          key: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'out=lite') && 'lite' || contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}
+          restore-keys: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'out=lite') && 'lite' || contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-
       - name: Plan the build
         id: plan
         env:
@@ -383,7 +383,7 @@ jobs:
       - name: Prepare tiles3d runtime
         run: |
           mkdir -p "$RUNNER_TEMP/tiles3d"
-          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs "$RUNNER_TEMP/tiles3d/"
+          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs scripts/exact-reduce.mjs scripts/duplicate-files.mjs "$RUNNER_TEMP/tiles3d/"
           npm install --prefix "$RUNNER_TEMP/tiles3d" --ignore-scripts --no-audit --no-fund @aws-sdk/client-s3@3 meshoptimizer@1.3.0 svf-utils@8.0.0 adm-zip@0.5.18 three@0.171.0 three-mesh-bvh@0.7.8 acorn@8.19.0
       - uses: actions/download-artifact@v6
         with:
@@ -430,7 +430,7 @@ jobs:
       - name: Prepare tiles3d runtime
         run: |
           mkdir -p "$RUNNER_TEMP/tiles3d"
-          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs "$RUNNER_TEMP/tiles3d/"
+          cp scripts/build-tiles3d.mjs scripts/tiles3d-parts.mjs scripts/code-fingerprint.mjs scripts/tiles3d.mjs scripts/tile-lod-merge.mjs scripts/storage-budget.mjs scripts/cache-key.mjs scripts/svf-precise.mjs scripts/entity-alias.mjs scripts/clearance.mjs scripts/clearance-worker.mjs scripts/skins.mjs scripts/skins-worker.mjs scripts/exact-reduce.mjs scripts/duplicate-files.mjs "$RUNNER_TEMP/tiles3d/"
           npm install --prefix "$RUNNER_TEMP/tiles3d" --ignore-scripts --no-audit --no-fund @aws-sdk/client-s3@3 meshoptimizer@1.3.0 svf-utils@8.0.0 adm-zip@0.5.18 three@0.171.0 three-mesh-bvh@0.7.8 acorn@8.19.0
       - name: Tile records kept from the last build
         if: needs.tiles3d-plan.outputs.records != ''
@@ -470,13 +470,13 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/tiles3d-records
-          key: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'out=lite') && 'lite' || contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Drop the records this build started from
         if: always() && steps.save.outcome == 'success' && needs.tiles3d-plan.outputs.records != ''
         env:
           GH_TOKEN: ${{ github.token }}
           OLD: ${{ needs.tiles3d-plan.outputs.records }}
-          NEW: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          NEW: tiles3d-records-${{ github.event.inputs.item || github.event.inputs.urn }}-${{ contains(github.event.inputs.diag_options, 'out=lite') && 'lite' || contains(github.event.inputs.diag_options, 'svf=1') && 'svf' || 'plain' }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           if gh cache list --repo "$GITHUB_REPOSITORY" --key "$NEW" --json key --jq '.[].key' | grep -qxF "$NEW"; then
             gh cache delete "$OLD" --repo "$GITHUB_REPOSITORY"
