@@ -56,4 +56,22 @@ export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' 
   return <ThreeDTest2 key={`mir-${purpose}-${projectId}`} variant="svf" project purpose={purpose} onUnavailable={setFallback} />;
 }
 
+/**
+ * 공정·공사비(4D/5D): 자체 엔진 화면(단계 시트 + 하단 도크). Autodesk 뷰어 현장('aps')은 예전 공정관리(4D) 화면.
+ * 이 화면의 상태(공정표·기준일·숨김·색)는 이 화면 안에만 있다 — 다른 메뉴(통합모델 등)는 새 화면으로 열려 영향을 받지 않는다.
+ */
+export function FourDFiveDRoute() {
+  const { projectId = '' } = useParams();
+  const [engine, setEngine] = useState<ViewerEngine | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setEngine(null);
+    void getProjectViewer(projectId).then((e) => { if (alive) setEngine(e); });
+    return () => { alive = false; };
+  }, [projectId]);
+  if (!engine) return <RouteFallback />;
+  if (engine === 'aps') return <AccModels key={`aps-fourd-${projectId}`} mode4d />;
+  return <ThreeDTest2 key={`sim45d-${projectId}`} variant="svf" sim />;
+}
+
 export default ModelRoute;

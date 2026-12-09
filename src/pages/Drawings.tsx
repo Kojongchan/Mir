@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AccFilePicker } from '../components/AccFilePicker';
 import { EmptyState } from '../components/EmptyState';
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -19,8 +20,9 @@ import { formatDate } from '../lib/dashboard';
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 /**
- * 도면 (2D) — 현장 PDF/DXF 도면을 업로드·열람하고 도면 위에 이슈 핀을 찍는다.
- * DWG 직접열기는 변환(APS/ODA)이 필요해 S17 로 분리(A안: PDF/DXF 우선).
+ * 도면 (2D) — 현장 PDF/DXF 도면을 업로드·열람하고 도면 위에 이슈 핀을 찍고, 축척을 맞춰 거리·면적을 재고,
+ * 다른 도면(개정본)과 겹쳐 바뀐 곳을 본다. DWG 는 자료관리(ACC)에 올리면 ACC 가 변환해 두므로 「ACC 도면 열기」로
+ * Autodesk 뷰어에서 연다(추가 비용 없음 — ACC 변환본을 읽기만).
  */
 export function Drawings() {
   const { projectId = '' } = useParams();
@@ -38,6 +40,8 @@ export function Drawings() {
   const [msg, setMsg] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const [accOpen, setAccOpen] = useState(false);
 
   const refresh = async () => {
     try {
@@ -64,7 +68,7 @@ export function Drawings() {
     if (!file) return;
     const kind = drawingKindOf(file.name);
     if (!kind) {
-      setMsg('PDF 또는 DXF 파일만 지원합니다. (DWG는 PDF/DXF로 내보내 업로드)');
+      setMsg('PDF 또는 DXF 파일만 올릴 수 있습니다. DWG 는 자료관리(ACC)에 올린 뒤 「ACC 도면 열기」로 여세요.');
       return;
     }
     setUploading(true);
@@ -108,14 +112,17 @@ export function Drawings() {
         <h1 className="dash-h1">📐 도면 (2D)</h1>
       </div>
       <p className="muted draw-intro">
-        PDF·DXF 도면을 열람하고 도면 위에 이슈 핀을 찍어 3D 이슈와 연계합니다. (DWG는 PDF/DXF로
-        내보내 업로드)
+        PDF·DXF 도면을 열람하고 이슈 핀·거리·면적 측정, 개정본 겹쳐 비교를 합니다. DWG 는 자료관리(ACC)에 올린 뒤
+        「ACC 도면 열기」로 엽니다(Autodesk 뷰어 — 측정 도구 포함).
       </p>
 
       {msg && <p className="muted dash-msg">{msg}</p>}
 
       <div className="draw-layout">
         <aside className="draw-list">
+          <div className="draw-list-head">
+            <button type="button" className="btn btn--sm" onClick={() => setAccOpen(true)} title="자료관리(ACC)의 DWG·DWF 도면을 Autodesk 뷰어로 엽니다">ACC 도면 열기(DWG)</button>
+          </div>
           {canEdit && (
             <div className="draw-list-head">
               <input
@@ -180,12 +187,25 @@ export function Drawings() {
               projectId={projectId}
               canEdit={canEdit}
               authorName={authorName}
+              others={list.filter((d) => d.id !== sel.id)}
+              onCalibrated={(calibration) => setList((l) => l.map((d) => (d.id === sel.id ? { ...d, calibration } : d)))}
             />
           ) : (
             <div className="draw-placeholder muted">왼쪽에서 도면을 선택하세요.</div>
           )}
         </main>
       </div>
+      {accOpen && (
+        <AccFilePicker projectId={projectId} canEdit={false} title="ACC 도면 열기(DWG·DWF)" actionLabel="열기"
+          accept={(name) => /\.(dwg|dwf|dwfx)$/i.test(name)}
+          hint="자료관리(ACC)에 올린 DWG·DWF — ACC 가 변환해 둔 도면을 Autodesk 뷰어로 엽니다."
+          onClose={() => setAccOpen(false)}
+          onPick={(f) => {
+            setAccOpen(false);
+            if (!f.accUrn) { setMsg(`${f.name}: ACC 변환이 아직 끝나지 않았습니다. 잠시 뒤 다시 여세요.`); return; }
+            navigate(`/project/${projectId}/model?urn=${encodeURIComponent(f.accUrn)}`);
+          }} />
+      )}
     </div>
   );
 }

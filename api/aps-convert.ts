@@ -171,7 +171,7 @@ async function registerFile(project: string | null, urn: string): Promise<void> 
 async function shareSameFile(project: string | null, urn: string, folder: string): Promise<string | null> {
   const id = await fileIdentity(project, urn);
   if (!id) return null;
-  let entry: { urn?: string } | null = null;
+  let entry: { urn?: string } | null;
   try { entry = JSON.parse((await r2GetText(await identityKey(id))) ?? 'null'); } catch { entry = null; }
   if (!entry?.urn || entry.urn === urn) return null;
   const dir = await resolveCacheDir(entry.urn);

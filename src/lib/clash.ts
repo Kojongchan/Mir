@@ -359,3 +359,36 @@ export function downloadCsv(filename: string, csv: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// ---------- 결과 비교(지난 검사 대비 새로 생김·남음·해결됨, D40 후속) ----------------------------
+/** 저장된 간섭 한 건(비교용 최소 칸). 부재는 외부 ID(GlobalId·UniqueId)로 — 모델 버전이 바뀌어도 같다. */
+export interface ClashPairRef {
+  id: string;
+  global_id_a: string | null; global_id_b: string | null;
+  name_a: string | null; name_b: string | null;
+  category_a: string | null; category_b: string | null;
+  depth: number | null;
+  status: ClashStatus;
+}
+export interface ClashComparison {
+  added: ClashPairRef[];
+  resolved: ClashPairRef[];
+  remaining: { cur: ClashPairRef; prev: ClashPairRef }[];
+}
+const gidPairKey = (c: ClashPairRef) => {
+  const a = c.global_id_a ?? `?${c.name_a}`, b = c.global_id_b ?? `?${c.name_b}`;
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+};
+/** 지금 결과(cur)와 지난 결과(prev): 같은 부재 쌍(순서 무관)이면 남음, 지금만 있으면 새로 생김, 지난번만 있으면 해결됨. */
+export function compareClashResults(cur: ClashPairRef[], prev: ClashPairRef[]): ClashComparison {
+  const prevBy = new Map(prev.map((p) => [gidPairKey(p), p]));
+  const seen = new Set<string>();
+  const added: ClashPairRef[] = [], remaining: { cur: ClashPairRef; prev: ClashPairRef }[] = [];
+  for (const c of cur) {
+    const k = gidPairKey(c);
+    const p = prevBy.get(k);
+    if (p) { remaining.push({ cur: c, prev: p }); seen.add(k); } else added.push(c);
+  }
+  const resolved = prev.filter((p) => !seen.has(gidPairKey(p)));
+  return { added, resolved, remaining };
+}

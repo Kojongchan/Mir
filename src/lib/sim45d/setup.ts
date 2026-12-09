@@ -1,0 +1,364 @@
+// 공정·공사비(4D/5D) 단계형 진행(D30) — 단계·자료 칸 정의와 진행 상태 계산(순수 함수, 화면·DB 와 분리).
+// 순서는 실제 업무 순서: 설계현황 → AI 개략 IPS → P6 보완 → 확정 IPS 로 BIM 속성 부여 → 4D/5D.
+// 자료는 자료관리(ACC) 파일을 가리킨다(파일 자체는 ACC 에, 여기에는 어느 파일인지만).
+import type { BridgeSite, CriticalPoint, Levers, RateKey, Support } from '../p6/bridgePlan';
+import type { QtySplitData } from './qtySplit';
+
+export type StepKey = 'target' | 'files' | 'design' | 'draft' | 'p6' | 'link' | 'export' | 'sim' | 'report';
+
+export interface StepDef {
+  key: StepKey;
+  title: string;
+  /** 단계 바에 쓰는 짧은 이름. */
+  short: string;
+  desc: string;
+  /** 이 단계 기능이 화면에 있는가(false = 준비 중, 필요한 자료만 확인). */
+  built: boolean;
+  /** 이 단계가 쓰는 자료 칸. */
+  needs: SlotKey[];
+  /** 이 단계에서 하는 일과 끝나는 조건(화면 안내). */
+  guide: string;
+  /** 건너뛰어도 되는 경우(있으면 「건너뛰기」 버튼). */
+  skippable?: string;
+}
+
+export type SlotKey = 'overview' | 'plan' | 'bridgeDesign' | 'drawings' | 'qto' | 'qtoSummary' | 'boq' | 'model' | 'viewModel' | 'ipsStandard' | 'p6';
+export type SlotNeed = 'required' | 'recommended' | 'optional';
+
+export interface SlotDef {
+  key: SlotKey;
+  /** 자료를 고르는 단계. */
+  step: StepKey;
+  label: string;
+  hint: string;
+  need: SlotNeed;
+  /** 받을 수 있는 확장자(소문자, 점 없이). */
+  accept: string[];
+  multiple: boolean;
+}
+
+export const NEED_LABEL: Record<SlotNeed, string> = { required: '필수', recommended: '권장', optional: '선택' };
+
+const DOCS = ['pdf', 'hwp', 'hwpx', 'doc', 'docx'];
+const SHEETS = ['xls', 'xlsx', 'csv'];
+const MODELS = ['rvt', 'nwd', 'nwc', 'ifc'];
+
+export const SLOTS: SlotDef[] = [
+  { key: 'overview', step: 'files', label: '과업의 개요', hint: '실시설계 보고서 — 사업 범위·구조물 목록', need: 'recommended', accept: DOCS, multiple: false },
+  { key: 'plan', step: 'files', label: '시공계획', hint: '실시설계 보고서 — 공법·장비·순서(공기 근거)', need: 'required', accept: DOCS, multiple: false },
+  { key: 'bridgeDesign', step: 'files', label: '교량설계', hint: '실시설계 보고서 — 형식·경간 구성', need: 'recommended', accept: DOCS, multiple: false },
+  { key: 'drawings', step: 'files', label: '설계 도면', hint: '실시설계 도면 PDF(권별) — 교각 일반도의 기둥 높이·기초 형식. 큰 파일도 필요한 쪽만 읽음', need: 'recommended', accept: ['pdf'], multiple: true },
+  { key: 'qto', step: 'files', label: '수량산출서', hint: '해당 구조물 장(예: 2편 1장 연제교)', need: 'required', accept: [...DOCS, ...SHEETS], multiple: true },
+  { key: 'qtoSummary', step: 'files', label: '개소별·자재 집계표', hint: '수량산출서 안에 있으면 생략', need: 'optional', accept: [...DOCS, ...SHEETS], multiple: true },
+  { key: 'boq', step: 'files', label: '산출내역서', hint: '5D 공사비(엑셀)', need: 'recommended', accept: SHEETS, multiple: false },
+  { key: 'model', step: 'files', label: 'BIM 모델', hint: 'ACC 에 올린 모델(상선·하선처럼 여러 개 가능) — 6단계 연결·물량 대사', need: 'required', accept: MODELS, multiple: true },
+  { key: 'viewModel', step: 'files', label: '4D 화면 모델', hint: '3D 화면이 준비된 현장 통합 모델(예: 5공구_통합모델.nwd) — 8단계 4D 를 이 모델로 봄. 비우면 BIM 모델을 엶', need: 'optional', accept: MODELS, multiple: false },
+  { key: 'ipsStandard', step: 'files', label: 'IPS 구성 표준·WBS 정의서', hint: '공단 표준(개략 IPS 의 틀)', need: 'recommended', accept: [...DOCS, ...SHEETS, 'pptx'], multiple: true },
+  { key: 'p6', step: 'p6', label: 'P6 공정표 올리기', hint: '사람이 이미 짠 공정표가 있거나 P6 에서 고쳤을 때 — 올리면 이것이 확정 공정표, 안 올리면 4단계 채택안', need: 'optional', accept: ['xer', ...SHEETS], multiple: false },
+];
+
+export const STEPS: StepDef[] = [
+  { key: 'target', title: '대상 선택', short: '대상', desc: '공정·공사비를 만들 구조물을 고르고, 진행 방식을 정합니다.', built: true, needs: [],
+    guide: '대상(예: 연제교 상선)을 고르거나 추가합니다. 공정표를 새로 만들지, 이미 짠 공정표를 올려 검토할지 고르면 필요 없는 단계는 건너뜁니다.' },
+  { key: 'files', title: '자료 준비', short: '자료', desc: '필요한 자료를 자료관리에서 고르거나 지금 올립니다.', built: true, needs: ['overview', 'plan', 'bridgeDesign', 'drawings', 'qto', 'qtoSummary', 'boq', 'model', 'viewModel', 'ipsStandard'],
+    guide: '칸마다 자료관리(ACC) 파일을 고릅니다. 필수(시공계획·수량산출서·BIM 모델)를 고르면 완료 — 권장 자료(도면·내역서 등)는 AI 가 근거를 찾는 데 씁니다.' },
+  { key: 'design', title: '설계현황', short: '설계현황', desc: '구조물·개소(A1, P1…, 경간)·말뚝·교각 높이를 표로 만들고 확인합니다(수량산출서·도면에서 AI 로 채우기).', built: true, needs: ['qto', 'qtoSummary', 'drawings', 'bridgeDesign', 'overview'],
+    guide: '개소 표를 만들고(직접 또는 AI) 말뚝·기초·교각 기둥 높이를 근거와 함께 채운 뒤 저장하면 완료. 개략 IPS 의 수량이 됩니다.',
+    skippable: '이미 짠 공정표를 올려 검토만 할 때(개략 IPS 를 만들지 않음)' },
+  { key: 'draft', title: 'AI 개략 IPS', short: '개략 IPS', desc: '과업시작일 기준 3안 또는 종료일 맞춤. 공기 = 수량 × 단위공기(출처), 크리티컬 포인트는 제약으로.', built: true, needs: ['qto', 'plan', 'ipsStandard'],
+    guide: '과업시작일을 넣고 「공정표 만들기」 → 안을 비교해 「이 안으로 확정」하면 완료. 확정한 안이 확정 공정표입니다(P6 업로드 불필요).',
+    skippable: '이미 짠 공정표를 5단계에 올릴 때' },
+  { key: 'p6', title: 'P6 검토', short: 'P6 검토', desc: '확정 공정표(4단계 채택안, 또는 올린 P6 공정표)를 선후행·구조 순서 역전과 표준 위반으로 검토합니다.', built: true, needs: ['p6'],
+    guide: '사람이 이미 짠 공정표가 있거나 채택안을 P6 에서 고쳤으면 여기에 올립니다(올리면 그것이 확정). 안 올리면 채택안을 검토합니다. 「확정 공정표 열어서 검토」로 결과와 AI 설명을 봅니다.',
+    skippable: '채택안을 그대로 쓰고 검토를 나중에 할 때' },
+  { key: 'link', title: 'BIM 연결', short: 'BIM 연결', desc: '확정 IPS 의 Activity ID 를 객체에 붙입니다(규칙 → 남는 것 AI). 모델의 기존 코드와 비교합니다.', built: true, needs: ['model', 'p6'],
+    guide: '모델과 대상 WBS 를 고르면 규칙이 붙이고, 남은 객체는 AI·사람이 고릅니다. 저장하면 완료(4D 색칠·5D 배분에 씀).',
+    skippable: '4D/5D 없이 공정표만 필요할 때' },
+  { key: 'export', title: '모델 반영', short: '모델 반영', desc: '확정 공정표의 코드·일자를 객체별 공단 BIM 속성(A3 코드·A5 계획일)으로 넣을 파일을 만들고, 원본에 적용해 다시 올리면 반영을 확인합니다.', built: true, needs: ['model', 'p6'],
+    guide: '반영 CSV 와 Dynamo 스크립트를 받아 Revit 원본(RVT)에 적용 → 저장 → 2단계에서 같은 이름으로 다시 올림(새 버전) → 「반영 확인」에서 모두 같으면 완료. 플랫폼은 모델을 직접 고치지 않습니다.',
+    skippable: '모델에 코드·일자를 넣지 않고 플랫폼 안에서만 4D/5D 를 볼 때' },
+  { key: 'sim', title: '4D/5D', short: '4D/5D', desc: '3D 에서 기준일의 시공 상태와 공사비를 봅니다.', built: true, needs: [],
+    guide: '시트를 접고 3D 와 하단 공정 막대로 기준일의 시공 상태를 봅니다.' },
+  { key: 'report', title: '검증·질의', short: '검증', desc: '검토·연결 요약, 작업일보 실적 제안, 내역 분류, 공정·공사비 질의.', built: true, needs: ['p6', 'boq'],
+    guide: '검토·연결 요약과 저장 기록을 보고, 작업일보 실적 제안·내역 분류·질의를 합니다.' },
+];
+
+export const slotDef = (key: SlotKey): SlotDef => SLOTS.find(s => s.key === key)!;
+export const stepDef = (key: StepKey): StepDef => STEPS.find(s => s.key === key)!;
+
+export interface SetupFile {
+  accProjectId: string;
+  accItemId: string;
+  name: string;
+  /** 자료관리 폴더 경로(표시용). */
+  folderNames: string[];
+  size: number | null;
+  pickedAt: string;
+  /** 뷰어·속성용 base64 버전 URN(모델 파일). */
+  urn?: string;
+}
+
+/** 4단계 개략 IPS 설정. */
+export interface PlanSettings {
+  start: string;
+  /** 방식 2 의 과업종료예정일. */
+  finish: string;
+  mode: 'propose' | 'fit';
+  criticalText: string;
+  criticalPoints: CriticalPoint[];
+  /** 단위공기 중 사용자가 바꾼 값. */
+  rates: Partial<Record<RateKey, number>>;
+  /** 바꾼 값의 근거(쪽·인용) — 없으면 '사용자 수정'. */
+  rateNotes?: Partial<Record<RateKey, string>>;
+  /**
+   * 확정으로 채택한 개략 IPS 안(투입안). P6 수정본을 올리지 않으면 이 안을 지금 저장된 설계현황·단위공기·크리티컬 포인트로
+   * 다시 계산한 공정표가 확정 공정표다(BIM 연결·검토·4D 가 씀). 날짜는 입력을 따라 바뀌고 투입안만 고정.
+   */
+  adopted?: AdoptedPlan;
+}
+
+export interface AdoptedPlan {
+  /** 안 이름(예 'B안 · 병행 투입'). */
+  title: string;
+  levers: Levers;
+  at: string;
+}
+
+/** 누가(사람·AI 연결) 무엇을 저장했나 — 최근 것만 남긴다. */
+export interface SetupLogEntry {
+  at: string;
+  who: string;
+  what: string;
+}
+
+/** 6단계 연결 결과(객체 키 = Revit UniqueId(externalId), 뷰어 다리용 IfcGUID 함께). */
+export interface LinkSet {
+  modelItemId: string;
+  wbsRoot: string;
+  at: string;
+  links: { ext: string; ifcGuid: string; code: string; by: 'rule' | 'ai' | 'human' }[];
+}
+
+/**
+ * 6단계에서 객체로 맞춘 엔진 코드(BR01-P3-F) → 모델에 이미 있는 실제 IPS Activity ID(lib/sim45d/codeMatch.ts). 채택안 공정표는 이 코드로
+ * 나간다(P6·모델 반영·4D 가 같은 ID). 모델마다 하나.
+ */
+export interface CodeMapSet {
+  modelItemId: string;
+  at: string;
+  map: Record<string, string>;
+}
+
+/** 모든 모델의 코드 맞춤을 하나로(먼저 저장한 모델이 우선). */
+export function codeMapOf(data: SetupData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const set of data.codeMaps ?? []) for (const [k, v] of Object.entries(set.map)) if (!(k in out)) out[k] = v;
+  return out;
+}
+
+export type StructureKind = 'bridge' | 'tunnel' | 'earthwork';
+export const STRUCTURE_KIND_LABEL: Record<StructureKind, string> = { bridge: '교량', tunnel: '터널', earthwork: '토공' };
+
+/** 대상 하나의 공유 상태(DB). 지금 보는 단계 같은 개인 화면 상태는 넣지 않는다. */
+export interface SetupData {
+  version: 1;
+  kind: StructureKind;
+  files: Partial<Record<SlotKey, SetupFile[]>>;
+  /** 3단계 설계현황. */
+  site?: BridgeSite;
+  plan?: PlanSettings;
+  links?: LinkSet[];
+  /** 엔진 코드 → 모델의 실제 IPS 코드(6단계 연결과 함께 저장). */
+  codeMaps?: CodeMapSet[];
+  /** 수량분개 원자료(내역 항목 ↔ 집계표 행 값, 함께 쓰는 열의 몫) — 배분·공사비는 lib/sim45d/qtySplit.ts 가 다시 계산. */
+  qtySplit?: QtySplitData;
+  /** 저장 기록(AI 연결로 저장한 것 포함), 최근 50개. */
+  log?: SetupLogEntry[];
+  /** 사람이 건너뛴 단계(예: 이미 짠 공정표를 올려 3·4단계 생략). 끝낸 단계는 완료가 우선. */
+  skipped?: StepKey[];
+  /** 7단계 마지막 반영 확인(모델 현재 값 ↔ 반영할 값). */
+  modelSync?: ModelSyncCheck;
+}
+
+export interface ModelSyncCheck {
+  at: string;
+  modelItemId: string;
+  modelName: string;
+  /** 반영할 객체 수 · 모델 값이 이미 같은 수 · 모델에서 못 찾은 수. */
+  rows: number;
+  same: number;
+  missing: number;
+  withDates: boolean;
+}
+
+/** 단계 건너뛰기(on) / 되돌리기. */
+export function setSkipped(data: SetupData, steps: StepKey[], on: boolean): SetupData {
+  const cur = new Set(data.skipped ?? []);
+  for (const st of steps) if (on) cur.add(st); else cur.delete(st);
+  const skipped = STEPS.map(x => x.key).filter(k => cur.has(k));
+  const { skipped: _drop, ...rest } = data;
+  return skipped.length ? { ...rest, skipped } : rest;
+}
+
+/** 저장 기록 한 줄을 더한다(최근 50개). */
+export const appendLog = (data: SetupData, who: string, what: string, at = new Date().toISOString()): SetupData =>
+  ({ ...data, log: [...(data.log ?? []), { at, who, what }].slice(-50) });
+
+export const emptySetup = (): SetupData => ({ version: 1, kind: 'bridge', files: {} });
+
+export const emptyPlan = (): PlanSettings => ({ start: '', finish: '', mode: 'propose', criticalText: '', criticalPoints: [], rates: {} });
+
+const isSupport = (v: unknown): v is Support => {
+  const o = v as Support;
+  return !!o && typeof o.id === 'string' && (o.kind === 'abutment' || o.kind === 'pier') && (o.pileType === 'cast' || o.pileType === 'driven')
+    && Number.isFinite(o.pileCount);
+};
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** DB/브라우저에서 읽은 값을 안전한 형태로(모르는 칸·깨진 항목은 버림). */
+export function normalizeSetup(raw: unknown): SetupData {
+  const out = emptySetup();
+  if (!raw || typeof raw !== 'object') return out;
+  const r = raw as Record<string, unknown>;
+  if (r.kind === 'bridge' || r.kind === 'tunnel' || r.kind === 'earthwork') out.kind = r.kind;
+  const files = r.files && typeof r.files === 'object' ? (r.files as Record<string, unknown>) : {};
+  for (const slot of SLOTS) {
+    const list = Array.isArray(files[slot.key]) ? (files[slot.key] as unknown[]) : [];
+    const ok: SetupFile[] = [];
+    for (const f of list) {
+      if (!f || typeof f !== 'object') continue;
+      const o = f as Record<string, unknown>;
+      if (!str(o.accProjectId) || !str(o.accItemId) || !str(o.name)) continue;
+      if (ok.some(x => x.accItemId === o.accItemId)) continue;
+      ok.push({
+        accProjectId: str(o.accProjectId), accItemId: str(o.accItemId), name: str(o.name),
+        folderNames: Array.isArray(o.folderNames) ? o.folderNames.filter((n): n is string => typeof n === 'string') : [],
+        size: typeof o.size === 'number' ? o.size : null,
+        pickedAt: str(o.pickedAt),
+        ...(str(o.urn) ? { urn: str(o.urn) } : {}),
+      });
+    }
+    if (ok.length) out.files[slot.key] = slot.multiple ? ok : ok.slice(-1);
+  }
+  const site = r.site as BridgeSite | undefined;
+  if (site && typeof site.name === 'string' && typeof site.code === 'string' && Array.isArray(site.supports) && Array.isArray(site.spans)
+    && site.supports.every(isSupport)) out.site = site;
+  const plan = r.plan as PlanSettings | undefined;
+  if (plan && typeof plan === 'object') {
+    out.plan = {
+      ...emptyPlan(), start: str(plan.start), finish: str(plan.finish), mode: plan.mode === 'fit' ? 'fit' : 'propose',
+      criticalText: str(plan.criticalText), criticalPoints: Array.isArray(plan.criticalPoints) ? plan.criticalPoints : [],
+      rates: plan.rates && typeof plan.rates === 'object' ? plan.rates : {},
+      ...(plan.rateNotes && typeof plan.rateNotes === 'object' ? { rateNotes: plan.rateNotes } : {}),
+      ...(isAdopted(plan.adopted) ? { adopted: plan.adopted } : {}),
+    };
+  }
+  if (Array.isArray(r.links)) out.links = (r.links as LinkSet[]).filter(l => l && typeof l.modelItemId === 'string' && Array.isArray(l.links));
+  if (Array.isArray(r.codeMaps)) {
+    const ok = (r.codeMaps as CodeMapSet[]).filter(c => c && typeof c.modelItemId === 'string' && c.map && typeof c.map === 'object')
+      .map(c => ({ modelItemId: c.modelItemId, at: str(c.at), map: Object.fromEntries(Object.entries(c.map).filter(([k, v]) => typeof v === 'string' && k && v)) }));
+    if (ok.length) out.codeMaps = ok;
+  }
+  const qs = r.qtySplit as QtySplitData | undefined;
+  if (qs && typeof qs.section === 'string' && Array.isArray(qs.lines)) {
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    out.qtySplit = {
+      section: qs.section, sheet: str(qs.sheet), at: str(qs.at),
+      lines: qs.lines.filter(l => l && typeof l.id === 'string' && typeof l.name === 'string').map(l => ({
+        id: l.id, name: l.name, spec: str(l.spec), unit: str(l.unit), qty: num(l.qty), amount: num(l.amount),
+        ...(l.cols && typeof l.cols === 'object' ? { cols: Object.fromEntries(Object.entries(l.cols).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))) } : {}),
+        ...(typeof l.page === 'number' ? { page: l.page } : {}), ...(Array.isArray(l.path) ? { path: l.path.filter(p => typeof p === 'string') } : {}),
+        ...(typeof l.note === 'string' && l.note ? { note: l.note } : {}),
+      })),
+      shares: qs.shares && typeof qs.shares === 'object' ? Object.fromEntries(Object.entries(qs.shares).filter(([, v]) => v && Number.isFinite(v.share) && v.share >= 0 && v.share <= 1)) : {},
+      ...(qs.overrides && typeof qs.overrides === 'object' ? { overrides: qs.overrides } : {}),
+    };
+  }
+  const ms = r.modelSync as ModelSyncCheck | undefined;
+  if (ms && typeof ms.at === 'string' && typeof ms.modelItemId === 'string' && [ms.rows, ms.same, ms.missing].every(Number.isFinite)) out.modelSync = ms;
+  if (Array.isArray(r.skipped)) {
+    const ok = (r.skipped as unknown[]).filter((k): k is StepKey => STEPS.some(x => x.key === k && !!x.skippable));
+    if (ok.length) out.skipped = ok;
+  }
+  if (Array.isArray(r.log)) {
+    out.log = (r.log as SetupLogEntry[]).filter(e => e && typeof e.at === 'string' && typeof e.who === 'string' && typeof e.what === 'string').slice(-50);
+  }
+  return out;
+}
+
+const extOf = (name: string) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? '').toLowerCase();
+
+/** 이 칸에 넣을 수 있는 파일인가(확장자). */
+export const acceptsFile = (slot: SlotKey, name: string): boolean => slotDef(slot).accept.includes(extOf(name));
+
+/** 파일을 칸에 넣는다: 한 개짜리 칸은 바꾸고, 여러 개 칸은 더한다(같은 파일은 한 번). */
+export function addFile(data: SetupData, slot: SlotKey, file: SetupFile): SetupData {
+  const def = slotDef(slot);
+  const cur = data.files[slot] ?? [];
+  const next = def.multiple ? [...cur.filter(f => f.accItemId !== file.accItemId), file] : [file];
+  return { ...data, files: { ...data.files, [slot]: next } };
+}
+
+export function removeFile(data: SetupData, slot: SlotKey, accItemId: string): SetupData {
+  const next = (data.files[slot] ?? []).filter(f => f.accItemId !== accItemId);
+  const files = { ...data.files };
+  if (next.length) files[slot] = next; else delete files[slot];
+  return { ...data, files };
+}
+
+export type StepState = 'done' | 'todo' | 'planned' | 'skipped';
+
+export interface StepStatus {
+  state: StepState;
+  /** 아직 고르지 않은 필수 자료. */
+  missing: SlotDef[];
+  /** 아직 고르지 않은 권장 자료. */
+  suggested: SlotDef[];
+}
+
+const filled = (data: SetupData, key: SlotKey) => (data.files[key]?.length ?? 0) > 0;
+
+const LEVER_KEYS: (keyof Levers)[] = ['rigs', 'pierCrews', 'copingSets', 'launchers', 'deckCrews', 'girderBatch'];
+const isAdopted = (v: unknown): v is AdoptedPlan => {
+  const o = v as AdoptedPlan;
+  return !!o && typeof o.title === 'string' && typeof o.at === 'string' && !!o.levers
+    && LEVER_KEYS.every(k => Number.isInteger(o.levers[k]) && o.levers[k] > 0);
+};
+
+/** 확정 공정표가 있나: P6 수정본을 올렸거나, 개략 IPS 안을 채택했다(설계현황·과업시작일과 함께). */
+export const hasConfirmedSchedule = (data: SetupData): boolean =>
+  filled(data, 'p6') || (!!data.site && !!data.plan?.start && !!data.plan.adopted);
+
+/**
+ * 단계 상태: 기능이 없는 단계는 'planned'(필요 자료만 알려줌). 대상은 이름이 있으면, 자료·P6 단계는 필수 자료를
+ * 다 고르면 'done'. 4D/5D 는 언제든 열 수 있어 'todo' 로 둔다.
+ */
+export function stepStatus(data: SetupData, step: StepKey, name: string): StepStatus {
+  const st = rawStatus(data, step, name);
+  return st.state !== 'done' && data.skipped?.includes(step) ? { ...st, state: 'skipped' } : st;
+}
+
+function rawStatus(data: SetupData, step: StepKey, name: string): StepStatus {
+  const def = stepDef(step);
+  const slots = def.needs.map(slotDef);
+  const missing = slots.filter(s => s.need === 'required' && !filled(data, s.key));
+  const suggested = slots.filter(s => s.need === 'recommended' && !filled(data, s.key));
+  // 확정 공정표(채택안 또는 P6 수정본)가 없으면 공정표를 쓰는 단계는 그것부터 — P6 파일 업로드가 필수인 것은 아니다.
+  if (def.needs.includes('p6') && !hasConfirmedSchedule(data)) missing.push(slotDef('p6'));
+  if (!def.built) return { state: 'planned', missing, suggested };
+  if (step === 'target') return { state: name.trim() ? 'done' : 'todo', missing, suggested };
+  if (step === 'sim' || step === 'report') return { state: 'todo', missing, suggested };
+  if (step === 'design') return { state: data.site ? 'done' : 'todo', missing: [], suggested };
+  if (step === 'draft') return { state: data.site && data.plan?.start && data.plan.adopted ? 'done' : 'todo', missing, suggested };
+  if (step === 'export') {
+    const m = data.modelSync;
+    return { state: m && m.rows > 0 && m.same === m.rows ? 'done' : 'todo', missing, suggested };
+  }
+  if (step === 'link') {
+    const models = data.files.model ?? [];
+    const done = models.length > 0 && models.every(m => data.links?.some(l => l.modelItemId === m.accItemId && l.links.length > 0));
+    return { state: done ? 'done' : 'todo', missing, suggested };
+  }
+  return { state: missing.length ? 'todo' : 'done', missing, suggested };
+}

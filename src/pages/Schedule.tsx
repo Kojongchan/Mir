@@ -123,7 +123,7 @@ export function Schedule() {
     <div className="dash">
       <div className="dash-head">
         <h1 className="dash-h1">공정현황</h1>
-        <button onClick={() => navigate(`/project/${projectId}/viewer`)}>4D 시뮬레이션 열기 →</button>
+        <button onClick={() => navigate(`/project/${projectId}/4d5d`)}>공정·공사비(4D/5D) 열기 →</button>
       </div>
 
       {/* ---- 마일스톤 타임라인 ---- */}

@@ -25,9 +25,10 @@ export const PROJECT_MENUS: readonly ProjectMenu[] = [
   { key: 'dashboard', path: '', label: '사업개요', short: '사업개요', icon: 'dashboard' },
   { key: 'schedule', path: 'schedule', label: '공정현황', short: '공정', icon: 'schedule' },
   { key: 'model', path: 'model', label: '통합모델 (3D)', short: '3D', icon: 'model-3d' },
-  { key: 'viewer', path: 'viewer', label: '공정관리 (4D)', short: '4D', icon: 'schedule-4d' },
+  // 공정·공사비(4D/5D): 공정표·4D 와 물량·내역·공사비(5D)를 한 화면에서(D40). 키는 예전 「공정관리 (4D)」의 'viewer' 를 그대로 써서
+  // 현장별 메뉴 설정이 이어진다. 예전 「물량 산출 (QTO)」(IFC 기반)은 이 화면의 「물량」 탭으로 옮겨 메뉴에서 뺐다(주소로는 열림).
+  { key: 'viewer', path: '4d5d', label: '공정·공사비 (4D/5D)', short: '4D/5D', icon: 'schedule-4d' },
   { key: 'clash', path: 'clash', label: '간섭검토', short: '간섭', icon: 'clash' },
-  { key: 'quantities', path: 'quantities', label: '물량 산출 (QTO)', short: '물량', icon: 'qto' },
   { key: 'drawings', path: 'drawings', label: '도면 (2D)', short: '도면', icon: 'drawing' },
   { key: 'logs', path: 'logs', label: '공사일보', short: '일보', icon: 'daily-report' },
   { key: 'issues', path: 'issues', label: '협업 · 이슈', short: '이슈', icon: 'issue' },
@@ -65,7 +66,7 @@ export function firstMenuPath(enabled: EnabledMenus, canManage: boolean): string
 // 모바일 하단 탭: 지금까지의 5개(사업개요·공정·3D·일보·이슈)를 먼저, 꺼진 자리는 다음 순서로 채운다.
 const BOTTOM_ORDER = [
   'dashboard', 'schedule', 'model', 'logs', 'issues',
-  'board', 'docs', 'viewer', 'clash', 'drawings', 'quantities', 'billing', 'subcontracts', 'members',
+  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'subcontracts', 'members',
 ];
 
 export function bottomTabs(enabled: EnabledMenus, canManage: boolean, max = 5): ProjectMenu[] {

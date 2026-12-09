@@ -22,16 +22,31 @@ export interface Milestone {
   sort_order: number;
 }
 
+/** 공사일보 인원 한 줄: 공종·업체·인원(명). */
+export interface CrewLine { trade: string; company: string; count: number }
+/** 공사일보 장비 한 줄: 장비명·규격·대수. */
+export interface EquipLine { name: string; spec: string; count: number }
+
 export interface DailyLog {
   id: string;
   project_id: string;
   log_date: string;
+  /** 인원 합계(명) — 상세(crews)가 있으면 그 합. 대시보드가 쓴다. */
   manpower: number;
+  /** 장비 합계(대) — 상세(equipments)가 있으면 그 합. */
   equipment: number;
   weather: string | null;
   content: string | null;
+  crews?: CrewLine[];
+  equipments?: EquipLine[];
   created_at: string;
+  updated_at?: string | null;
 }
+
+export type DailyLogInput = {
+  log_date: string; manpower: number; equipment: number; weather?: string; content?: string;
+  crews?: CrewLine[]; equipments?: EquipLine[];
+};
 
 export interface MonthlyRecord {
   id: string;
@@ -111,18 +126,15 @@ export async function reorderMilestones(orderedIds: string[]): Promise<void> {
 export async function listDailyLogs(projectId: string, limit = 60): Promise<DailyLog[]> {
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('id, project_id, log_date, manpower, equipment, weather, content, created_at')
+    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, created_at, updated_at')
     .eq('project_id', projectId)
     .order('log_date', { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []) as DailyLog[];
 }
 
-export async function addDailyLog(
-  projectId: string,
-  log: { log_date: string; manpower: number; equipment: number; weather?: string; content?: string },
-): Promise<void> {
+export async function addDailyLog(projectId: string, log: DailyLogInput): Promise<void> {
   const { data: userData } = await supabase.auth.getUser();
   const { error } = await supabase.from('daily_logs').insert({
     project_id: projectId,
@@ -131,8 +143,24 @@ export async function addDailyLog(
     equipment: log.equipment,
     weather: log.weather ?? null,
     content: log.content ?? null,
+    crews: log.crews ?? [],
+    equipments: log.equipments ?? [],
     created_by: userData.user?.id ?? null,
   });
+  if (error) throw error;
+}
+
+export async function updateDailyLog(id: string, log: DailyLogInput): Promise<void> {
+  const { error } = await supabase.from('daily_logs').update({
+    log_date: log.log_date,
+    manpower: log.manpower,
+    equipment: log.equipment,
+    weather: log.weather ?? null,
+    content: log.content ?? null,
+    crews: log.crews ?? [],
+    equipments: log.equipments ?? [],
+    updated_at: new Date().toISOString(),
+  }).eq('id', id);
   if (error) throw error;
 }
 

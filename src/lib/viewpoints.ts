@@ -47,6 +47,7 @@ export async function listViewpoints(projectId: string): Promise<Viewpoint[]> {
     .from('viewpoints')
     .select(COLS)
     .eq('project_id', projectId)
+    .is('engine', null) // 자체 엔진 시점(0045, engine='mir')은 이 뷰어 목록에 넣지 않는다
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data ?? []).map(normalize);
@@ -194,4 +195,75 @@ export function dataUrlToFile(dataUrl: string, name: string): File {
   const arr = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
   return new File([arr], name, { type: mime });
+}
+
+// ── 자체 엔진(통합모델(3D)·간섭검토) 홈뷰·관측점 — 현장 공유(0045) ─────────────────────────────────────────
+/** 자체 엔진 시점: 카메라 위치·바라보는 점(모델 좌표). */
+export type MirView = { position: [number, number, number]; target: [number, number, number] };
+/** 어느 화면의 시점인지(여는 모델이 다를 수 있음). */
+export type MirViewScope = 'model' | 'clash';
+export interface MirViewpoint {
+  id: string;
+  name: string;
+  view: MirView;
+  thumbnail: string | null;
+  author_name: string | null;
+  created_at: string;
+}
+
+const isView = (v: unknown): v is MirView => {
+  const o = v as MirView | null;
+  return !!o && Array.isArray(o.position) && o.position.length === 3 && Array.isArray(o.target) && o.target.length === 3;
+};
+
+export async function listMirViewpoints(projectId: string, scope: MirViewScope): Promise<MirViewpoint[]> {
+  const { data, error } = await supabase
+    .from('viewpoints')
+    .select('id, name, camera, thumbnail, author_name, created_at')
+    .eq('project_id', projectId).eq('engine', 'mir').eq('scope', scope).eq('kind', 'view')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data ?? []).filter(r => isView(r.camera)).map(r => ({
+    id: r.id as string, name: r.name as string, view: r.camera as MirView, thumbnail: (r.thumbnail as string | null) ?? null,
+    author_name: (r.author_name as string | null) ?? null, created_at: r.created_at as string,
+  }));
+}
+
+export async function addMirViewpoint(input: { projectId: string; scope: MirViewScope; name: string; view: MirView; thumbnail: string | null; authorName: string | null }): Promise<MirViewpoint> {
+  const { data: userData } = await supabase.auth.getUser();
+  const { data, error } = await supabase
+    .from('viewpoints')
+    .insert({ project_id: input.projectId, engine: 'mir', scope: input.scope, kind: 'view', name: input.name, camera: input.view,
+      thumbnail: input.thumbnail, author_name: input.authorName, created_by: userData.user?.id ?? null })
+    .select('id, name, camera, thumbnail, author_name, created_at')
+    .single();
+  if (error) throw error;
+  return { id: data.id, name: data.name, view: data.camera as MirView, thumbnail: data.thumbnail ?? null, author_name: data.author_name ?? null, created_at: data.created_at };
+}
+
+export async function renameMirViewpoint(id: string, name: string): Promise<void> {
+  const { error } = await supabase.from('viewpoints').update({ name }).eq('id', id);
+  if (error) throw error;
+}
+
+/** 현장 공유 홈뷰(없으면 null). */
+export async function getMirHome(projectId: string, scope: MirViewScope): Promise<MirView | null> {
+  const { data, error } = await supabase
+    .from('viewpoints').select('camera')
+    .eq('project_id', projectId).eq('engine', 'mir').eq('scope', scope).eq('kind', 'home')
+    .maybeSingle();
+  if (error) throw error;
+  return data && isView(data.camera) ? (data.camera as MirView) : null;
+}
+
+/** 홈뷰 저장(null 이면 지움). 현장·화면마다 하나(0045 고유 색인) — 지우고 넣는다. */
+export async function setMirHome(projectId: string, scope: MirViewScope, view: MirView | null, authorName: string | null): Promise<void> {
+  const del = await supabase.from('viewpoints').delete()
+    .eq('project_id', projectId).eq('engine', 'mir').eq('scope', scope).eq('kind', 'home');
+  if (del.error) throw del.error;
+  if (!view) return;
+  const { data: userData } = await supabase.auth.getUser();
+  const { error } = await supabase.from('viewpoints').insert({ project_id: projectId, engine: 'mir', scope, kind: 'home', name: '홈뷰',
+    camera: view, author_name: authorName, created_by: userData.user?.id ?? null });
+  if (error) throw error;
 }
