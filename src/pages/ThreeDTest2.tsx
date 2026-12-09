@@ -119,6 +119,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const renewAt = useRef<{ urn: string; at: number } | null>(null);
   const index = useModelIndex();
   const tree = index.tree;
+  // 성능 진단(localStorage mir.viewer2.bench 가 있을 때만): 모델 트리를 window.__mirTree 로(객체 이름 확인용).
+  useEffect(() => {
+    try { if (tree && localStorage.getItem('mir.viewer2.bench')) (window as unknown as { __mirTree?: unknown }).__mirTree = tree; } catch { /* private mode */ }
+  }, [tree]);
   // 공정·공사비(4D/5D) 메뉴: 같은 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md
   const sim45 = useSim45d(projectId, !!sim);
   const [initError, setInitError] = useState('');
