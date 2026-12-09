@@ -68,11 +68,21 @@ const FOLLOW = 4, FOLLOW_UP = 0.6, SHOULDER = 0.45, VIEW_TILT = -0.15, FIGURE_NE
  * and indexed in the last STAND_IN s stands in for a just-loaded one not indexed yet (walkCast).
  */
 const INDEX_AHEAD = 40, STAND_IN = 15;
+/**
+ * 빠른 이동(Navisworks 「프레임 속도 보장」·Autodesk 뷰어·xeokit FastNav 와 같은 방식): 화면이 움직이는 동안만 가볍게 그리고,
+ * 멈추면 원래 화질로 한 장 다시 그린다. 단계는 이 기기의 실제 그리기 속도로 정한다 — 빠른 PC 는 0 단계(그대로)에 머문다.
+ * 0 = 그대로 · 1 = 외곽선(후처리) 끔 · 2~4 = 해상도 85·70·55%(타일 상세도는 CSS 해상도 기준이라 그대로).
+ */
+const NAV_SCALE = [1, 1, 0.85, 0.7, 0.55];
+const NAV_SLOW = 0.034, NAV_FAST = 0.019; // 움직이는 동안 평균 프레임 간격(s): 이보다 느리면 한 단계 가볍게, 빠르면 한 단계 되돌림
+const NAV_KEY = 'mir.viewer2.navStep';
 
 export type ViewerStats = {
   fps: number; frames: number; drawCalls: number; triangles: number; geometries: number;
   tilesVisible: number; tilesLoaded: number; downloading: number; parsing: number; failed: number;
   cacheMB: number; usedMB: number; heapMB: number | null; tier: DeviceTier; errorTarget: number;
+  /** 빠른 이동 단계(0 = 그대로)와 움직일 때 해상도 비율. */
+  navStep: number; navScale: number;
   /** Tile files answered from this browser's tile cache (no download). */
   cacheHits: number;
   /** Files fetched ahead around resting views (prefetch.ts) and their size. */
@@ -164,6 +174,11 @@ export class TilesViewer {
   private detail: { errorTarget: number | null; cacheMB: number | null } = { errorTarget: null, cacheMB: null };
   /** Outlines between objects (outline.ts); null = the scene draws straight to the canvas. */
   private outline: OutlinePass | null = null;
+  /** 빠른 이동: 켜짐 여부, 배운 단계(이 브라우저에 기억), 지금 가볍게 그리는 중인지, 움직이는 동안의 프레임 간격. */
+  private fastNav = true;
+  private navStep = (() => { try { const v = Number(localStorage.getItem(NAV_KEY)); return v >= 0 && v < NAV_SCALE.length ? Math.floor(v) : 0; } catch { return 0; } })();
+  private navLight = false;
+  private navTimes: number[] = [];
   private readonly samples: number;
   /** Mouse over the canvas with no button held (CSS px): the surface under it is sampled (sampleSurface). */
   private pointer: { x: number; y: number } | null = null;
@@ -228,10 +243,16 @@ export class TilesViewer {
     // the coarse levels at 20 px; at 4 px they draw the same fine levels as PCs, on a canvas a third the size.
     // Edge smoothing keeps thin members (rails, railings) continuous from afar instead of breaking into dashes.
     const device = probeDevice();
-    this.renderer = new WebGLRenderer({ canvas, antialias: device.antialias, powerPreference: 'high-performance',
-      logarithmicDepthBuffer: true, stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
+    // 성능 진단용(사용자에게는 영향 없음): localStorage 'mir.viewer2.bench' = {"depth":"log"|"standard","msaa":bool} 이면
+    // 그 설정으로 만들고 window.__mirViewer 로 노출한다(docs/3D엔진_진단.md 측정).
+    let bench: { depth?: 'log' | 'standard'; msaa?: boolean } | null;
+    try { bench = JSON.parse(localStorage.getItem('mir.viewer2.bench') ?? 'null'); } catch { bench = null; }
+    const antialias = bench?.msaa ?? device.antialias;
+    this.renderer = new WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance',
+      logarithmicDepthBuffer: bench?.depth !== 'standard', stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
+    if (bench) (window as unknown as { __mirViewer?: TilesViewer }).__mirViewer = this;
     this.detectedTier = device.tier;
-    this.samples = device.antialias ? 4 : 0;
+    this.samples = antialias ? 4 : 0;
     this.outline = new OutlinePass(this.samples);
     this.profile = PROFILES[tier ?? device.tier];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio));
@@ -339,6 +360,7 @@ export class TilesViewer {
 
   setTier(tier: DeviceTier): void {
     this.profile = PROFILES[tier];
+    this.navLight = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio));
     this.fit();
     if (this.tiles) this.applyProfile(this.tiles);
@@ -467,6 +489,25 @@ export class TilesViewer {
     this.dirty = true;
   }
 
+  /** 빠른 이동(움직이는 동안 느린 기기에서만 가볍게) 켜기·끄기. 끄면 늘 원래 화질. */
+  setFastNav(on: boolean): void {
+    this.fastNav = on;
+    if (!on) { this.applyNav(false); this.navTimes = []; }
+    this.dirty = true;
+  }
+
+  /** 움직이는 동안(light) 이 단계의 해상도로, 멈추면 원래 해상도로. 타일 상세도는 CSS 해상도 기준이라 바뀌지 않는다. */
+  private applyNav(light: boolean): void {
+    const base = Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio);
+    const ratio = base * (light ? NAV_SCALE[this.navStep] : 1);
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) {
+      this.renderer.setPixelRatio(ratio);
+      const size = this.renderer.getDrawingBufferSize(new Vector2());
+      this.outline?.setSize(size.x, size.y);
+    }
+    this.navLight = light && this.navStep > 0;
+  }
+
   /** Outlines between objects on or off. */
   setOutlines(on: boolean): void {
     if (on === !!this.outline) return;
@@ -477,7 +518,8 @@ export class TilesViewer {
 
   /** Draw the scene to the canvas now (with outlines when on); returns the scene's draw calls and triangles. */
   draw(): { calls: number; triangles: number } {
-    if (this.outline) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
+    // 빠른 이동 1단계 이상: 움직이는 동안 외곽선 후처리(장면을 한 번 더 그리는 단계)를 건너뛴다.
+    if (this.outline && !(this.navLight && this.navStep >= 1)) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
     this.renderer.render(this.scene, this.camera);
     const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
     this.drawGhosts();
@@ -789,6 +831,7 @@ export class TilesViewer {
       cacheMB: Math.round((lru?.cachedBytes ?? 0) / 1048576), usedMB: Math.round(used / 1048576),
       heapMB: memory ? Math.round(memory.usedJSHeapSize / 1048576) : null,
       tier: this.profile.tier, errorTarget: this.tiles?.errorTarget ?? this.detail.errorTarget ?? detailOf(this.profile, this.quality).errorTarget,
+      navStep: this.fastNav ? this.navStep : 0, navScale: this.fastNav ? NAV_SCALE[this.navStep] : 1,
       firstFrameMs: this.firstFrameMs, settledMs: this.settledMs, cacheHits: this.tileCache?.hits ?? 0,
       prefetched: this.tileCache?.prefetched ?? 0, prefetchedMB: Math.round((this.tileCache?.prefetchedBytes ?? 0) / 1048576),
     };
@@ -1765,6 +1808,25 @@ export class TilesViewer {
     const moved = this.walkState ? this.walkFrame(dt) : this.controls.update(dt);
     if (moved) { this.dirty = true; this.needsUpdate = true; this.view++; this.moving = true; this.viewChanged = true; }
     else if (this.moving) { this.moving = false; this.sampleWanted = this.roomWanted = true; } // at rest: sample what is under the mouse now
+    if (moved && this.fastNav) {
+      // 움직이는 동안의 프레임 간격으로 이 기기에 맞는 단계를 배운다(느리면 가볍게, 넉넉하면 되돌림).
+      this.navTimes.push(dt);
+      if (this.navTimes.length > 10) this.navTimes.shift();
+      if (this.navTimes.length >= 8) {
+        const avg = this.navTimes.reduce((a, b) => a + b, 0) / this.navTimes.length;
+        const next = avg > NAV_SLOW ? Math.min(this.navStep + 1, NAV_SCALE.length - 1) : avg < NAV_FAST ? Math.max(this.navStep - 1, 0) : this.navStep;
+        if (next !== this.navStep) {
+          this.navStep = next;
+          this.navTimes = [];
+          try { localStorage.setItem(NAV_KEY, String(next)); } catch { /* private mode */ }
+        }
+      }
+      this.applyNav(true);
+    } else if (!moved && this.navLight) {
+      this.applyNav(false); // 멈춤: 원래 해상도·외곽선으로 한 장
+      this.navTimes = [];
+      this.dirty = true;
+    }
     const tiles = this.tiles;
     const failed = (tiles as unknown as { stats?: TileStats } | null)?.stats?.failed ?? 0;
     if (tiles && failed > 0) {
