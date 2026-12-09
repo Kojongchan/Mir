@@ -153,25 +153,26 @@ const surface = (P, I, cell) => {
   }
   return { P, I, cell, grid };
 };
-const distTo = (S, p, reach) => {
-  const c = [0, 1, 2].map(k => Math.floor(p[k] / S.cell)); let best = Infinity;
-  const test = t => { const v = i => [S.P[S.I[t+i]*3], S.P[S.I[t+i]*3+1], S.P[S.I[t+i]*3+2]]; const q = closestOnTri(p, v(0), v(1), v(2)); best = Math.min(best, Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2])); };
-  for (const t of S.grid.get('big') ?? []) test(t);
-  for (let r = 0; r <= reach && best > (r - 1) * S.cell; r++) for (let x = c[0]-r; x <= c[0]+r; x++) for (let y = c[1]-r; y <= c[1]+r; y++) for (let z = c[2]-r; z <= c[2]+r; z++) {
-    if (Math.max(Math.abs(x-c[0]), Math.abs(y-c[1]), Math.abs(z-c[2])) !== r) continue;
-    for (const t of S.grid.get(`${x},${y},${z}`) ?? []) test(t);
-  }
-  return best;
+/** Whether p is within `limit` of the surface (stops at the first triangle that close). */
+const near = (S, p, limit) => {
+  const c = [0, 1, 2].map(k => Math.floor(p[k] / S.cell)), reach = Math.ceil(limit / S.cell);
+  const test = t => { const v = i => [S.P[S.I[t+i]*3], S.P[S.I[t+i]*3+1], S.P[S.I[t+i]*3+2]]; const q = closestOnTri(p, v(0), v(1), v(2)); return Math.hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]) <= limit; };
+  for (let x = c[0]-reach; x <= c[0]+reach; x++) for (let y = c[1]-reach; y <= c[1]+reach; y++) for (let z = c[2]-reach; z <= c[2]+reach; z++)
+    for (const t of S.grid.get(`${x},${y},${z}`) ?? []) if (test(t)) return true;
+  for (const t of S.grid.get('big') ?? []) if (test(t)) return true;
+  return false;
 };
 const points = (P, I) => { const out = []; for (let t = 0; t < I.length; t += 3) { for (let k = 0; k < 3; k++) out.push([P[I[t+k]*3], P[I[t+k]*3+1], P[I[t+k]*3+2]]);
   out.push([0, 1, 2].map(k => (P[I[t]*3+k] + P[I[t+1]*3+k] + P[I[t+2]*3+k]) / 3)); } return out; };
-const deviation = (P, A, B) => {
-  let span = 0; for (let k = 0; k < 3; k++) { let lo = Infinity, hi = -Infinity; for (let i = k; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } span = Math.max(span, hi - lo); }
-  const cell = Math.max(0.02, span / 64), SA = surface(P, A, cell), SB = surface(P, B, cell);
-  let worst = 0;
-  for (const p of points(P, B)) worst = Math.max(worst, distTo(SA, p, 3));
-  for (const p of points(P, A)) worst = Math.max(worst, distTo(SB, p, 3));
-  return worst;
+/** Every vertex and triangle centre of each surface within `limit` of the other (stops at the first one that is not). */
+const within = (P, A, B, limit) => {
+  // Cells about the size of a triangle (median edge), at least the limit.
+  const edges = []; for (let t = 0; t < A.length; t += 3 * Math.max(1, Math.floor(A.length / 3000))) edges.push(Math.hypot(...[0, 1, 2].map(k => P[A[t]*3+k] - P[A[t+1]*3+k])));
+  edges.sort((x, y) => x - y);
+  const cell = Math.max(limit, edges[Math.floor(edges.length / 2)] ?? limit, 1e-4), SA = surface(P, A, cell), SB = surface(P, B, cell);
+  for (const p of points(P, B)) if (!near(SA, p, limit)) return false;
+  for (const p of points(P, A)) if (!near(SB, p, limit)) return false;
+  return true;
 };
 const reduce = w => TOLS.map(tol => {
   const n = w.idx.length / 3;
@@ -180,8 +181,8 @@ const reduce = w => TOLS.map(tol => {
   try { out = MeshoptSimplifier.simplify(w.idx, w.local, 3, 3, tol, ['ErrorAbsolute', 'LockBorder'])[0]; } catch { return { claimed: n, verified: n }; }
   const m = out.length / 3;
   if (m === n) return { claimed: n, verified: n };
-  const dev = m ? deviation(w.local, w.idx, out) : Infinity;
-  return { claimed: m, verified: dev <= tol * 1.5 ? m : n, dev };
+  const ok = m > 0 && within(w.local, w.idx, out, tol * 1.5);
+  return { claimed: m, verified: ok ? m : n, ok };
 });
 let seed = 12345;
 const rand = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
@@ -199,7 +200,7 @@ const measure = async frags => {
       const w = weld(piece), after = reduce(w), n = w.idx.length / 3;
       totals.fragments++; totals.triangles += n;
       after.forEach((a, i) => { totals.claimed[i] += a.claimed; totals.verified[i] += a.verified; if (a.verified === n && a.claimed < n) totals.refused[i]++; });
-      rows.push({ f, id: list[f].dbID, triangles: n, after: after.map(a => a.verified), devMm: after.map(a => (a.dev === undefined ? 0 : +(a.dev * 1000).toFixed(2))) });
+      rows.push({ f, id: list[f].dbID, triangles: n, after: after.map(a => a.verified), claimed: after.map(a => a.claimed) });
     }
   }
   const share = a => a.map(x => +(x / Math.max(1, totals.triangles)).toFixed(3));
@@ -207,7 +208,7 @@ const measure = async frags => {
 };
 const heavyM = await measure(heavy), sampleM = await measure([...new Set(sample)]);
 out.reduction = { tolerancesMm: TOLS.map(t => t * 1000),
-  heavy: { ...heavyM, rows: undefined, top: heavyM.rows.slice(0, 20).map(r => ({ object: label(r.id), triangles: r.triangles, after: r.after, devMm: r.devMm })) },
+  heavy: { ...heavyM, rows: undefined, top: heavyM.rows.slice(0, 20).map(r => ({ object: label(r.id), triangles: r.triangles, after: r.after, claimed: r.claimed })) },
   sample: { ...sampleM, rows: undefined } };
 console.log('REDUCTION', JSON.stringify(out.reduction));
 console.log(`SVF downloads: ${source.downloadedMB} MB`);
