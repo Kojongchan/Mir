@@ -32,6 +32,7 @@ import { useSim45d } from '../components/sim45d/useSim45d';
 import { fourDState, phaseAt } from '../lib/sim45d/timeline';
 import { BillingExport } from '../components/sim45d/BillingExport';
 import type { ModelQtySource } from '../components/sim45d/ModelQty';
+import { keepQuantities } from '../lib/sim45d/modelQty';
 import { linkEntries, resolveLinks } from '../lib/sim45d/viewerLinks';
 
 const authHeaders = async () => {
@@ -119,6 +120,15 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const renewAt = useRef<{ urn: string; at: number } | null>(null);
   const index = useModelIndex();
   const tree = index.tree;
+  // 중복 파일(같은 이름의 .rvt·.nwc 가 함께 붙은 통합모델): .rvt 쪽은 트리(ModelTree)에서 빠지고, 화면에서 늘 숨기며,
+  // 외부 ID(이슈·간섭 위치)·4D 연결·물량은 보이는 쪽(.nwc)만 쓴다.
+  const excludedIds = useMemo(() => tree?.excludedIds() ?? [], [tree]);
+  const findExternalKept = useCallback((ids: string[]) => index.findExternal(ids, id => !tree?.isExcluded(id)), [index, tree]);
+  const searchValuesKept = useCallback(async (query: string, onProgress: (done: number, total: number) => void) =>
+    (await index.searchValues(query, onProgress)).filter(id => !tree?.isExcluded(id)), [index, tree]);
+  useEffect(() => {
+    if (tree?.excludedFiles.length) setStatus(`중복으로 붙은 파일 ${tree.excludedFiles.length}개(${tree.excludedFiles.join(', ')})는 같은 이름의 .nwc 를 쓰고 화면·목록에서 뺐습니다.`);
+  }, [tree]);
   // 성능 진단(localStorage mir.viewer2.bench 가 있을 때만): 모델 트리를 window.__mirTree 로(객체 이름 확인용).
   useEffect(() => {
     try { if (tree && localStorage.getItem('mir.viewer2.bench')) (window as unknown as { __mirTree?: unknown }).__mirTree = tree; } catch { /* private mode */ }
@@ -298,7 +308,12 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!codes.length) { simSetLinks(null); return; }
     let alive = true;
     lookupValues(linkEntries(simSaved, codes))
-      .then(found => { if (alive) simSetLinks(resolveLinks(simSaved, codes, found)); })
+      .then(found => {
+        if (!alive) return;
+        // 중복 파일(.rvt) 쪽 객체는 빼고(같은 부재가 두 번 칠해지거나 물량이 두 번 잡히지 않게)
+        const kept = tree.excludedCount ? Object.fromEntries(Object.entries(found).map(([k, ids]) => [k, ids.filter(id => !tree.isExcluded(id))])) : found;
+        simSetLinks(resolveLinks(simSaved, codes, kept));
+      })
       .catch(e => { if (alive) setStatus(`4D 연결 객체를 찾지 못했습니다: ${errMessage(e)}`); });
     return () => { alive = false; };
   }, [sim, tree, simActs, simSaved, lookupValues, simSetLinks]);
@@ -314,8 +329,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const hidden = useMemo(() => {
     const out = expand(hiddenNodes);
     if (fourD) for (const id of fourD.hidden) out.push(id);
+    for (const id of excludedIds) out.push(id);
     return out;
-  }, [hiddenNodes, expand, fourD]);
+  }, [hiddenNodes, expand, fourD, excludedIds]);
   useEffect(() => { viewerRef.current?.setStates(selected, highlighted, hidden); }, [selected, highlighted, hidden]);
   // Colour mode → per-object paint under the states (again for each opened model: its tree arrives after the tiles).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
@@ -398,14 +414,17 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [activitiesOf, simActsByCode, monthBounds]);
   const qtySource = useMemo<ModelQtySource>(() => ({
     modelKey: qtyKey,
-    load: onProgress => loadQuantities(onProgress),
+    load: async onProgress => {
+      const q = await loadQuantities(onProgress);
+      return q && tree?.excludedCount ? keepQuantities(q, id => !tree.isExcluded(id)) : q;
+    },
     selection: selected,
     onSelect: ids => { setSelection(ids); if (ids.length) { setRevealDb(ids[ids.length - 1]); void zoomTo(ids); } },
     phaseOf: activitiesOf.size ? phaseOf : undefined,
     inMonth: activitiesOf.size ? inMonth : undefined,
     dayLabel: new Date(simTime).toLocaleDateString('ko-KR'),
     monthLabel: monthBounds.label,
-  }), [qtyKey, loadQuantities, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
+  }), [qtyKey, loadQuantities, tree, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
   const [billingOpen, setBillingOpen] = useState(false);
 
   // Click (not drag) selects the object under the pointer — or, choosing where a walk starts, puts the person there;
@@ -698,7 +717,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     const missingIds = wantedIds.filter(x => !anchors.has(x));
     if (!missingIds.length) return;
     let cancelled = false;
-    void index.findExternal(missingIds).then(found => {
+    void findExternalKept(missingIds).then(found => {
       if (cancelled || !found.size) return;
       setAnchors(prev => { const next = new Map(prev); for (const [x, id] of found) next.set(x, id); return next; });
     }).catch(() => {});
@@ -1222,7 +1241,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <button type="button" className="ic-only" onClick={() => setPropsOpen(false)} aria-label="속성 닫기">✕</button>
               </div>
               <PropertyPanel tree={tree} selected={selection.length === 1 ? selection[0] : null} selection={selection}
-                loadProps={index.loadProps} searchValues={index.searchValues}
+                loadProps={index.loadProps} searchValues={searchValuesKept}
                 onSelect={(id, zoom, additive) => { setRevealDb(id); selectNode(id, zoom, !!additive); }} onSelectMany={selectMany}
                 onZoom={ids => void zoomTo(ids)} onHighlight={setHighlightIds} />
             </aside>
@@ -1263,7 +1282,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {markupImage && <MirMarkupEditor image={markupImage} fileName={`${(modelName || '3D').replace(/\.[^.]+$/, '')}_마크업.png`} onClose={() => setMarkupImage(null)} />}
           {project && clashOpen && tree && (
             <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} focus={clashFocus} urls={() => urlsRef.current} boxes={loadBoxes}
-              externalOf={index.externalOf} findExternal={index.findExternal} onShow={showClash} snapshot={snapshotUrl}
+              externalOf={index.externalOf} findExternal={findExternalKept} onShow={showClash} snapshot={snapshotUrl}
               view={clashView ? clashView.mode : null}
               onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, mode }))}
               capture={captureClash} fileOf={fileOf}

@@ -13,7 +13,7 @@ type Pending = {
   resolve: (answer: Answer) => void; reject: (e: Error) => void;
 };
 type Shard = Record<string, ObjectProps>;
-type Answer = { ids?: number[]; found?: Record<string, number>; levels?: { value: string; count: number }[]; lookup?: Record<string, number[]>; quantities?: QtyColumns };
+type Answer = { ids?: number[]; found?: Record<string, number[]>; levels?: { value: string; count: number }[]; lookup?: Record<string, number[]>; quantities?: QtyColumns };
 type MetaState = {
   urn: string; shardSize: number; shardCount: number; cacheName: string | null;
   /** Parsed shards in memory (the most recent PARSED_KEPT), and shards known to be in the browser cache. */
@@ -177,11 +177,15 @@ export function useModelIndex() {
    * External id (issue / clash anchor: Revit UniqueId, IFC GlobalId) → object of the open model, for the ids found.
    * The first call loads every property shard in the search worker (≈8 MB, kept in this browser).
    */
-  const findExternal = useCallback(async (ids: string[]): Promise<Map<string, number>> => {
+  const findExternal = useCallback(async (ids: string[], accept: (id: number) => boolean = () => true): Promise<Map<string, number>> => {
     const meta = metaRef.current;
     if (!meta || !ids.length) return new Map();
     const found = (await ask(meta, 'external', '', ids, () => {})).found ?? {};
-    return metaRef.current === meta ? new Map(Object.entries(found)) : new Map();
+    if (metaRef.current !== meta) return new Map();
+    // 같은 외부 ID 가 둘 이상(같은 모델이 두 번 붙음): 보이는 쪽(accept)을 고른다.
+    const out = new Map<string, number>();
+    for (const [x, list] of Object.entries(found)) { const pick = list.find(accept) ?? list[0]; if (pick !== undefined) out.set(x, pick); }
+    return out;
   }, [ask]);
 
   /** 층 필터: level / storey values of the open model with object counts (loads every shard once, in the worker). */

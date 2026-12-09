@@ -1,4 +1,13 @@
 /** Model tree from the index's tree.json (scripts/meta-index.mjs): parent/name/type per dbId. */
+/**
+ * 같은 모델이 원본(.rvt)과 캐시(.nwc)로 한 부모 아래 함께 붙은 통합모델(예: 「연제교 상선 전철주.rvt」·「….nwc」): .rvt 쪽을 뺀다
+ * (사용자 12-09 「rvt 제거, 통합모델은 나중에 수정 요청」). 빠진 객체는 트리·검색·하위 펼치기에 없고, 화면에서는 늘 숨긴다(excluded).
+ */
+function duplicateFileKey(name: string): { base: string; ext: 'rvt' | 'nwc' } | null {
+  const m = /^(.*)\.(rvt|nwc)$/i.exec((name || '').trim());
+  return m ? { base: m[1].trim().toLowerCase(), ext: m[2].toLowerCase() as 'rvt' | 'nwc' } : null;
+}
+
 export type TreeData = { v: number; n: number; parent: number[]; name: string[]; type: number[]; types: string[] };
 
 export class ModelTree {
@@ -12,6 +21,10 @@ export class ModelTree {
   private childList: Int32Array;
   readonly roots: number[];
   private lowered: string[] | null = null;
+  /** 중복 파일(.rvt 쪽)로 빠진 객체: 1 = 빠짐. 빠진 파일 이름은 excludedFiles. */
+  private readonly excludedMark: Uint8Array;
+  readonly excludedFiles: string[] = [];
+  readonly excludedCount: number = 0;
 
   constructor(data: TreeData) {
     const n = data.n;
@@ -37,7 +50,45 @@ export class ModelTree {
     this.childList = new Int32Array(this.childStart[n]);
     const fill = this.childStart.slice(0, n);
     for (let id = 1; id < n; id++) this.childList[fill[this.parent[id]]++] = id;
+    // 중복 파일(.rvt·.nwc 같은 이름): .rvt 쪽 하위를 표시하고 부모의 자식 목록에서 뺀다.
+    this.excludedMark = new Uint8Array(n);
+    const dropped: number[] = [];
+    for (let p = 0; p < n; p++) {
+      const kids = this.children(p);
+      if (kids.length < 2) continue;
+      const seen = new Map<string, { rvt?: number; nwc?: number }>();
+      for (const k of kids) { const key = duplicateFileKey(this.names[k]); if (key) { const e = seen.get(key.base) ?? {}; e[key.ext] = k; seen.set(key.base, e); } }
+      for (const e of seen.values()) if (e.rvt !== undefined && e.nwc !== undefined) dropped.push(e.rvt);
+    }
+    if (dropped.length) {
+      let count = 0;
+      for (const root of dropped) {
+        this.excludedFiles.push(this.names[root]);
+        for (const id of this.subtree(root)) if (!this.excludedMark[id]) { this.excludedMark[id] = 1; count++; }
+      }
+      this.excludedCount = count;
+      const droppedSet = new Set(dropped);
+      const keepCounts = new Int32Array(n + 1);
+      for (let id = 1; id < n; id++) if (!droppedSet.has(id)) keepCounts[this.parent[id]]++;
+      const start = new Int32Array(n + 1);
+      for (let id = 0; id < n; id++) start[id + 1] = start[id] + keepCounts[id];
+      const list = new Int32Array(start[n]);
+      const at = start.slice(0, n);
+      for (let id = 1; id < n; id++) if (!droppedSet.has(id)) list[at[this.parent[id]]++] = id;
+      this.childStart = start;
+      this.childList = list;
+    }
     this.roots = Array.from(this.children(0));
+  }
+
+  /** 중복 파일로 빠진 객체인지. */
+  isExcluded(id: number): boolean { return id > 0 && id < this.n && this.excludedMark[id] === 1; }
+  /** 중복 파일로 빠진 객체 전부(화면에서 늘 숨김). */
+  excludedIds(): number[] {
+    const out: number[] = [];
+    if (!this.excludedCount) return out;
+    for (let id = 1; id < this.n; id++) if (this.excludedMark[id]) out.push(id);
+    return out;
   }
 
   children(id: number): Int32Array {
@@ -107,6 +158,7 @@ export class ModelTree {
     const ids: number[] = [];
     let total = 0;
     for (let id = 1; id < this.n; id++) {
+      if (this.excludedMark[id]) continue;
       const name = this.lowered[id], type = typeLower[this.typeOf[id]];
       if (terms.every(t => name.includes(t) || type.includes(t))) {
         total++;
