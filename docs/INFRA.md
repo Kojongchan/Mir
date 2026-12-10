@@ -24,6 +24,7 @@
 2. 관리자 「3D 타일 만들기」 → Vercel 함수가 GitHub Actions(convert-4d) 실행 → SVF 읽어 3D 타일 빌드 → R2 저장
 3. 화면이 Vercel 함수(`/api/aps-convert`)에서 R2 서명 주소 목록을 받아 타일을 R2 에서 직접 받음(브라우저 Cache Storage 에 보관)
 4. 이슈·일보·기성 등 업무 데이터는 Supabase(서울), 자료 파일은 Supabase Storage `docs` 또는 ACC
+5. 3D 화면을 연 기기마다 성능 기록 한 줄(`viewer_perf`, 관리자만 읽음) — 내장 그래픽 PC 실측용
 
 ## 비밀값(이름만)
 - Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`(화면용 공개 키), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `APS_CLIENT_ID`, `APS_CLIENT_SECRET`,
