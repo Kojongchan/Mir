@@ -47,18 +47,6 @@ const resetFailed = (tiles: TilesRenderer) => {
 
 /** Stand-in origin: the tileset's relative paths resolve against it and are then mapped to signed URLs. */
 const BASE = 'https://tiles.mir.invalid/';
-/**
- * Tile files are meshopt-compressed: decoded in workers, not on the page's thread, so a slower PC keeps drawing and
- * parsing while tiles come in (user 12-10: 현장 PC 첫 화면이 느림). Started once for the page.
- */
-let decodeWorkers = false;
-function startDecodeWorkers(): void {
-  if (decodeWorkers || typeof Worker === 'undefined') return;
-  decodeWorkers = true;
-  const decoder = MeshoptDecoder as unknown as { useWorkers?: (count: number) => void };
-  const startWorkers = decoder.useWorkers?.bind(decoder); // three's typings leave it out
-  try { startWorkers?.(Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1))); } catch { /* decoded on the page as before */ }
-}
 
 /** Keys walk mode listens to (walk.ts keysToMove) and the pointer events of its look-around drag. */
 const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
@@ -246,7 +234,6 @@ export class TilesViewer {
   onWalk?: (info: WalkInfo) => void;
 
   constructor(private readonly canvas: HTMLCanvasElement, tier?: DeviceTier) {
-    startDecodeWorkers();
     // No reverse-Z: with three r171 it drew nothing in Chromium's software GL. A logarithmic depth buffer on every
     // tier: the model has layers a few millimetres apart (a slope's finish on the embankment, drains on it), and with
     // a near plane that follows the orbit distance a standard buffer could not order them a few hundred metres away —
