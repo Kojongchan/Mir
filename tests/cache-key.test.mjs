@@ -11,7 +11,7 @@ const env = { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY: '
   R2_ACCOUNT_ID: 'acct', R2_ACCESS_KEY_ID: 'test', R2_SECRET_ACCESS_KEY: 'test', R2_BUCKET: 'bucket' };
 const base = 'https://acct.r2.cloudflarestorage.com/bucket/';
 
-function api(store) {
+function api(store, { user = true } = {}) {
   const writes = [];
   const AwsClient = class {
     async fetch(url, options = {}) {
@@ -30,10 +30,10 @@ function api(store) {
   new Function('exports', 'require', 'process', 'fetch', code)(exports, name => {
     if (name === 'aws4fetch') return { AwsClient };
     if (name === './_presign') return { presigner: async () => async url => url }; // signed as the stub above: unchanged
-    if (name === '@supabase/supabase-js') return { createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u' } } }) } }) };
+    if (name === '@supabase/supabase-js') return { createClient: () => ({ auth: { getUser: async () => (user ? { data: { user: { id: 'u' } } } : { data: { user: null }, error: new Error('bad') }) } }) };
     throw new Error(name);
   }, { env }, async () => { throw new Error('no dispatch'); });
-  const get = async urn => (await exports.default(new Request(`https://x.test/api/aps-convert?urn=${encodeURIComponent(urn)}`,
+  const get = async (urn, query = '') => (await exports.default(new Request(`https://x.test/api/aps-convert?urn=${encodeURIComponent(urn)}${query}`,
     { headers: { authorization: 'Bearer t' } }))).json();
   return { get, writes };
 }
@@ -83,4 +83,42 @@ test('a reconversion under the new key wins over the legacy alias', async () => 
   await get(v1);
   store.set(`${cacheKey(v1)}/xkt/manifest.json`, JSON.stringify({ xktFiles: ['fresh.xkt'] }));
   assert.ok((await get(v1)).urls[0].includes(`/${cacheKey(v1)}/xkt/fresh.xkt`));
+});
+
+// 3D 화면의 타일 목록: 저장소 읽기를 세션 확인과 함께 하고, 쓰기·답은 확인 뒤에만(12-10).
+const tilesCurrent = run => JSON.stringify({ v: 2, run, files: ['tileset.json', 'c/h1.glb'], hash: { 'c/h1.glb': 'a'.repeat(64) } });
+const metaPointer = JSON.stringify({ v: 1, gen: 'runs/g1', shardSize: 10, shardCount: 1, objects: 5 });
+const keptList = run => JSON.stringify({ v: 1, run, metaKey: JSON.stringify(['runs/g1', '', 1, 5]), expiresAt: Date.now() + 8 * 3600e3,
+  urls: { 'tileset.json': 'kept-tileset', 'c/h1.glb': 'kept-h1' }, meta: { tree: 'kept-tree' } });
+
+test('tile list: the kept signed list of the lightened tiles, nothing written', async () => {
+  const dir = cacheKey(v1);
+  const store = new Map([[`${dir}/xkt/manifest.json`, manifest], [`${dir}/meta/current.json`, metaPointer],
+    [`${dir}/tiles3d-lite/current.json`, tilesCurrent('runs/lite1')], [`${dir}/tiles3d-lite/signed.json`, keptList('runs/lite1')],
+    [`${dir}/tiles3d-svf/current.json`, tilesCurrent('runs/svf1')]]);
+  const { get, writes } = api(store);
+  const r = await get(v1, '&tiles3d=1&variant=lite');
+  assert.equal(r.run, 'runs/lite1');
+  assert.equal(r.urls['c/h1.glb'], 'kept-h1');
+  assert.deepEqual(writes, []);
+});
+
+test('tile list: a model without lightened tiles gets its svf tiles, signed and kept', async () => {
+  const dir = cacheKey(v1);
+  const store = new Map([[`${dir}/xkt/manifest.json`, manifest], [`${dir}/meta/current.json`, metaPointer],
+    [`${dir}/tiles3d-svf/current.json`, tilesCurrent('runs/svf1')]]);
+  const { get, writes } = api(store);
+  const r = await get(v1, '&tiles3d=1&variant=lite');
+  assert.equal(r.run, 'runs/svf1');
+  assert.ok(r.urls['c/h1.glb'].includes(`/${dir}/tiles3d-svf/files/${'a'.repeat(64)}.glb`));
+  assert.deepEqual(writes, [`${dir}/tiles3d-svf/signed.json`]);
+});
+
+test('tile list: an invalid session is refused and nothing is written', async () => {
+  const dir = cacheKey(v1);
+  const store = new Map([[`${dir}/xkt/manifest.json`, manifest], [`${dir}/tiles3d-svf/current.json`, tilesCurrent('runs/svf1')]]);
+  const { get, writes } = api(store, { user: false });
+  const r = await get(v1, '&tiles3d=1&variant=lite');
+  assert.equal(r.error, 'invalid session');
+  assert.deepEqual(writes, []);
 });
