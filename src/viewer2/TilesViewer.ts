@@ -412,7 +412,7 @@ export class TilesViewer {
   setTier(tier: DeviceTier): void {
     this.profile = PROFILES[tier];
     this.navLight = false;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio));
+    this.renderer.setPixelRatio(this.baseRatio());
     this.fit();
     if (this.tiles) this.applyProfile(this.tiles);
     this.needsUpdate = this.dirty = true;
@@ -421,7 +421,13 @@ export class TilesViewer {
   setQuality(quality: Quality): void {
     this.quality = quality;
     if (this.tiles) this.applyProfile(this.tiles);
+    this.applyNav(false); // 「가볍게」 draws at device pixel ratio 1
     this.needsUpdate = this.dirty = true;
+  }
+
+  /** The device pixel ratio drawn at rest: the tier's cap, and 1 at 「가볍게」. */
+  private baseRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio, this.quality === 'light' ? 1 : Infinity);
   }
 
   /**
@@ -549,7 +555,7 @@ export class TilesViewer {
 
   /** 움직이는 동안(light) 이 단계의 해상도로, 멈추면 원래 해상도로. 타일 상세도는 CSS 해상도 기준이라 바뀌지 않는다. */
   private applyNav(light: boolean): void {
-    const base = Math.min(window.devicePixelRatio || 1, this.profile.pixelRatio);
+    const base = this.baseRatio();
     const ratio = base * (light ? NAV_SCALE[this.navStep] : 1);
     if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) {
       this.renderer.setPixelRatio(ratio);
