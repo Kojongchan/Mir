@@ -7,6 +7,8 @@ import type { LabEngine, LabStats } from './LabEngine';
  * 보내기 실패(오프라인 등)는 버린다.
  */
 export function trackLabPerf(engine: LabEngine, projectId: string, run: string): () => void {
+  // 자동 점검(자동화 브라우저)은 실기기가 아니라 기록하지 않는다.
+  if (navigator.webdriver) return () => {};
   let sent = false, timer = 0;
   let last: LabStats | null = null;
   const look = (): LabStats | null => {
@@ -51,6 +53,7 @@ export function trackLabPerf(engine: LabEngine, projectId: string, run: string):
 
 /** WebGPU 를 쓸 수 없는 기기 기록(한 번) — 어떤 PC·브라우저가 안 되는지 모으려고. */
 export function reportNoWebgpu(projectId: string, reason: 'no-api' | 'no-adapter' | 'error', detail: string): void {
+  if (navigator.webdriver) return; // 자동 점검은 기록하지 않음
   const nav = navigator as Navigator & { deviceMemory?: number };
   void supabase.from('viewer_perf').insert({
     project_id: projectId || null, screen: 'lab', webgpu: reason, tier: 'lab',
