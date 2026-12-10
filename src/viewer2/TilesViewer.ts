@@ -7,13 +7,14 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import CameraControls from 'camera-controls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, MeshBasicMaterial, Object3D as SceneObject, PlaneGeometry } from 'three';
+import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace } from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ObjectStateTexture, createGhostMaterial, createPickMaterial, createSurfaceMaterial, createTerrainMaterial, type GhostMode } from './objectState';
 import { OutlinePass } from './outline';
 import { snapNear, type SnapResult } from './snap';
-import { PROFILES, detailOf, probeDevice, type DeviceProfile, type DeviceTier, type Quality } from './deviceProfile';
+import { PROFILES, detailOf, gpuLabel, probeDevice, type DeviceProfile, type DeviceTier, type Quality } from './deviceProfile';
 import { runOf, tileCachePlugin, type TileCacheStats } from './tileCache';
 import { nearestFiles, structureFiles, type NearbyFile } from './prefetch';
 import { PIVOT_REACH, ROOM_H, ROOM_REACH, ROOM_W, roomSize, unpackDepth, wheelStep } from './navigation';
@@ -88,6 +89,10 @@ export type ViewerStats = {
   /** Files fetched ahead around resting views (prefetch.ts) and their size. */
   prefetched: number; prefetchedMB: number;
   firstFrameMs: number | null; settledMs: number | null;
+  /** The graphics chip, the drawing size in device pixels and whether edges are smoothed (MSAA). */
+  gpu: string; drawWidth: number; drawHeight: number; msaa: boolean;
+  /** Frames drawn while the camera moved since the model opened, and their time (ms): the smoothness people feel. */
+  moveFrames: number; moveMs: number;
 };
 type TileStats = { downloading: number; parsing: number; loaded: number; failed: number };
 /** True from the first queued tile until every download/parse has finished (not in the library's typings). */
@@ -128,6 +133,8 @@ export class TilesViewer {
   private pickMaterial: ReturnType<typeof createPickMaterial> | null = null;
   /** 간섭 보기 반투명·투명: the blended pass over the picture (objectState.ts createGhostMaterial). */
   private ghostMaterial: ReturnType<typeof createGhostMaterial> | null = null;
+  /** warmShaders' terrain stand-in, held so its program stays compiled for the terrain tiles. */
+  private warmTerrain: Material | null = null;
   private readonly pickTarget = new WebGLRenderTarget(1, 1);
   private readonly clock = new Clock();
   private readonly resize: ResizeObserver;
@@ -139,6 +146,10 @@ export class TilesViewer {
   private frames = 0;
   private openedAt = 0;
   private firstFrameMs: number | null = null;
+  /** The graphics chip (performance line). */
+  private gpu = '';
+  /** Frames and time while the camera moved, since the model opened (stats: moveFrames, moveMs). */
+  private moved = { frames: 0, ms: 0 };
   private settledMs: number | null = null;
   private lastStats = 0;
   /** Path → signed URL of the open tileset (kept so renewed URLs apply to later requests), and back. */
@@ -252,6 +263,7 @@ export class TilesViewer {
       logarithmicDepthBuffer: bench?.depth !== 'standard', stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
     if (bench) (window as unknown as { __mirViewer?: TilesViewer }).__mirViewer = this;
     this.detectedTier = device.tier;
+    this.gpu = gpuLabel(this.renderer.getContext());
     this.samples = antialias ? 4 : 0;
     this.outline = new OutlinePass(this.samples);
     this.profile = PROFILES[tier ?? device.tier];
@@ -283,6 +295,43 @@ export class TilesViewer {
     this.raf = requestAnimationFrame(this.loop);
   }
 
+  /**
+   * Prepares the drawing programs while the first tiles download (12-10, office PCs with integrated graphics): each
+   * program is otherwise compiled the first time it is used — the first picture, the first move (빠른 이동 draws to the
+   * screen without the outline pass: another variant) and the first pick under the mouse — and on Windows a compile
+   * holds the page for a moment. Stand-in meshes carry the same attributes as the tiles (COLOR_0 is RGBA), so the
+   * programs made here are the ones the tiles use.
+   */
+  private warmShaders(): void {
+    const surface = this.surface, pick = this.pickMaterial;
+    if (!surface || !pick) return;
+    const geo = new StandInGeometry();
+    geo.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    geo.setAttribute('color', new Float32BufferAttribute(new Array(12).fill(1), 4));
+    geo.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    geo.setAttribute('_feature_id_0', new Float32BufferAttribute([0, 0, 0], 1));
+    const photo = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    photo.colorSpace = SRGBColorSpace;
+    photo.needsUpdate = true;
+    const terrain = createTerrainMaterial(photo);
+    const drawn = new Scene(), picked = new Scene();
+    for (const m of [surface.opaque, surface.transparent, terrain]) drawn.add(new Mesh(geo, m));
+    picked.add(new Mesh(geo, pick));
+    const r = this.renderer, before = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
+    try {
+      // Any render target (the outline pass's, the pick's) shares one variant; the screen is the other.
+      r.setRenderTarget(this.pickTarget);
+      jobs.push(r.compileAsync(drawn, this.camera, this.scene), r.compileAsync(picked, this.camera, this.scene));
+      r.setRenderTarget(null);
+      jobs.push(r.compileAsync(drawn, this.camera, this.scene));
+    } catch { /* an old browser: programs compile on first use, as before */ } finally { r.setRenderTarget(before); }
+    // The stand-in terrain material is kept with the tiles: a program no material uses is deleted, and the terrain
+    // tiles (each its own material) may arrive after these compiles finish.
+    this.warmTerrain?.dispose();
+    this.warmTerrain = terrain;
+    void Promise.allSettled(jobs).then(() => geo.dispose());
+  }
+
   /** Open a published tileset: `urls` maps its relative paths (tileset.json, c/*.glb, objects.bin) to signed URLs. */
   open(urls: Record<string, string>, objects: number): void {
     this.sectionClear(); // a section belongs to the model it was made on
@@ -291,9 +340,11 @@ export class TilesViewer {
     this.pathBySigned.clear();
     this.retry = { at: 0, delay: 2000 };
     this.state = new ObjectStateTexture(objects);
+    this.moved = { frames: 0, ms: 0 };
     this.surface = { opaque: createSurfaceMaterial(this.state, false), transparent: createSurfaceMaterial(this.state, true) };
     this.pickMaterial = createPickMaterial(this.state);
     this.ghostMaterial = createGhostMaterial(this.state);
+    this.warmShaders();
     const tiles = new TilesRenderer(`${BASE}tileset.json`);
     // Terrain photos are KTX2 (Basis): transcoded in workers to the GPU's compressed format. The plugin disposes
     // the loader with these tiles, so each opened tileset gets its own.
@@ -834,6 +885,8 @@ export class TilesViewer {
       navStep: this.fastNav ? this.navStep : 0, navScale: this.fastNav ? NAV_SCALE[this.navStep] : 1,
       firstFrameMs: this.firstFrameMs, settledMs: this.settledMs, cacheHits: this.tileCache?.hits ?? 0,
       prefetched: this.tileCache?.prefetched ?? 0, prefetchedMB: Math.round((this.tileCache?.prefetchedBytes ?? 0) / 1048576),
+      gpu: this.gpu, drawWidth: this.renderer.domElement.width, drawHeight: this.renderer.domElement.height, msaa: this.samples > 0,
+      moveFrames: this.moved.frames, moveMs: Math.round(this.moved.ms),
     };
   }
 
@@ -864,6 +917,7 @@ export class TilesViewer {
     this.surface?.opaque.dispose(); this.surface?.transparent.dispose(); this.pickMaterial?.dispose();
     this.state?.texture.dispose();
     this.surface = null; this.pickMaterial = null; this.ghostMaterial?.dispose(); this.ghostMaterial = null; this.state = null;
+    this.warmTerrain?.dispose(); this.warmTerrain = null;
   }
 
   private applyProfile(tiles: TilesRenderer) {
@@ -1806,7 +1860,10 @@ export class TilesViewer {
     this.raf = requestAnimationFrame(this.loop);
     const dt = this.clock.getDelta();
     const moved = this.walkState ? this.walkFrame(dt) : this.controls.update(dt);
-    if (moved) { this.dirty = true; this.needsUpdate = true; this.view++; this.moving = true; this.viewChanged = true; }
+    if (moved) {
+      this.dirty = true; this.needsUpdate = true; this.view++; this.moving = true; this.viewChanged = true;
+      if (dt < 1) { this.moved.frames++; this.moved.ms += dt * 1000; } // a stall over 1 s (tab hidden) is not a frame
+    }
     else if (this.moving) { this.moving = false; this.sampleWanted = this.roomWanted = true; } // at rest: sample what is under the mouse now
     if (moved && this.fastNav) {
       // 움직이는 동안의 프레임 간격으로 이 기기에 맞는 단계를 배운다(느리면 가볍게, 넉넉하면 되돌림).

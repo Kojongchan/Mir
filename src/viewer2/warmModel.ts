@@ -8,7 +8,7 @@
  */
 import { supabase } from '../lib/supabase';
 import { getProjectAcc, getProjectViewer } from '../lib/api';
-import { readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from './signedTiles';
+import { readSignedTiles, saveSignedTiles, shareSignedTiles, svfTilesChoice, type SignedTiles } from './signedTiles';
 import { runOf, tileCachePlugin } from './tileCache';
 import { firstFiles } from './prefetch';
 
@@ -45,13 +45,20 @@ async function warm(projectId: string): Promise<void> {
   const scope = `${data.session?.user.id ?? ''}|${tilesQuery}|${urn}`;
   let kept: SignedTiles | null = await readSignedTiles(scope);
   if (!kept || kept.expiresAt - Date.now() < 30 * 60_000) {
-    const r = await fetch(`/api/aps-convert?urn=${encodeURIComponent(urn)}&${tilesQuery}&project=${encodeURIComponent(acc.acc_project_id)}`,
-      { headers: { authorization: `Bearer ${token}` } });
-    if (!r.ok) return;
-    const tiles = await r.json() as { run?: string; builtAt?: string; urls?: Record<string, string>; expiresIn?: number; meta?: SignedTiles['meta'] };
-    if (!tiles.urls?.['tileset.json'] || !tiles.meta) return;
-    kept = { run: tiles.run, builtAt: tiles.builtAt, urls: tiles.urls, meta: tiles.meta, expiresAt: Date.now() + (tiles.expiresIn ?? 14400) * 1000 };
-    await saveSignedTiles(scope, kept);
+    const project = acc.acc_project_id;
+    // Shared with the 3D page: opened meanwhile, it waits for this answer instead of signing the list again.
+    kept = await shareSignedTiles(scope, (async () => {
+      const r = await fetch(`/api/aps-convert?urn=${encodeURIComponent(urn)}&${tilesQuery}&project=${encodeURIComponent(project)}`,
+        { headers: { authorization: `Bearer ${token}` } });
+      if (!r.ok) return null;
+      const tiles = await r.json() as { run?: string; builtAt?: string; urls?: Record<string, string>; expiresIn?: number; meta?: SignedTiles['meta'] };
+      if (!tiles.urls?.['tileset.json'] || !tiles.meta) return null;
+      const list: SignedTiles = { run: tiles.run, builtAt: tiles.builtAt, urls: tiles.urls, meta: tiles.meta,
+        expiresAt: Date.now() + (tiles.expiresIn ?? 14400) * 1000, fetchedAt: Date.now() };
+      await saveSignedTiles(scope, list);
+      return list;
+    })());
+    if (!kept) return;
   }
   const urls = kept.urls, run = runOf(urls['tileset.json']);
   if (!run) return;
