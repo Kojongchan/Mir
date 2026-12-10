@@ -18,8 +18,14 @@ export const DEFAULT_CONFIG = {
   // 두 배씩만 허용해 화면 거리도 두 배씩 고르게 바뀌게 한다.
   baseError: 0.01,
   maxError: 2000,             // 이보다 크면 더 줄이지 않는다(마지막 그룹)
-  prune: true,                // 오차보다 작은 떨어진 부품은 굵은 단계에서 뺀다(볼트 등)
+  prune: process.env.LAB_PRUNE !== '0',                // 오차보다 작은 떨어진 부품은 굵은 단계에서 뺀다(볼트 등)
   sloppyFallback: false,      // 막히면 격자 단순화(부재 경계를 섞을 수 있어 기본 끔)
+  // 열린 가장자리 고정: 부재가 타일 경계에서 잘린 자리(와 판 모양 부재의 테두리)는 타일마다 따로 줄이면 굵은 단계에서 양쪽 선이
+  // 어긋나 머리카락 틈이 생긴다(멀리서 사면에 흰 점선 — 가까이 가면 사라짐). 그 가장자리 꼭짓점을 움직이지 않게.
+  // (시험해 보니 굵은 단계가 3배로 무거워져 기본 끔 — 대신 아래 T자 이음 고치기로 틈을 막는다.)
+  lockBorder: process.env.LAB_LOCK_BORDER === '1',
+  // T자 이음 고치기(scripts/lab/tjunction.mjs): 이웃 면 긴 변 위의 꼭짓점에서 변을 나눠 이음을 한 몸으로(틈 없이 단순화).
+  tjunctions: process.env.LAB_TJ !== '0',
 };
 
 const BIG = 3.0e38;
@@ -179,7 +185,7 @@ function lockBoundary(locks, clusters, parts, remap, extraLock) {
 
 function simplifyGroup(merged, positions, locks, target, limit, cfg) {
   const { local, pos, lock, back } = compact(merged, positions, locks);
-  const flags = ['ErrorAbsolute', ...(cfg.prune ? ['Prune'] : [])];
+  const flags = ['ErrorAbsolute', ...(cfg.prune ? ['Prune'] : []), ...(cfg.lockBorder ? ['LockBorder'] : [])];
   let [out, error] = MeshoptSimplifier.simplifyWithAttributes(local, pos, 3, new Float32Array(0), 0, [], lock, target, limit, flags);
   let sloppy = false;
   if (cfg.sloppyFallback && out.length > target) {
