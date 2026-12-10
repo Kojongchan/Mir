@@ -25,13 +25,14 @@ import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
-import { readSignedTiles, saveSignedTiles, type SignedTiles } from '../viewer2/signedTiles';
+import { readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from '../viewer2/signedTiles';
 import { Sim45dDock } from '../components/sim45d/Sim45dDock';
 import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
 import { useSim45d } from '../components/sim45d/useSim45d';
 import { fourDState, phaseAt } from '../lib/sim45d/timeline';
 import { BillingExport } from '../components/sim45d/BillingExport';
 import type { ModelQtySource } from '../components/sim45d/ModelQty';
+import { keepQuantities } from '../lib/sim45d/modelQty';
 import { linkEntries, resolveLinks } from '../lib/sim45d/viewerLinks';
 
 const authHeaders = async () => {
@@ -50,6 +51,15 @@ const narrowScreen = () => window.matchMedia('(max-width: 900px)').matches;
 const QUALITY_KEY = 'mir.viewer2.quality';
 const storedQuality = (): Quality => {
   try { const q = localStorage.getItem(QUALITY_KEY); return q && q in QUALITIES ? (q as Quality) : 'standard'; } catch { return 'standard'; }
+};
+
+/**
+ * The device tier chosen in 보기 설정, remembered in this browser (auto when none): a fast development or test PC set to
+ * 「현장 PC」 sees and measures what the site PCs get (user 12-09: 개발 PC 가 아니라 현장 PC 기준).
+ */
+const TIER_KEY = 'mir.viewer2.tier';
+const storedTier = (): DeviceTier | 'auto' => {
+  try { const t = localStorage.getItem(TIER_KEY); return t === 'high' || t === 'pc' || t === 'mobile' ? t : 'auto'; } catch { return 'auto'; }
 };
 
 /** Outlines between objects (on unless turned off) and the colour mode, remembered in this browser. */
@@ -85,6 +95,19 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has
  * tiles), without the test notes; `onUnavailable` when there is nothing to show here.
  */
+/**
+ * 정밀(svf) 화면의 타일: 기본은 가벼운 타일(tiles3d-lite — 형상 그대로 삼각형만 줄임, 없는 모델은 서버가 지금 타일로 대신).
+ * 비교용으로 주소 ?tiles=svf 면 이 브라우저는 지금 타일을 계속 보고, ?tiles=lite 면 기본으로 돌아간다.
+ */
+function svfTiles(): 'lite' | 'svf' {
+  try {
+    const q = new URLSearchParams(window.location.search).get('tiles');
+    if (q === 'svf') localStorage.setItem('mir.viewer2.tiles', 'svf');
+    else if (q === 'lite') localStorage.removeItem('mir.viewer2.tiles');
+  } catch { /* storage off */ }
+  return svfTilesChoice();
+}
+
 export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable, sim = false }: {
   variant?: 'svf'; project?: boolean;
   /** 공정·공사비(4D/5D) 화면: 단계 시트 + 하단 도크(공정표·차트·5D 내역·물량·연결). 이 화면의 상태는 이 화면 안에만 있다. */
@@ -94,7 +117,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   onUnavailable?: (why: ViewerUnavailable) => void;
 } = {}) {
   const { projectId = '' } = useParams();
-  const tilesQuery = variant ? `tiles3d=1&variant=${variant}` : 'tiles3d=1';
+  const [tilesVariant] = useState(() => (variant === 'svf' ? svfTiles() : variant));
+  const tilesQuery = tilesVariant ? `tiles3d=1&variant=${tilesVariant}` : 'tiles3d=1';
   const tilesName = project ? '자체 엔진용 타일' : variant ? '3차 화면용(SVF 정밀) 타일' : '2차 화면용 타일';
   const { canEdit, canManage } = useProjectRole(projectId);
   const { profile } = useAuth();
@@ -119,6 +143,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const renewAt = useRef<{ urn: string; at: number } | null>(null);
   const index = useModelIndex();
   const tree = index.tree;
+  // 중복 파일(같은 이름의 .rvt·.nwc 가 함께 붙은 통합모델): .rvt 쪽은 트리(ModelTree)에서 빠지고, 화면에서 늘 숨기며,
+  // 외부 ID(이슈·간섭 위치)·4D 연결·물량은 보이는 쪽(.nwc)만 쓴다.
+  const excludedIds = useMemo(() => tree?.excludedIds() ?? [], [tree]);
+  const findExternalKept = useCallback((ids: string[]) => index.findExternal(ids, id => !tree?.isExcluded(id)), [index, tree]);
+  const searchValuesKept = useCallback(async (query: string, onProgress: (done: number, total: number) => void) =>
+    (await index.searchValues(query, onProgress)).filter(id => !tree?.isExcluded(id)), [index, tree]);
+  useEffect(() => {
+    if (tree?.excludedFiles.length) setStatus(`중복으로 붙은 파일 ${tree.excludedFiles.length}개(${tree.excludedFiles.join(', ')})는 같은 이름의 .nwc 를 쓰고 화면·목록에서 뺐습니다.`);
+  }, [tree]);
+  // 성능 진단(localStorage mir.viewer2.bench 가 있을 때만): 모델 트리를 window.__mirTree 로(객체 이름 확인용).
+  useEffect(() => {
+    try { if (tree && localStorage.getItem('mir.viewer2.bench')) (window as unknown as { __mirTree?: unknown }).__mirTree = tree; } catch { /* private mode */ }
+  }, [tree]);
   // 공정·공사비(4D/5D) 메뉴: 같은 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md
   const sim45 = useSim45d(projectId, !!sim);
   const [initError, setInitError] = useState('');
@@ -140,7 +177,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [job, setJob] = useState<{ since: string; note: string } | null>(null);
   const [terrainOn, setTerrainOn] = useState(true);
   const [capturing, setCapturing] = useState(false);
-  const [tier, setTier] = useState<DeviceTier | 'auto'>('auto');
+  const [tier, setTier] = useState<DeviceTier | 'auto'>(storedTier);
   const [quality, setQuality] = useState<Quality>(storedQuality);
   const [outlines, setOutlines] = useState(storedOutlines);
   // Walk mode (3차): on with its speed, gravity and collision, or null; `placing`: waiting for the click on where to start.
@@ -251,7 +288,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   useEffect(() => {
     if (!canvasRef.current) return;
     let viewer: TilesViewer;
-    try { viewer = new TilesViewer(canvasRef.current); }
+    const chosenTier = storedTier();
+    try { viewer = new TilesViewer(canvasRef.current, chosenTier === 'auto' ? undefined : chosenTier); }
     catch (e) { setInitError(errMessage(e)); return; }
     viewer.setQuality(storedQuality());
     viewer.setOutlines(storedOutlines());
@@ -294,7 +332,12 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!codes.length) { simSetLinks(null); return; }
     let alive = true;
     lookupValues(linkEntries(simSaved, codes))
-      .then(found => { if (alive) simSetLinks(resolveLinks(simSaved, codes, found)); })
+      .then(found => {
+        if (!alive) return;
+        // 중복 파일(.rvt) 쪽 객체는 빼고(같은 부재가 두 번 칠해지거나 물량이 두 번 잡히지 않게)
+        const kept = tree.excludedCount ? Object.fromEntries(Object.entries(found).map(([k, ids]) => [k, ids.filter(id => !tree.isExcluded(id))])) : found;
+        simSetLinks(resolveLinks(simSaved, codes, kept));
+      })
       .catch(e => { if (alive) setStatus(`4D 연결 객체를 찾지 못했습니다: ${errMessage(e)}`); });
     return () => { alive = false; };
   }, [sim, tree, simActs, simSaved, lookupValues, simSetLinks]);
@@ -310,8 +353,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const hidden = useMemo(() => {
     const out = expand(hiddenNodes);
     if (fourD) for (const id of fourD.hidden) out.push(id);
+    for (const id of excludedIds) out.push(id);
     return out;
-  }, [hiddenNodes, expand, fourD]);
+  }, [hiddenNodes, expand, fourD, excludedIds]);
   useEffect(() => { viewerRef.current?.setStates(selected, highlighted, hidden); }, [selected, highlighted, hidden]);
   // Colour mode → per-object paint under the states (again for each opened model: its tree arrives after the tiles).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
@@ -394,14 +438,17 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [activitiesOf, simActsByCode, monthBounds]);
   const qtySource = useMemo<ModelQtySource>(() => ({
     modelKey: qtyKey,
-    load: onProgress => loadQuantities(onProgress),
+    load: async onProgress => {
+      const q = await loadQuantities(onProgress);
+      return q && tree?.excludedCount ? keepQuantities(q, id => !tree.isExcluded(id)) : q;
+    },
     selection: selected,
     onSelect: ids => { setSelection(ids); if (ids.length) { setRevealDb(ids[ids.length - 1]); void zoomTo(ids); } },
     phaseOf: activitiesOf.size ? phaseOf : undefined,
     inMonth: activitiesOf.size ? inMonth : undefined,
     dayLabel: new Date(simTime).toLocaleDateString('ko-KR'),
     monthLabel: monthBounds.label,
-  }), [qtyKey, loadQuantities, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
+  }), [qtyKey, loadQuantities, tree, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
   const [billingOpen, setBillingOpen] = useState(false);
 
   // Click (not drag) selects the object under the pointer — or, choosing where a walk starts, puts the person there;
@@ -694,7 +741,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     const missingIds = wantedIds.filter(x => !anchors.has(x));
     if (!missingIds.length) return;
     let cancelled = false;
-    void index.findExternal(missingIds).then(found => {
+    void findExternalKept(missingIds).then(found => {
       if (cancelled || !found.size) return;
       setAnchors(prev => { const next = new Map(prev); for (const [x, id] of found) next.set(x, id); return next; });
     }).catch(() => {});
@@ -1061,6 +1108,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                   setTier(value);
                   const viewer = viewerRef.current;
                   viewer?.setTier(value === 'auto' ? viewer.detectedTier : value);
+                  try { if (value === 'auto') localStorage.removeItem(TIER_KEY); else localStorage.setItem(TIER_KEY, value); } catch { /* private mode */ }
                 }}>
                   <option value="auto">자동{stats ? ` (${PROFILES[stats.tier].label})` : ''}</option>
                   <option value="high">{PROFILES.high.label}</option>
@@ -1218,7 +1266,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <button type="button" className="ic-only" onClick={() => setPropsOpen(false)} aria-label="속성 닫기">✕</button>
               </div>
               <PropertyPanel tree={tree} selected={selection.length === 1 ? selection[0] : null} selection={selection}
-                loadProps={index.loadProps} searchValues={index.searchValues}
+                loadProps={index.loadProps} searchValues={searchValuesKept}
                 onSelect={(id, zoom, additive) => { setRevealDb(id); selectNode(id, zoom, !!additive); }} onSelectMany={selectMany}
                 onZoom={ids => void zoomTo(ids)} onHighlight={setHighlightIds} />
             </aside>
@@ -1259,7 +1307,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {markupImage && <MirMarkupEditor image={markupImage} fileName={`${(modelName || '3D').replace(/\.[^.]+$/, '')}_마크업.png`} onClose={() => setMarkupImage(null)} />}
           {project && clashOpen && tree && (
             <MirClashPanel tree={tree} projectId={projectId} canEdit={canEdit} focus={clashFocus} urls={() => urlsRef.current} boxes={loadBoxes}
-              externalOf={index.externalOf} findExternal={index.findExternal} onShow={showClash} snapshot={snapshotUrl}
+              externalOf={index.externalOf} findExternal={findExternalKept} onShow={showClash} snapshot={snapshotUrl}
               view={clashView ? clashView.mode : null}
               onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, mode }))}
               capture={captureClash} fileOf={fileOf}

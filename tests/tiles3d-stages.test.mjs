@@ -90,11 +90,14 @@ const untimed = s => JSON.parse(JSON.stringify(s, (k, v) => (k === 'seconds' || 
 /** And without what was kept from earlier builds. */
 const built = s => untimed({ ...s, incremental: undefined });
 
-for (const svf of [true, false]) {
-  test(`${svf ? 'svf=1' : 'plain'}: plan + 3 parts + finalize publish exactly what one process does`, { timeout: 240_000 }, async () => {
+// lite: the lightened tileset (out=lite, scripts/exact-reduce.mjs) — the same stages, published apart under tiles3d-lite/.
+for (const variant of ['svf', 'plain', 'lite']) {
+  const svf = variant !== 'plain', options = { svf: 'svf=1', plain: '', lite: 'svf=1,out=lite' }[variant];
+  const label = { svf: 'svf=1', plain: 'plain', lite: 'svf=1,out=lite' }[variant], folderOf = { svf: 'tiles3d-svf', plain: 'tiles3d', lite: 'tiles3d-lite' }[variant];
+  test(`${label}: plan + 3 parts + finalize publish exactly what one process does`, { timeout: 240_000 }, async () => {
     const one = tmp(), split = tmp();
     makeSite(one); makeSite(split);
-    const mode = svf ? { DIAG_OPTIONS: 'svf=1' } : {};
+    const mode = options ? { DIAG_OPTIONS: options } : {};
     await build(one, path.join(one, 'work'), { ...mode, TILES3D_STAGE: 'all' });
     const work = path.join(split, 'work');
     await build(split, work, { ...mode, TILES3D_STAGE: 'plan', TILES3D_PARTS: '3', TILES3D_CHUNK: '2' });
@@ -104,7 +107,7 @@ for (const svf of [true, false]) {
     for (const k of [0, 1, 2]) await build(split, work, { ...mode, TILES3D_STAGE: 'leaves', TILES3D_PART: String(k) });
     await build(split, work, { ...mode, TILES3D_STAGE: 'finalize' });
 
-    const folder = svf ? 'tiles3d-svf' : 'tiles3d';
+    const folder = folderOf;
     const a = published(one, folder, path.join(one, 'work', 'records')), b = published(split, folder, path.join(work, 'records'));
     assert.deepEqual([...b.files.keys()].sort(), [...a.files.keys()].sort());
     for (const [name, bytes] of a.files) assert.ok(bytes.equals(b.files.get(name)), `${name} differs`);
@@ -112,9 +115,13 @@ for (const svf of [true, false]) {
     assert.deepEqual(untimed(b.current.stats), untimed(a.current.stats));
     assert.ok(a.files.has('c/f6.glb') && a.files.has('c/d0.glb') && a.files.has('tileset.json') && a.files.has('objects.bin'));
     // A third build over the split one (no records: every tile built again), compared with it before it replaces it.
-    const { stdout } = await build(split, path.join(split, 'work2'), { DIAG_OPTIONS: svf ? 'svf=1,compare=1' : 'compare=1', TILES3D_STAGE: 'all' });
+    const { stdout } = await build(split, path.join(split, 'work2'), { DIAG_OPTIONS: options ? `${options},compare=1` : 'compare=1', TILES3D_STAGE: 'all' });
     assert.match(stdout, new RegExp(`Compare with runs/[\\w-]+: ${a.files.size} same, 0 different, 0 gone, 0 new`));
     assert.match(stdout, /Plan: runs\/[\w-]+; 0 of 7 tiles kept from their records, 7 to build/);
+    if (variant === 'lite') {
+      const x = a.current.stats.exact;
+      assert.ok(x.pieces > 0 && x.after <= x.triangles, `pieces of the original level taken (${JSON.stringify(x)})`);
+    } else assert.equal(a.current.stats.exact.pieces, 0, 'only the lite tileset is lightened');
     if (svf) {
       const s = a.current.stats;
       assert.equal(s.svf.firstPass.missing, 1, 'the lost fragment was found');
@@ -124,10 +131,10 @@ for (const svf of [true, false]) {
     }
   });
 
-  test(`${svf ? 'svf=1' : 'plain'}: a build keeps the unchanged tiles' records and publishes what a fresh build does`, { timeout: 240_000 }, async () => {
+  test(`${label}: a build keeps the unchanged tiles' records and publishes what a fresh build does`, { timeout: 240_000 }, async () => {
     const site = tmp(), fresh = tmp(), records = path.join(site, 'records');
     makeSite(site);
-    const mode = svf ? { DIAG_OPTIONS: 'svf=1' } : {}, folder = svf ? 'tiles3d-svf' : 'tiles3d';
+    const mode = options ? { DIAG_OPTIONS: options } : {}, folder = folderOf;
     await build(site, path.join(site, 'w1'), { ...mode, TILES3D_STAGE: 'all', TILES3D_RECORDS: records });
     const first = published(site, folder, records);
     assert.equal(recs(records).length, svf ? 8 : 7, 'a record per tile (and the rebuild)');
@@ -169,7 +176,7 @@ for (const svf of [true, false]) {
     // the build times; the next build keeps every tile.
     makeSite(site);
     fs.rmSync(path.join(records, 'costs.json'));
-    const stopped = await build(site, path.join(site, 'w5'), { ...mode, DIAG_OPTIONS: `${svf ? 'svf=1,' : ''}compare=strict`, TILES3D_STAGE: 'all', TILES3D_RECORDS: records })
+    const stopped = await build(site, path.join(site, 'w5'), { ...mode, DIAG_OPTIONS: `${options ? `${options},` : ''}compare=strict`, TILES3D_STAGE: 'all', TILES3D_RECORDS: records })
       .then(() => null, e => e);
     assert.ok(stopped && /compare=strict: this run differs/.test(stopped.stderr), 'the strict comparison stops it');
     assert.equal(JSON.parse(fs.readFileSync(path.join(records, 'costs.json'), 'utf8')).seconds.length, 7);

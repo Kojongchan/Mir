@@ -11,6 +11,7 @@ import { TopUserMenu } from '../components/TopUserMenu';
 import { UiIcon } from '../components/icons/UiIcon';
 import { RouteFallback } from '../components/RouteFallback';
 import { getProject, type Project } from '../lib/api';
+import { warmProjectModel } from '../viewer2/warmModel';
 
 const RAIL_KEY = 'mir.sidebar.collapsed';
 
@@ -45,6 +46,8 @@ export function ProjectShell() {
 
   useEffect(() => {
     getProject(projectId).then(setProject);
+    // 통합모델을 미리 준비(코드·타일 목록·첫 타일) — 처음 열 때도 다시 열 때처럼 빠르게(viewer2/warmModel.ts).
+    warmProjectModel(projectId);
   }, [projectId]);
 
   const toggleRail = () => {

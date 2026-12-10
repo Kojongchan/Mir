@@ -12,6 +12,10 @@
 //                (exact coordinates; the XKT grid is 2–20 cm, scripts/svf-precise.mjs) and publishes under
 //                <prefix>/tiles3d-svf/ instead (the third viewer's trial; the second viewer's tileset is untouched).
 //                Needs APS_CLIENT_ID / APS_CLIENT_SECRET (and URN, else the model's claim)
+//   lite       : DIAG_OPTIONS "out=lite" (with svf=1): the lightened tileset under <prefix>/tiles3d-lite/ — objects of a model
+//                attached twice (.rvt beside its .nwc, scripts/duplicate-files.mjs) left out, and each piece of the original
+//                level with fewer triangles where the result stays within 0.75 mm both ways (scripts/exact-reduce.mjs);
+//                tiles3d-svf/ stays as published (docs/3D엔진_진단.md 6)
 //   output     : tile files by content, <prefix>/tiles3d/files/<SHA-256>.glb (one copy, whichever build or tile wrote
 //                it); the run's tileset.json and objects.bin in <prefix>/tiles3d/runs/<id>/; then
 //                <prefix>/tiles3d/current.json (v2: the run's files and their hashes — c/<name>.glb is files/<hash>.glb)
@@ -38,6 +42,8 @@ import { decodeXkt, xktEntityBoxes } from './tile-lod-merge.mjs';
 import { packMeshes, meshColour, mergeGroups, simplifyGroup, encodeGlb, boxVolume, groupSpatially, triangles, packTerrain, simplifyTerrain,
   encodeTerrainGlb, weldGroup } from './tiles3d.mjs';
 import { nearOther } from './clearance.mjs';
+import { reduceExact, withoutObjects } from './exact-reduce.mjs';
+import { duplicateFileObjects } from './duplicate-files.mjs';
 import { SKIN_REACH, applySkins, containedSkins } from './skins.mjs';
 import { cacheKey } from './cache-key.mjs';
 
@@ -129,7 +135,10 @@ catch (e) {
   prefix = alias.prefix; urn ||= alias.urn ?? '';
 }
 const svfMode = env.TILES3D_SVF === '1' || /(?:^|,)\s*svf=1\b/.test(env.DIAG_OPTIONS || '');
-const OUT = svfMode ? 'tiles3d-svf' : 'tiles3d'; // published tileset folder under the model
+// out=lite (svf only): the lightened tileset (same shape, fewer triangles; docs/3D엔진_진단.md 6) published apart under
+// tiles3d-lite/, so the published tiles3d-svf/ stays as it is until the viewer is switched.
+const lite = svfMode && /(?:^|,)\s*out=lite\b/.test(env.DIAG_OPTIONS || '');
+const OUT = svfMode ? (lite ? 'tiles3d-lite' : 'tiles3d-svf') : 'tiles3d'; // published tileset folder under the model
 const manifest = await getJson(`${prefix}/xkt/manifest.json`);
 const tiles = manifest?.tiles, base = manifest?.base;
 if (!Array.isArray(tiles) || !tiles.length) throw new Error('Not a tiled model');
@@ -146,6 +155,9 @@ if (typeof pointer?.alias === 'string') {
   }
 }
 console.log(`Model ${prefix}: ${tiles.length} tiles, ${objectCount - 1} objects, fragment table for ${aliasOf.size} tiles`);
+// lite: objects of a model attached twice (.rvt beside its .nwc) are left out, as the viewer leaves them out of its tree.
+const duplicates = lite && pointer ? duplicateFileObjects(await getJson(`${prefix}/meta/${pointer.gen}/tree.json`)) : { files: [], ids: new Set() };
+if (duplicates.files.length) console.log(`Left out (attached twice): ${duplicates.files.join(', ')} — ${duplicates.ids.size} objects`);
 const dbIdsFor = (i, ids) => {
   const table = aliasOf.get(i);
   return ids.map(id => (/^\d+$/.test(id) ? Number(id) : Number(table?.get(Number(/^entity-(\d+)$/.exec(id)?.[1])) ?? 0)));
@@ -171,6 +183,7 @@ const originalOf = i => (!region || region.has(i)) && /^[\w.-]+\.xkt$/.test(tile
 
 // Per-tile statistics (summed over the tiles at finalize).
 const leafStats = () => ({ far: { files: 0, triangles: 0, bytes: 0 }, detail: { files: 0, triangles: 0, bytes: 0, vertices: 0, weldedVertices: 0 },
+  exact: { pieces: 0, triangles: 0, after: 0, simplified: 0, tubes: 0, refused: 0, seconds: 0 },
   mid: Object.fromEntries(MID_ERRORS.map(e => [e, { files: 0, triangles: 0, bytes: 0, skipped: 0, lockedVertices: 0 }])),
   skins: { tiles: 0, pushed: 0, shared: 0, pairs: 0, partnerTriangles: 0, seconds: 0, partnerSeconds: 0 } });
 /** Grow `boxes` (object id → [min x, y, z, max x, y, z]) by a group's vertices. */
@@ -226,7 +239,8 @@ async function load(i, key, precise = false, fix = null) {
   if (!decoded?.meshes.length) return null;
   const dbIds = dbIdsFor(i, decoded.ids);
   const meshes = precise && svf ? await svf.refine(i, xkt, decoded.meshes, dbIds, fix) : decoded.meshes; // may correct and extend dbIds
-  return packMeshes(meshes, e => dbIds[e]);
+  const groups = packMeshes(meshes, e => dbIds[e], { frag: lite && precise });
+  return { opaque: withoutObjects(groups.opaque, duplicates.ids), transparent: withoutObjects(groups.transparent, duplicates.ids) };
 }
 /**
  * Write packed groups as c/<name>.glb (counted in `kind`, a statistics key or entry of the tile's); returns { bounds,
@@ -510,6 +524,17 @@ async function buildOriginal(i, fix, tile) {
   const groups = { opaque: weldGroup(original.opaque), transparent: weldGroup(original.transparent) };
   sink.detail.vertices += (original.opaque?.ids.length ?? 0) + (original.transparent?.ids.length ?? 0);
   sink.detail.weldedVertices += (groups.opaque?.ids.length ?? 0) + (groups.transparent?.ids.length ?? 0);
+  // lite: each piece with fewer triangles where the result stays within 0.75 mm of it both ways (scripts/exact-reduce.mjs);
+  // vertices, colours and object ids are the original's.
+  if (lite) {
+    const started = Date.now();
+    for (const kind of ['opaque', 'transparent']) {
+      const r = await reduceExact(groups[kind]);
+      groups[kind] = r.group;
+      for (const [k, v] of Object.entries(r.stats)) sink.exact[k] += v;
+    }
+    sink.exact.seconds += (Date.now() - started) / 1000;
+  }
   // Faces on the skin of an object holding them are drawn behind it (scripts/skins.mjs); faces on a skin shared with
   // another object (either side) stay in place in the copies, as near ones do below.
   let shared = null;
@@ -639,10 +664,12 @@ const leafCode = () => codeFingerprint(fileURLToPath(import.meta.url), { marker:
 function fingerprint(i, { code, etags, svfId, origin }) {
   const t = tiles[i];
   return sha256(JSON.stringify({ code, out: OUT, svf: svfMode ? { id: svfId, origin } : null, objects: objectCount, tile: i, aabb: t.aabb ?? null,
+    left: duplicatesKey,
     original: originalOf(i) ? { n: t.n, etag: etags.get(t.n) ?? null } : null,
     far: validFar(t) ? { n: t.far.n, policy: t.far.policy, etag: etags.get(t.far.n) ?? null } : null,
     alias: [...(aliasOf.get(i) ?? [])] }));
 }
+const duplicatesKey = duplicates.ids.size ? sha256([...duplicates.ids].sort((a, b) => a - b).join(',')) : null;
 /** A rebuild's record key: the tile's fingerprint and the fix (with the colours its added fragments take). */
 const fixKey = (fp, fix) => sha256(JSON.stringify({ fp, exclude: [...fix.exclude].sort((a, b) => a - b), extras: fix.extras, colours: svf.coloursFor(fix.extras) }));
 
@@ -742,7 +769,7 @@ async function leavesStage(plan, part) {
   const list = plan.parts[part], total = leafStats();
   let next = 0, done = 0, files = 0;
   const progress = () => {
-    if (++done % 25 === 0 || done === list.length) console.log(`Leaves ${done}/${list.length} · far ${MB(total.far.bytes)} MB · ${MID_ERRORS.map(e => `${e} m ${MB(total.mid[e].bytes)} MB`).join(' · ')} · detail ${MB(total.detail.bytes)} MB · uploaded ${uploads.files} files, ${MB(uploads.bytes)} MB${svf ? (t => ` · SVF ${t.replaced}/${t.entities} entities (${t.relabelled} owners corrected), ${t.downloadedMB} MB in ${t.downloadSeconds} s`)(svf.totals()) : ''}${svf ? ` · skins ${total.skins.pushed} pushed, ${Math.round(total.skins.seconds)} s (partners ${Math.round(total.skins.partnerSeconds)} s)` : ''}`);
+    if (++done % 25 === 0 || done === list.length) console.log(`Leaves ${done}/${list.length} · far ${MB(total.far.bytes)} MB · ${MID_ERRORS.map(e => `${e} m ${MB(total.mid[e].bytes)} MB`).join(' · ')} · detail ${MB(total.detail.bytes)} MB · uploaded ${uploads.files} files, ${MB(uploads.bytes)} MB${svf ? (t => ` · SVF ${t.replaced}/${t.entities} entities (${t.relabelled} owners corrected), ${t.downloadedMB} MB in ${t.downloadSeconds} s`)(svf.totals()) : ''}${svf ? ` · skins ${total.skins.pushed} pushed, ${Math.round(total.skins.seconds)} s (partners ${Math.round(total.skins.partnerSeconds)} s)` : ''}${lite ? ` · lightened ${total.exact.after}/${total.exact.triangles} triangles (${total.exact.tubes} tubes, ${total.exact.simplified} simplified, ${total.exact.refused} refused, ${Math.round(total.exact.seconds)} s)` : ''}`);
   };
   // The SVF packs this part's tiles read (their entities' fragments and the skins' partners: fragments within a metre
   // of a tile's box), fetched ahead in tile order while the tiles are built.
@@ -830,7 +857,7 @@ async function finalizeRecords(plan, parts, used, costs) {
     const r = take(plan.fps[i]);
     if (r.tile !== i) throw new Error(`Record ${r.key} is tile ${r.tile}'s, not ${i}'s`);
     if (!built.has(i)) r.stats.skins.seconds = r.stats.skins.partnerSeconds = 0; // kept: no time spent on it now
-    for (const key of ['far', 'detail', 'mid', 'skins']) add(stats[key], r.stats[key]);
+    for (const key of ['far', 'detail', 'exact', 'mid', 'skins']) if (r.stats[key]) add(stats[key], r.stats[key]);
     for (const [rel, w] of r.files) files.set(rel, w);
     growBoxes(r.boxes);
     if (r.leaf) leaves.push(r.leaf);
@@ -875,7 +902,7 @@ async function finalizeRecords(plan, parts, used, costs) {
       missing: await svf.measure(plan2.missing), twice: await svf.measure([...plan2.twice.keys()]) };
     console.log('SVF', JSON.stringify(stats.svf));
   }
-  console.log('Leaves', JSON.stringify({ far: stats.far, mid: stats.mid, detail: stats.detail, skins: stats.skins, incremental: stats.incremental }));
+  console.log('Leaves', JSON.stringify({ far: stats.far, mid: stats.mid, detail: stats.detail, exact: stats.exact, skins: stats.skins, incremental: stats.incremental }));
 
   // Coarser levels: merge each group of ≤8 children and simplify with a larger absolute error.
   let parentId = 0;

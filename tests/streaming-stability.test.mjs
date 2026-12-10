@@ -100,6 +100,7 @@ function api({ enabled = false, cache = false, withBranch = false } = {}) {
   };
   const handler = compile('api/aps-convert.ts', name => {
     if (name === 'aws4fetch') return { AwsClient };
+    if (name === './_presign') return { presigner: async () => async url => url }; // signed as the stub above: unchanged
     if (name === '@supabase/supabase-js') return { createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: 'tester' } } }) } }) };
     throw new Error(name);
   }, { ...env, ENABLE_MODEL_CONVERSION: enabled ? 'true' : '', GH_REPO: 'test/repo', GH_TOKEN: 'test', GH_REF: withBranch ? 'test-branch' : '' },

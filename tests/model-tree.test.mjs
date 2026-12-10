@@ -59,3 +59,25 @@ test('showing only one object of a file with 300 k objects does not overflow the
   assert.equal(hidden.length, n - 3); // every sibling of 5 under the one file
   assert.ok(!hidden.includes(5) && !hidden.includes(1));
 });
+
+// 1 Model.nwd ─ 2 전철주.rvt ─ 5 선 ─ 6 형상
+//            ├ 3 전철주.nwc ─ 7 선
+//            └ 4 교량.rvt(짝 없음) ─ 8 교각
+test('a .rvt beside a .nwc of the same name is excluded; a lone .rvt is kept', () => {
+  const dup = { v: 1, n: 9, parent: [0, 0, 1, 1, 1, 2, 5, 3, 4],
+    name: ['', 'Model.nwd', '연제교 전철주.rvt', '연제교 전철주.NWC', '교량.rvt', '선', '형상', '선', '교각'], type: new Array(9).fill(0), types: [''] };
+  const tree = new ModelTree(dup);
+  assert.deepEqual(tree.excludedFiles, ['연제교 전철주.rvt']);
+  assert.equal(tree.excludedCount, 3);
+  assert.deepEqual(tree.excludedIds(), [2, 5, 6]);
+  assert.ok(tree.isExcluded(6) && !tree.isExcluded(7) && !tree.isExcluded(8));
+  assert.deepEqual(Array.from(tree.children(1)), [3, 4]);
+  assert.deepEqual(tree.search('선').ids, [7]);
+});
+
+test('a tree without duplicate files excludes nothing', () => {
+  const tree = new ModelTree(data);
+  assert.equal(tree.excludedCount, 0);
+  assert.deepEqual(tree.excludedIds(), []);
+  assert.deepEqual(tree.excludedFiles, []);
+});

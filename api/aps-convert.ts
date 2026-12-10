@@ -17,6 +17,7 @@
 // =====================================================================
 import { createClient } from '@supabase/supabase-js';
 import { AwsClient } from 'aws4fetch';
+import { presigner } from './_presign';
 
 export const config = { runtime: 'edge' };
 
@@ -101,20 +102,27 @@ async function r2PutJson(key: string, value: unknown, onlyIfAbsent = false): Pro
  * an alias; any other version/file sharing the legacy key is treated as uncached under its own key.
  * Nothing is copied or deleted.
  */
-async function resolveCacheDir(urn: string): Promise<string> {
+async function resolveCacheDir(urn: string): Promise<string>;
+async function resolveCacheDir(urn: string, readOnly: true): Promise<string | null>;
+/** `readOnly`: null where finding it would write (the first claim of a legacy folder) — answered after the session check. */
+async function resolveCacheDir(urn: string, readOnly = false): Promise<string | null> {
   const key = await cacheKey(urn);
-  // 세 확인을 함께(차례로 하면 R2 왕복 세 번).
-  if ((await Promise.all([r2Head(`${key}/xkt/manifest.json`), r2Head(`${key}/model.glb`), r2Head(`${key}/error.json`)])).some(Boolean)) return key;
+  // 세 확인과 별칭 읽기를 함께(차례로 하면 R2 왕복 네 번).
+  const [found, aliasText] = await Promise.all([
+    Promise.all([r2Head(`${key}/xkt/manifest.json`), r2Head(`${key}/model.glb`), r2Head(`${key}/error.json`)]).then(r => r.some(Boolean)),
+    r2GetText(`${key}/alias.json`),
+  ]);
+  if (found) return key;
   const owns = (text: string | null) => {
     try { return text ? (JSON.parse(text) as { urn?: string }).urn === urn : false; } catch { return false; }
   };
   const legacy = legacyCacheKey(urn);
   if (!/^[A-Za-z0-9]{1,40}$/.test(legacy)) return key;
-  const aliasText = await r2GetText(`${key}/alias.json`);
   // A legacy claim ({ urn, prefix: legacy }) or the same file uploaded elsewhere ({ urn, prefix: <that model>, sameFile }).
   if (owns(aliasText)) return aliasPrefix(aliasText) ?? legacy;
   if (!(await r2Head(`${legacy}/xkt/manifest.json`) || await r2Head(`${legacy}/model.glb`))) return key;
   let claimText = await r2GetText(`${legacy}/claim.json`);
+  if (readOnly) return null; // taking it writes claim.json and alias.json: after the session check
   if (!claimText) {
     await r2PutJson(`${legacy}/claim.json`, { urn, claimedAt: new Date().toISOString() }, true);
     claimText = await r2GetText(`${legacy}/claim.json`);
@@ -346,6 +354,29 @@ async function dispatchConvert(
   return { ok: res.ok, status: res.status, body };
 }
 
+/** Tileset folders to look in, first found wins (variant=lite falls back to the svf one); null for an unknown variant. */
+function tileFolders(variant: string | null): string[] | null {
+  if (variant === 'lite') return ['tiles3d-lite', 'tiles3d-svf'];
+  if (variant === 'svf') return ['tiles3d-svf'];
+  return variant === null ? ['tiles3d'] : null;
+}
+/**
+ * Everything the tile list answer reads, in one round of R2 requests: the model folder, then for each tileset folder
+ * its current.json and kept signed list, and the model index pointer. `readOnly`: nothing written (before the session
+ * check) — null where finding the folder would write.
+ */
+async function readTileLists(urn: string, folders: string[] | null, readOnly = true) {
+  if (!folders) return null;
+  const dir = readOnly ? await resolveCacheDir(urn, true) : await resolveCacheDir(urn);
+  if (!dir) return null;
+  const [texts, pointer] = await Promise.all([
+    Promise.all(folders.map(f => Promise.all([r2GetText(`${dir}/${f}/current.json`), r2GetText(`${dir}/${f}/signed.json`)]))),
+    readMetaPointer(dir),
+  ]);
+  const at = texts.findIndex(([current]) => current);
+  return { dir, folder: folders[Math.max(0, at)], text: at >= 0 ? texts[at][0] : null, keptText: at >= 0 ? texts[at][1] : null, pointer };
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (!SUPABASE_URL || !SERVICE_ROLE) return json({ error: 'Supabase 환경변수 미설정' }, 500);
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) {
@@ -355,10 +386,13 @@ export default async function handler(req: Request): Promise<Response> {
   // 로그인한 MIR 사용자만.
   const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!bearer) return json({ error: 'missing token' }, 401);
-  const { data: userData, error: userErr } = await supa().auth.getUser(bearer);
-  if (userErr || !userData?.user) return json({ error: 'invalid session' }, 401);
-
   const url = new URL(req.url);
+  const signedIn = supa().auth.getUser(bearer).then(({ data, error }) => !error && !!data?.user, () => false);
+  // The tile list (3D 화면 열기) reads R2 while the session is checked — it writes and answers only after: R2 round trips
+  // one after another made the answer ≈2 s even with the signed list kept (12-10 measurement).
+  const tilesRead = req.method === 'GET' && url.searchParams.get('tiles3d') === '1' && url.searchParams.get('urn')
+    ? readTileLists(url.searchParams.get('urn') as string, tileFolders(url.searchParams.get('variant'))).catch(() => null) : null;
+  if (!(await signedIn)) return json({ error: 'invalid session' }, 401);
 
   // ── GET: 캐시/실패 상태 조회 ──────────────────────────────────────
   if (req.method === 'GET') {
@@ -378,21 +412,30 @@ export default async function handler(req: Request): Promise<Response> {
     // its files by relative path; the viewer maps those paths to these URLs. variant=svf: the third viewer's trial
     // tileset (original level from the SVF's exact coordinates), published apart under tiles3d-svf/.
     if (url.searchParams.get('tiles3d') === '1') {
+      // variant=lite: the lightened svf tileset (same shape, fewer triangles; docs/3D엔진_진단.md 6) under tiles3d-lite/, and
+      // where a model has none yet, its svf tileset as it is.
       const variant = url.searchParams.get('variant');
-      if (variant !== null && variant !== 'svf') return json({ error: 'variant 오류' }, 400);
-      const folder = variant === 'svf' ? 'tiles3d-svf' : 'tiles3d';
+      const folders = tileFolders(variant);
+      if (!folders) return json({ error: 'variant 오류' }, 400);
       const project = url.searchParams.get('project');
-      let dir = await resolveCacheDir(urn);
-      let text = await r2GetText(`${dir}/${folder}/current.json`);
+      // Read with the session check (above); a legacy folder's first claim is found here, after it.
+      const read = (await tilesRead) ?? await readTileLists(urn, folders, false);
+      if (!read) return json({ error: 'variant 오류' }, 400);
+      let { dir, folder, text } = read;
+      let { pointer, keptText } = read;
       // 같은 파일 색인 등록(자기 타일이 있는 모델만)은 서명 목록을 새로 만들 때만(아래) — 열 때마다 Autodesk 에 파일 정보를
       // 묻던 왕복(≈1~2초)을 뺌.
       const register = text && project ? () => registerFile(project, urn).catch(() => {}) : null;
-      if (!text) {
-        // 같은 파일을 다른 곳에 올린 것이면 그 타일을 함께 쓴다(저장 공간 그대로).
-        const shared = await shareSameFile(project, urn, folder);
-        if (shared) { dir = shared; text = await r2GetText(`${dir}/${folder}/current.json`); }
+      // 같은 파일을 다른 곳에 올린 것이면 그 타일을 함께 쓴다(저장 공간 그대로).
+      for (const f of text ? [] : folders) {
+        const shared = await shareSameFile(project, urn, f);
+        if (shared) {
+          dir = shared; folder = f;
+          [text, keptText, pointer] = await Promise.all([r2GetText(`${dir}/${f}/current.json`), r2GetText(`${dir}/${f}/signed.json`), readMetaPointer(dir)]);
+          break;
+        }
       }
-      if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
+      if (!text) return json({ error: variant === 'svf' ? '이 모델은 3차 화면용(SVF 정밀) 타일이 아직 없습니다.' : variant === 'lite' ? '이 모델은 가벼운 시험 타일이 아직 없습니다.' : '이 모델은 2차 화면용 타일이 아직 없습니다.', missing: true }, 404);
       let current: { v?: number; run?: string; files?: unknown; hash?: Record<string, unknown>; builtAt?: string };
       try { current = JSON.parse(text); } catch { return json({ error: '3D Tiles 기록이 손상되었습니다.' }, 500); }
       if (!(current.v === 1 || (current.v === 2 && current.hash && typeof current.hash === 'object')) || !/^runs\/[a-zA-Z0-9-]+$/.test(current.run ?? '')
@@ -410,16 +453,19 @@ export default async function handler(req: Request): Promise<Response> {
       // files took about 6 s of a first visit, so the signed list is kept beside the tileset and handed out again
       // while it is good for 6 h more (signed anew about every 3 h), for this run and this model tree.
       const keptKey = `${dir}/${folder}/signed.json`, now = Date.now();
-      const [pointer, keptText] = await Promise.all([readMetaPointer(dir), r2GetText(keptKey)]);
       const metaKey = pointer ? JSON.stringify([pointer.gen, pointer.alias ?? '', pointer.shardCount, pointer.objects ?? 0]) : '';
       let kept: SignedTileset | null;
       try { kept = JSON.parse(keptText ?? 'null') as SignedTileset | null; } catch { kept = null; }
       if (kept?.v === 1 && kept.run === current.run && kept.metaKey === metaKey && kept.expiresAt - now > SIGNED_REUSE_S * 1000 && kept.urls)
         return json({ run: current.run, builtAt: current.builtAt, expiresIn: Math.floor((kept.expiresAt - now) / 1000), urls: kept.urls, meta: kept.meta });
-      // Every other tile file on the second host name (tileset.json and objects.bin stay on the first).
+      // Every other tile file on the second host name (tileset.json and objects.bin stay on the first). One signer for
+      // the whole list (api/_presign.ts: the day's key imported once — aws4fetch imported it again for each file).
+      const sign = await presigner({ accessKeyId: R2_ACCESS_KEY_ID as string, secretAccessKey: R2_SECRET_ACCESS_KEY as string });
       const [urls, meta] = await Promise.all([
-        Promise.all(paths.map(async (p, i) =>
-          [p, await r2PresignGet(keyOf(p) as string, SIGNED_FOR_S, p.endsWith('.glb') && i % 2 === 1)] as const)).then(Object.fromEntries),
+        Promise.all(paths.map(async (p, i) => {
+          const key = keyOf(p) as string;
+          return [p, await sign(p.endsWith('.glb') && i % 2 === 1 ? altObjUrl(key) : objUrl(key), SIGNED_FOR_S)] as const;
+        })).then(Object.fromEntries),
         metaIndex(dir, SIGNED_FOR_S, pointer),
       ]);
       const fresh: SignedTileset = { v: 1, run: current.run as string, metaKey, expiresAt: now + SIGNED_FOR_S * 1000, urls, meta };

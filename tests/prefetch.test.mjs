@@ -37,3 +37,13 @@ test('nearest files: within reach of the eye, nearest first, leaving out the one
   assert.ok(!near.includes('c/d3.glb'), '2 km away');
   assert.deepEqual(nearestFiles(files, [10, 0, 0], 250, new Set(['c/d1.glb', 'c/m2-1.glb'])).sort(), ['c/d2.glb', 'c/m0-2.glb']);
 });
+
+test('firstFiles: the structure root and the level under it, and the terrain root (warmModel.ts fetches them ahead)', () => {
+  const { firstFiles } = mod;
+  const tileset = { root: { children: [
+    { content: { uri: 'c/h584.glb' }, extras: { mir: 'structure' }, children: [{ content: { uri: 'c/h576.glb' }, children: [{ content: { uri: 'c/h1.glb' } }] }, { content: { uri: 'c/h583.glb' } }] },
+    { content: { uri: 'c/g40.glb' }, extras: { mir: 'terrain' }, children: [{ content: { uri: 'c/g1.glb' } }] },
+  ] } };
+  assert.deepEqual(firstFiles(tileset), ['c/h584.glb', 'c/h576.glb', 'c/h583.glb', 'c/g40.glb']);
+  assert.deepEqual(firstFiles(null), []);
+});

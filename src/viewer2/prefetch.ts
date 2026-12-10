@@ -42,3 +42,17 @@ export function nearestFiles(files: readonly NearbyFile[], p: readonly number[],
   }
   return near.sort((a, b) => a[1] - b[1]).map(([path]) => path);
 }
+
+type FirstTile = { content?: { uri?: string }; children?: FirstTile[]; extras?: { mir?: string } };
+/**
+ * The files an opening view draws first (warmModel.ts fetches them ahead): the structure root and the level under it,
+ * and the terrain root.
+ */
+export function firstFiles(tileset: { root?: FirstTile } | null): string[] {
+  const out: string[] = [];
+  for (const part of tileset?.root?.children ?? []) {
+    if (part.content?.uri) out.push(part.content.uri);
+    if (part.extras?.mir === 'structure') for (const c of part.children ?? []) if (c.content?.uri) out.push(c.content.uri);
+  }
+  return out;
+}

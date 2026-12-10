@@ -59,7 +59,7 @@ export class PropSearchIndex {
   private starts: number[] | Int32Array = [0];
   private entries: number[] | Int32Array = [];
   /** External id (Revit UniqueId / IFC GlobalId — what issues and clashes are anchored to) → object. */
-  private externals = new Map<string, number>();
+  private externals = new Map<string, number[]>();
   /** Level / storey value → objects (층 필터). */
   private levelMap = new Map<string, number[]>();
   /** 물량(QTO): 요소 속성이 있는 객체만(잎 객체). */
@@ -116,7 +116,7 @@ export class PropSearchIndex {
         }
       }
       if (level) { const list = this.levelMap.get(level); if (list) list.push(id); else this.levelMap.set(level, [id]); }
-      if (obj.x) { entries.push(entry(`external id ${obj.x}`.toLowerCase())); this.externals.set(obj.x, id); }
+      if (obj.x) { entries.push(entry(`external id ${obj.x}`.toLowerCase())); const l = this.externals.get(obj.x); if (l) l.push(id); else this.externals.set(obj.x, [id]); }
       objects.push(id);
       starts.push(entries.length);
     }
@@ -151,10 +151,13 @@ export class PropSearchIndex {
   /** The objects on one level. */
   levelObjects(value: string): number[] { return [...(this.levelMap.get(value) ?? [])]; }
 
-  /** The objects of these external ids (ids not in the model are left out). */
-  findExternal(ids: readonly string[]): Record<string, number> {
-    const out: Record<string, number> = {};
-    for (const x of ids) { const id = this.externals.get(x); if (id !== undefined) out[x] = id; }
+  /**
+   * The objects of these external ids (ids not in the model are left out). One external id can have several objects when
+   * the same model is attached twice (a .rvt and its .nwc) — all of them, in dbId order; the page picks the one it shows.
+   */
+  findExternal(ids: readonly string[]): Record<string, number[]> {
+    const out: Record<string, number[]> = {};
+    for (const x of ids) { const l = this.externals.get(x); if (l) out[x] = l; }
     return out;
   }
 

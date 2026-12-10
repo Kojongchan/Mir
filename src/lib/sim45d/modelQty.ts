@@ -113,3 +113,14 @@ export function hasRailAttrs(q: QtyColumns): boolean {
   for (let i = 0; i < q.ids.length && n < 20; i++) if (q.text.lv5[i] >= 0) n++;
   return n >= 20 || (n > 0 && n === q.ids.length);
 }
+
+/** 물량 칸에서 이 객체들만 남긴다(중복 파일 쪽 빼기 등). */
+export function keepQuantities(q: QtyColumns, keep: (id: number) => boolean): QtyColumns {
+  const at: number[] = [];
+  for (let i = 0; i < q.ids.length; i++) if (keep(q.ids[i])) at.push(i);
+  if (at.length === q.ids.length) return q;
+  const pickI = (a: Int32Array) => Int32Array.from(at, i => a[i]);
+  const pickF = (a: Float64Array) => Float64Array.from(at, i => a[i]);
+  const text = Object.fromEntries(Object.entries(q.text).map(([k, a]) => [k, pickI(a)])) as QtyColumns['text'];
+  return { ids: pickI(q.ids), vol: pickF(q.vol), area: pickF(q.area), len: pickF(q.len), text, strings: q.strings };
+}

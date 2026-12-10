@@ -27,7 +27,7 @@ export function meshColour(m) {
  * @param {{ entity: number, world: Float64Array, tri: Uint32Array, rgba: number[], textured: boolean }[]} meshes
  * @param {(entity: number) => number} dbIdOf  object id per entity (0 = none)
  */
-export function packMeshes(meshes, dbIdOf) {
+export function packMeshes(meshes, dbIdOf, { frag = false } = {}) {
   const parts = { opaque: [], transparent: [] };
   for (const m of meshes) (meshColour(m)[3] < 250 ? parts.transparent : parts.opaque).push(m);
   const pack = list => {
@@ -35,16 +35,18 @@ export function packMeshes(meshes, dbIdOf) {
     for (const m of list) { nv += m.world.length / 3; ni += m.tri.length; }
     if (!ni) return null;
     const pos = new Float64Array(nv * 3), rgba = new Uint8Array(nv * 4), ids = new Float32Array(nv), idx = new Uint32Array(ni);
+    const of = frag ? new Uint32Array(ni / 3) : null; // frag: per triangle, the mesh it came from (scripts/exact-reduce.mjs)
     let v = 0, i = 0;
-    for (const m of list) {
+    list.forEach((m, mesh) => {
       const n = m.world.length / 3, colour = meshColour(m);
       const id = dbIdOf(m.entity) || 0;
       pos.set(m.world, v * 3);
       for (let k = 0; k < n; k++) { rgba.set(colour, (v + k) * 4); ids[v + k] = id; }
       for (let k = 0; k < m.tri.length; k++) idx[i + k] = m.tri[k] + v;
+      if (of) of.fill(mesh, i / 3, (i + m.tri.length) / 3);
       v += n; i += m.tri.length;
-    }
-    return { pos, rgba, ids, idx };
+    });
+    return of ? { pos, rgba, ids, idx, frag: of } : { pos, rgba, ids, idx };
   };
   return { opaque: pack(parts.opaque), transparent: pack(parts.transparent) };
 }
@@ -102,13 +104,14 @@ export function weldGroup(group, step = 0.001) {
     if (!table[h]) { table[h] = v + 1; remap[v] = first.length; first.push(v); }
     else remap[v] = remap[table[h] - 1];
   }
-  const n = first.length, idx = new Uint32Array(group.idx.length);
+  const n = first.length, idx = new Uint32Array(group.idx.length), frag = group.frag ? new Uint32Array(group.frag.length) : null;
   let ni = 0;
   for (let i = 0; i < group.idx.length; i += 3) {
     const x = remap[group.idx[i]], y = remap[group.idx[i + 1]], z = remap[group.idx[i + 2]];
-    if (x !== y && y !== z && x !== z) { idx[ni++] = x; idx[ni++] = y; idx[ni++] = z; }
+    if (x !== y && y !== z && x !== z) { if (frag) frag[ni / 3] = group.frag[i / 3]; idx[ni++] = x; idx[ni++] = y; idx[ni++] = z; }
   }
   const out = { pos: new Float64Array(n * 3), rgba: new Uint8Array(n * 4), ids: new Float32Array(n), idx: idx.slice(0, ni) };
+  if (frag) out.frag = frag.slice(0, ni / 3);
   first.forEach((v, r) => {
     out.pos.set(group.pos.subarray(v * 3, v * 3 + 3), r * 3);
     out.rgba.set(group.rgba.subarray(v * 4, v * 4 + 4), r * 4);
