@@ -1,0 +1,198 @@
+/**
+ * 신엔진 시험(D41) — WGSL 셰이더. 덩어리 기록 18단어(scripts/lab/pack.mjs, 엔진이 올릴 때 15~17·14 를 고쳐 씀):
+ *   0-3 화면 밖 제외 구 · 4-8 자기 단계 구+오차 · 9-13 부모 단계 구+오차 · 14 더 고운 단계 페이지(전역, 없음 0xFFFFFFFF)
+ *   15 꼭짓점 시작(풀 전체 번호) · 16 삼각형 시작 · 17 타일(11비트) | 꼭짓점 수<<11 | 삼각형 수<<19 | 투명<<27 (빈 칸 0xFFFFFFFF)
+ * 좌표: 타일셋(Z 위). 그릴 때는 카메라 기준(카메라 위치를 뺀 값)이라 수 km 떨어져도 떨리지 않는다.
+ * 깊이: reversed-Z(가까울수록 1) + float32 — 셰이더가 깊이를 직접 쓰지 않아 「가려진 면 안 칠하기」가 그대로 동작한다.
+ */
+
+export const FRAME_WGSL = /* wgsl */`
+struct Frame {
+  viewProj: mat4x4f,
+  camPos: vec4f,      // 절대 위치(타일셋, m) · w = 화소/m 환산(높이/2 ÷ tan(시야/2))
+  params: vec4f,      // x = 허용 화면 오차(px) · y = 가까운 면(m) · z, w = 화면 크기(px)
+  planes: array<vec4f, 5>,
+  counts: vec4u,      // x = 덩어리 칸 수 · y = 보이는 목록 한쪽 크기 · z = 점검 스위치(1 화면 밖 제외 끔, 2 단계 고르기 끔)
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+`;
+
+export const CULL_WGSL = /* wgsl */`
+${FRAME_WGSL}
+@group(0) @binding(1) var<storage, read> clusters: array<u32>;
+@group(0) @binding(2) var<storage, read> resident: array<u32>;
+@group(0) @binding(3) var<storage, read_write> visible: array<u32>;
+@group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>>;
+
+const W = 18u;
+fn f(i: u32) -> f32 { return bitcast<f32>(clusters[i]); }
+fn projErr(c: vec3f, r: f32, e: f32) -> f32 {
+  let d = max(length(c - frame.camPos.xyz) - r, frame.params.y);
+  return e * frame.camPos.w / d;
+}
+
+@compute @workgroup_size(64)
+fn cull(@builtin(global_invocation_id) gid: vec3u) {
+  let s = gid.x;
+  if (s >= frame.counts.x) { return; }
+  let b = s * W;
+  let info = clusters[b + 17u];
+  if (info == 0xFFFFFFFFu) { return; }
+  let dbg = frame.counts.z;
+  if ((dbg & 2u) == 0u) {
+  // 단계 고르기: 부모 단계가 이 거리에서 너무 거칠고(> 기준), 자기보다 고운 단계가 없거나 필요 없을 때만 그린다.
+  if (projErr(vec3f(f(b + 9u), f(b + 10u), f(b + 11u)), f(b + 12u), f(b + 13u)) <= frame.params.x) { return; }
+  let rp = clusters[b + 14u];
+  if (rp != 0xFFFFFFFFu) {
+    let fine = projErr(vec3f(f(b + 4u), f(b + 5u), f(b + 6u)), f(b + 7u), f(b + 8u)) > frame.params.x;
+    if (fine && ((resident[rp >> 5u] >> (rp & 31u)) & 1u) == 1u) { return; }
+  }
+  }
+  if ((dbg & 8u) != 0u && clusters[b + 14u] == 0xFFFFFFFFu) { return; }   // 점검: 원본 단계 빼기
+  if ((dbg & 16u) != 0u && clusters[b + 14u] != 0xFFFFFFFFu) { return; }  // 점검: 원본 단계만
+  // 화면 밖이면 뺀다(덩어리 하나 단위).
+  let c = vec3f(f(b), f(b + 1u), f(b + 2u)) - frame.camPos.xyz;
+  let r = f(b + 3u);
+  if ((dbg & 1u) == 0u) {
+    for (var i = 0u; i < 5u; i++) {
+      let p = frame.planes[i];
+      if (dot(p.xyz, c) + p.w < -r) { return; }
+    }
+  }
+  var t = (info >> 27u) & 1u;
+  if ((dbg & 4u) != 0u) { t = 0u; }
+  let k = atomicAdd(&args[1u + t * 4u], 1u);
+  visible[t * frame.counts.y + k] = s;
+  atomicAdd(&args[8u + t], (info >> 19u) & 0xFFu);
+}
+`;
+
+export const DRAW_WGSL = /* wgsl */`
+${FRAME_WGSL}
+@group(0) @binding(1) var<storage, read> clusters: array<u32>;
+@group(0) @binding(2) var<storage, read> vertices: array<u32>;
+@group(0) @binding(3) var<storage, read> triangles: array<u32>;
+@group(0) @binding(4) var<storage, read> tiles: array<vec4f>;
+@group(0) @binding(5) var<storage, read> visible: array<u32>;
+@group(0) @binding(6) var<storage, read> objects: array<u32>;
+
+const W = 18u;
+const SKIN_PUSH = 0.3;
+
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) rel: vec3f,
+  @location(1) color: vec4f,
+  @location(2) @interpolate(flat) id: u32,
+};
+
+fn state(id: u32) -> u32 {
+  if (id >= arrayLength(&objects)) { return 0u; }
+  return objects[id];
+}
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
+  var o: VOut;
+  let b = visible[ii] * W;
+  let info = clusters[b + 17u];
+  let tri = vi / 3u;
+  if (tri >= ((info >> 19u) & 0xFFu)) {
+    o.pos = vec4f(2.0, 2.0, 2.0, 1.0); // 빈 자리: 화면 밖으로
+    return o;
+  }
+  let packed = triangles[clusters[b + 16u] + tri];
+  let lv = (packed >> (8u * (vi % 3u))) & 0xFFu;
+  let v = (clusters[b + 15u] + lv) * 5u;
+  let w0 = vertices[v];
+  let w1 = vertices[v + 1u];
+  let nx = max(f32(i32(w0 << 16u) >> 16u) / 32767.0, -1.0);
+  let ny = max(f32(i32(w0) >> 16u) / 32767.0, -1.0);
+  let nz = max(f32(i32(w1 << 16u) >> 16u) / 32767.0, -1.0);
+  let tile = info & 0x7FFu;
+  let a = tiles[tile * 2u];
+  let s = tiles[tile * 2u + 1u];
+  var rel = a.xyz + s.xyz * vec3f(nx, nz, ny);
+  let id = vertices[v + 3u];
+  let st = state(id);
+  if ((st & 1u) != 0u) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; } // 숨김
+  // 감싸는 부재 안쪽 면: 감싸는 부재가 보이는 동안 시선 방향으로 조금 뒤에(지금 엔진과 같은 규칙).
+  let holder = vertices[v + 4u];
+  if (holder != 0u && (state(holder) & 1u) == 0u) {
+    let d = max(length(rel), 1e-3);
+    rel = rel * (1.0 + SKIN_PUSH / d);
+  }
+  o.pos = frame.viewProj * vec4f(rel, 1.0);
+  // 같은 면에 겹친 부재: 부재 번호로 정한 순위만큼 아주 조금 앞으로(reversed-Z 에서 깊이 ×(1 + 순위·2⁻²⁰)).
+  let rank = select(0.0, f32(1u + id % 31u), id > 0u);
+  o.pos.z = o.pos.z * (1.0 + rank * 9.5367e-7);
+  o.rel = rel;
+  o.color = unpack4x8unorm(vertices[v + 2u]);
+  if ((st & 2u) != 0u) { o.color = vec4f(0.149, 0.502, 1.0, 1.0); } // 선택
+  if ((frame.counts.z & 4u) != 0u) { // 점검: 단계별 색(원본 빨강 → 굵을수록 파랑), 투명 표시는 노랑
+    let lvl = select(clamp(log2(max(bitcast<f32>(clusters[b + 8u]), 0.01) / 0.01) / 12.0, 0.0, 1.0), 0.0, clusters[b + 14u] == 0xFFFFFFFFu);
+    o.color = vec4f(1.0 - lvl, 0.2, lvl, 1.0);
+    if (((info >> 27u) & 1u) == 1u) { o.color = vec4f(1.0, 1.0, 0.0, 1.0); }
+  }
+  o.id = id;
+  return o;
+}
+
+struct FOut {
+  @location(0) color: vec4f,
+  @location(1) id: vec4f,
+};
+
+@fragment
+fn fs(i: VOut) -> FOut {
+  var n = normalize(cross(dpdx(i.rel), dpdy(i.rel)));
+  if (dot(n, i.rel) > 0.0) { n = -n; }
+  let sun = normalize(vec3f(0.3, -0.4, 1.0));
+  let fill = normalize(vec3f(-0.5, 0.5, 0.7));
+  let light = (1.6 + 1.4 * max(dot(n, sun), 0.0) + 0.6 * max(dot(n, fill), 0.0)) / 3.14159265;
+  var o: FOut;
+  o.color = vec4f(i.color.rgb * light, i.color.a);
+  o.id = vec4f(f32((i.id >> 16u) & 255u) / 255.0, f32((i.id >> 8u) & 255u) / 255.0, f32(i.id & 255u) / 255.0,
+    clamp(length(i.rel) / 2000.0, 0.0, 1.0));
+  return o;
+}
+`;
+
+/** 화면 크기 사각형: 그림을 화면에 옮기며 이웃과 부재가 다른 화소를 어둡게(지금 엔진의 외곽선과 같은 규칙). */
+export const COMPOSITE_WGSL = /* wgsl */`
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var ids: texture_2d<f32>;
+
+struct VOut { @builtin(position) pos: vec4f };
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> VOut {
+  var o: VOut;
+  let p = vec2f(f32((vi << 1u) & 2u), f32(vi & 2u));
+  o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+  return o;
+}
+
+fn differs(here: vec3f, q: vec2i, size: vec2i) -> f32 {
+  let n = textureLoad(ids, clamp(q, vec2i(0), size), 0).rgb;
+  return step(0.002, distance(here, n));
+}
+
+fn toSrgb(c: vec3f) -> vec3f {
+  return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
+}
+
+@fragment
+fn fs(i: VOut) -> @location(0) vec4f {
+  let p = vec2i(i.pos.xy);
+  let size = vec2i(textureDimensions(ids)) - 1;
+  let here = textureLoad(ids, p, 0);
+  let n = differs(here.rgb, p + vec2i(1, 0), size) + differs(here.rgb, p + vec2i(0, 1), size)
+    + differs(here.rgb, p - vec2i(1, 0), size) + differs(here.rgb, p - vec2i(0, 1), size);
+  var edge = step(0.5, n) * step(n, 2.5);
+  let metres = here.a * 2000.0;
+  edge = edge * mix(1.0, 0.25, smoothstep(250.0, 1200.0, metres));
+  let c = textureLoad(picture, p, 0).rgb;
+  return vec4f(toSrgb(mix(c, c * 0.35, edge * 0.45)), 1.0);
+}
+`;

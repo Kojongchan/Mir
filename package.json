@@ -46,6 +46,7 @@
     "@types/react-dom": "^18.3.1",
     "@types/three": "^0.171.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "@webgpu/types": "^0.1.70",
     "acorn": "8.19.0",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",

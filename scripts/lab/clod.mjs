@@ -1,0 +1,257 @@
+// 신엔진 시험(D41) — 덩어리(클러스터) 단계 그래프 만들기. meshoptimizer 의 clusterlod.h(나나이트 방식, MIT)를 JS 로 옮김.
+// 원본 메시를 삼각형 ≤128개 덩어리로 나누고, 이웃 덩어리 몇 개를 묶어(그룹) 절반으로 줄인 뒤 다시 덩어리로 나누기를 반복한다.
+// 그룹 경계 꼭짓점은 잠가 틈이 없고, 다음 단계에서 그룹이 바뀌므로 경계가 풀려 계속 줄어든다(지금 타일 사다리가 끊긴 원인 해결).
+// 단순화는 원래 꼭짓점만 고르므로(새 좌표를 만들지 않음) 위치·색·부재 ID 는 원본 그대로다.
+//
+// 그리기 규칙(클러스터 c, 속한 그룹 g, c 를 만든 그룹 r):
+//   화면 오차(g.simplified) > 기준  그리고  (r 없음  또는  화면 오차(r.simplified) ≤ 기준)
+// 오차·경계구는 단조(부모 ≥ 자식)라 어느 시점에서도 표면이 한 번씩만 덮인다.
+import { MeshoptClusterizer, MeshoptSimplifier } from 'meshoptimizer';
+
+export const DEFAULT_CONFIG = {
+  maxVertices: 128, minTriangles: 42, maxTriangles: 128,
+  partitionSize: 16,          // 그룹당 덩어리 수(목표)
+  simplifyRatio: 0.5,         // 단계마다 삼각형 절반(목표)
+  simplifyThreshold: 0.85,    // 85 % 넘게 남으면 이번 단계는 못 줄인 것 → 그대로 다음 단계로 넘김
+  // 단계별 허용 오차(m): baseError × 2^깊이. BIM 은 따로 떨어진 작은 부재가 많아, 오차 제한 없이 절반을 맞추면 부재를 통째로
+  // 지워 첫 단계부터 오차가 수십 m 로 튄다(비탈 타일 931: 15.7 m) — 그러면 원본이 아주 멀리서도 쓰인다. 오차를 단계마다
+  // 두 배씩만 허용해 화면 거리도 두 배씩 고르게 바뀌게 한다.
+  baseError: 0.01,
+  maxError: 2000,             // 이보다 크면 더 줄이지 않는다(마지막 그룹)
+  prune: true,                // 오차보다 작은 떨어진 부품은 굵은 단계에서 뺀다(볼트 등)
+  sloppyFallback: false,      // 막히면 격자 단순화(부재 경계를 섞을 수 있어 기본 끔)
+};
+
+const BIG = 3.0e38;
+
+export async function ready() {
+  await MeshoptClusterizer.ready;
+  await MeshoptSimplifier.ready;
+}
+
+/** 꼭짓점 목록의 경계구(축 정렬 상자 중심 + 최대 거리). */
+function sphereOf(positions, verts) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const v of verts) {
+    const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+    if (x < x0) x0 = x; if (y < y0) y0 = y; if (z < z0) z0 = z;
+    if (x > x1) x1 = x; if (y > y1) y1 = y; if (z > z1) z1 = z;
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  let r2 = 0;
+  for (const v of verts) {
+    const dx = positions[v * 3] - cx, dy = positions[v * 3 + 1] - cy, dz = positions[v * 3 + 2] - cz;
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d > r2) r2 = d;
+  }
+  return { c: [cx, cy, cz], r: Math.sqrt(r2), e: 0 };
+}
+
+/** 구들을 감싸는 구(보수적), 오차는 최댓값. */
+function mergeSpheres(list) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, e = 0;
+  for (const s of list) {
+    x0 = Math.min(x0, s.c[0] - s.r); y0 = Math.min(y0, s.c[1] - s.r); z0 = Math.min(z0, s.c[2] - s.r);
+    x1 = Math.max(x1, s.c[0] + s.r); y1 = Math.max(y1, s.c[1] + s.r); z1 = Math.max(z1, s.c[2] + s.r);
+    if (s.e > e) e = s.e;
+  }
+  const c = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
+  let r = 0;
+  for (const s of list) r = Math.max(r, Math.hypot(s.c[0] - c[0], s.c[1] - c[1], s.c[2] - c[2]) + s.r);
+  return { c, r, e };
+}
+
+const uniqueOf = (indices) => {
+  const seen = new Set(), out = [];
+  for (const v of indices) if (!seen.has(v)) { seen.add(v); out.push(v); }
+  return out;
+};
+
+/**
+ * 부분 메시(전역 인덱스)를 지역 배열로 옮긴다 — WASM 호출마다 전체 꼭짓점을 복사하지 않도록.
+ * 반환: { local: Uint32Array 지역 인덱스, pos: Float32Array, lock: Uint8Array|null, back: Uint32Array 지역→전역 }
+ */
+function compact(indices, positions, locks) {
+  const map = new Map(), back = [];
+  const local = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i];
+    let l = map.get(v);
+    if (l === undefined) { l = back.length; map.set(v, l); back.push(v); }
+    local[i] = l;
+  }
+  const pos = new Float32Array(back.length * 3);
+  const lock = locks ? new Uint8Array(back.length) : null;
+  for (let l = 0; l < back.length; l++) {
+    const v = back[l];
+    pos[l * 3] = positions[v * 3]; pos[l * 3 + 1] = positions[v * 3 + 1]; pos[l * 3 + 2] = positions[v * 3 + 2];
+    if (lock) lock[l] = locks[v];
+  }
+  return { local, pos, lock, back: Uint32Array.from(back) };
+}
+
+/** 삼각형 목록(전역 인덱스) → 덩어리들 { indices: Uint32Array(전역), refined }. */
+function clusterize(indices, positions, cfg, refined) {
+  if (indices.length === 0) return [];
+  const { local, pos, back } = compact(indices, positions, null);
+  const m = MeshoptClusterizer.buildMeshletsFlex(local, pos, 3, cfg.maxVertices, cfg.minTriangles, cfg.maxTriangles, 0, 2.0);
+  const out = [];
+  for (let i = 0; i < m.meshletCount; i++) {
+    const vo = m.meshlets[i * 4], to = m.meshlets[i * 4 + 1], tc = m.meshlets[i * 4 + 3];
+    const idx = new Uint32Array(tc * 3);
+    for (let j = 0; j < tc * 3; j++) idx[j] = back[m.vertices[vo + m.triangles[to + j]]];
+    out.push({ indices: idx, refined, bounds: null });
+  }
+  return out;
+}
+
+/** 덩어리들을 이웃끼리 묶는다(공유 꼭짓점이 많은 순, 모자라면 공간 순서로 채움). 반환: 그룹별 덩어리 번호 배열. */
+function partition(clusters, remap, size) {
+  const n = clusters.length;
+  if (n <= size) return [clusters.map((_, i) => i)];
+  // 공간 순서(모턴 곡선) — 시작점과 채우기에 쓴다.
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const c of clusters) { const p = c.bounds.c; x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); z0 = Math.min(z0, p[2]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); z1 = Math.max(z1, p[2]); }
+  const span = Math.max(x1 - x0, y1 - y0, z1 - z0, 1e-9);
+  const part1by2 = (v) => { v &= 0x3ff; v = (v | (v << 16)) & 0x030000ff; v = (v | (v << 8)) & 0x0300f00f; v = (v | (v << 4)) & 0x030c30c3; v = (v | (v << 2)) & 0x09249249; return v; };
+  const code = clusters.map((c) => {
+    const q = (v, o) => Math.min(1023, Math.max(0, Math.floor(((v - o) / span) * 1023)));
+    return (part1by2(q(c.bounds.c[0], x0)) | (part1by2(q(c.bounds.c[1], y0)) << 1) | (part1by2(q(c.bounds.c[2], z0)) << 2)) >>> 0;
+  });
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => code[a] - code[b]);
+  // 이웃 관계: 같은 위치 꼭짓점을 공유하는 덩어리.
+  const owners = new Map();
+  for (let ci = 0; ci < n; ci++) {
+    const seen = new Set();
+    for (const v of clusters[ci].indices) {
+      const r = remap[v];
+      if (seen.has(r)) continue;
+      seen.add(r);
+      const l = owners.get(r);
+      if (l) l.push(ci); else owners.set(r, [ci]);
+    }
+  }
+  const adj = Array.from({ length: n }, () => new Map());
+  for (const l of owners.values()) {
+    if (l.length < 2 || l.length > 64) continue;
+    for (let a = 0; a < l.length; a++) for (let b = 0; b < l.length; b++) if (a !== b) adj[l[a]].set(l[b], (adj[l[a]].get(l[b]) ?? 0) + 1);
+  }
+  const part = new Int32Array(n).fill(-1), parts = [];
+  let cursor = 0;
+  for (const seed of order) {
+    if (part[seed] >= 0) continue;
+    const id = parts.length, members = [seed];
+    part[seed] = id;
+    const cand = new Map();
+    const grow = (c) => { for (const [nb, k] of adj[c]) if (part[nb] < 0) cand.set(nb, (cand.get(nb) ?? 0) + k); };
+    grow(seed);
+    while (members.length < size && cand.size) {
+      let best = -1, bk = -1;
+      for (const [c, k] of cand) if (k > bk) { bk = k; best = c; }
+      cand.delete(best);
+      if (part[best] >= 0) continue;
+      part[best] = id; members.push(best); grow(best);
+    }
+    // 이어진 이웃이 모자라면(따로 떨어진 부재들) 공간 순서상 가까운 것으로 채운다.
+    while (members.length < size) {
+      while (cursor < n && part[order[cursor]] >= 0) cursor++;
+      if (cursor >= n) break;
+      const c = order[cursor];
+      part[c] = id; members.push(c);
+    }
+    parts.push(members);
+  }
+  return parts;
+}
+
+/** 그룹 경계(다른 그룹도 쓰는 위치)의 꼭짓점을 잠근다. 같은 위치의 모든 꼭짓점을 함께. */
+function lockBoundary(locks, clusters, parts, remap, extraLock) {
+  const owner = new Int32Array(remap.length).fill(-1);
+  const shared = new Uint8Array(remap.length);
+  parts.forEach((members, g) => {
+    for (const ci of members) for (const v of clusters[ci].indices) {
+      const r = remap[v];
+      if (owner[r] === -1) owner[r] = g; else if (owner[r] !== g) shared[r] = 1;
+    }
+  });
+  for (let v = 0; v < remap.length; v++) locks[v] = shared[remap[v]] | (extraLock ? extraLock[v] : 0);
+}
+
+function simplifyGroup(merged, positions, locks, target, limit, cfg) {
+  const { local, pos, lock, back } = compact(merged, positions, locks);
+  const flags = ['ErrorAbsolute', ...(cfg.prune ? ['Prune'] : [])];
+  let [out, error] = MeshoptSimplifier.simplifyWithAttributes(local, pos, 3, new Float32Array(0), 0, [], lock, target, limit, flags);
+  let sloppy = false;
+  if (cfg.sloppyFallback && out.length > target) {
+    const [s, e] = MeshoptSimplifier.simplifySloppy(local, pos, 3, lock, target, BIG);
+    if (s.length < out.length) { out = s; error = e * MeshoptSimplifier.getScale(pos, 3) * 2; sloppy = true; }
+  }
+  const global = new Uint32Array(out.length);
+  for (let i = 0; i < out.length; i++) global[i] = back[out[i]];
+  return { indices: global, error, sloppy };
+}
+
+/**
+ * 메시 하나의 단계 그래프. mesh = { positions: Float32Array|Float64Array (n*3, m 단위), indices: Uint32Array, lock?: Uint8Array }.
+ * 반환: { groups: [{ depth, simplified: {c, r, e}, clusters: [{ indices, refined, bounds }] }], stats }.
+ * clusters[k].bounds 는 화면 밖 제외용 꼭 맞는 구, refined 는 그 덩어리를 만든 그룹 번호(-1 = 원본).
+ */
+export function buildDag(mesh, cfg = DEFAULT_CONFIG) {
+  const positions = mesh.positions, nv = positions.length / 3;
+  const f32 = positions instanceof Float32Array ? positions : Float32Array.from(positions);
+  const remap = MeshoptSimplifier.generatePositionRemap(f32, 3);
+  const locks = new Uint8Array(nv);
+  const stats = { levels: [], stuck: 0, sloppy: 0 };
+  let clusters = clusterize(mesh.indices, positions, cfg, -1);
+  for (const c of clusters) c.bounds = sphereOf(positions, uniqueOf(c.indices));
+  const groups = [];
+  const tight = (c) => sphereOf(positions, uniqueOf(c.indices));
+  let depth = 0;
+  while (clusters.length > 1) {
+    const tri = clusters.reduce((a, c) => a + c.indices.length / 3, 0);
+    const limit = cfg.baseError * 2 ** depth;
+    stats.levels.push({ depth, clusters: clusters.length, triangles: tri, maxError: clusters.reduce((m, c) => Math.max(m, c.bounds.e), 0), limit });
+    const parts = partition(clusters, remap, cfg.partitionSize);
+    lockBoundary(locks, clusters, parts, remap, mesh.lock ?? null);
+    const pending = [];
+    let reduced = false;
+    for (const members of parts) {
+      const group = members.map((i) => clusters[i]);
+      let total = 0;
+      for (const c of group) total += c.indices.length;
+      const merged = new Uint32Array(total);
+      let at = 0;
+      for (const c of group) { merged.set(c.indices, at); at += c.indices.length; }
+      const target = Math.floor((merged.length / 3) * cfg.simplifyRatio) * 3;
+      const bounds = mergeSpheres(group.map((c) => c.bounds));
+      const s = simplifyGroup(merged, positions, locks, target, Math.max(limit, bounds.e), cfg);
+      if (s.indices.length > merged.length * cfg.simplifyThreshold) {
+        if (limit < cfg.maxError) { stats.carried = (stats.carried ?? 0) + 1; pending.push(...group); continue; } // 다음 단계(오차 2배)에서 다시
+        stats.stuck++;
+        groups.push({ depth, simplified: { ...bounds, e: Infinity }, clusters: group.map((c) => ({ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) })) });
+        continue;
+      }
+      reduced = true;
+      if (s.sloppy) stats.sloppy++;
+      bounds.e = Math.max(bounds.e, s.error);
+      const gid = groups.length;
+      groups.push({ depth, simplified: bounds, clusters: group.map((c) => ({ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) })) });
+      for (const c of clusterize(s.indices, positions, cfg, gid)) { c.bounds = { ...bounds, c: [...bounds.c] }; pending.push(c); }
+    }
+    clusters = pending;
+    depth++;
+    if (!reduced && limit >= cfg.maxError) break;
+  }
+  // 오차 상한까지 가도 하나로 줄지 않은 덩어리들 = 마지막 그룹(늘 그림).
+  if (clusters.length > 1) {
+    stats.levels.push({ depth, clusters: clusters.length, triangles: clusters.reduce((a, c) => a + c.indices.length / 3, 0), maxError: clusters.reduce((m, c) => Math.max(m, c.bounds.e), 0) });
+    groups.push({ depth, simplified: { ...mergeSpheres(clusters.map((c) => c.bounds)), e: Infinity }, clusters: clusters.map((c) => ({ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) })) });
+    clusters = [];
+  }
+  if (clusters.length) {
+    const c = clusters[0];
+    stats.levels.push({ depth, clusters: 1, triangles: c.indices.length / 3, maxError: c.bounds.e });
+    groups.push({ depth, simplified: { ...c.bounds, e: Infinity }, clusters: [{ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) }] });
+  }
+  return { groups, stats };
+}
