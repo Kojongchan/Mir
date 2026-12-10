@@ -78,6 +78,8 @@ export type LabOptions = {
   urlOf: (file: string) => string;
   /** 이 데이터의 고유 이름(브라우저 저장 열쇠) */
   key: string;
+  /** 파일별 브라우저 저장 열쇠(내용 해시가 있으면 그것 — 다시 만들어도 안 바뀐 파일은 다시 받지 않음). 없으면 key/파일. */
+  cacheKeyOf?: (file: string) => string;
   onStats?: (s: LabStats) => void;
   onError?: (message: string) => void;
   /** 작업자 스크립트 주소(시험용 묶음에서만; 앱은 비워 둔다). */
@@ -349,7 +351,7 @@ export class LabEngine {
     this.frameAll();
     // 모든 타일의 첫 페이지(가장 굵은 단계)를 한 파일로.
     const ranges = index.tiles.map((t) => [t.pages[0].off, t.pages[0].off + t.pages[0].len - 1] as [number, number]);
-    const roots = await this.run({ url: opts.urlOf('roots.bin'), key: `${opts.key}/roots.bin`, ranges });
+    const roots = await this.run({ url: opts.urlOf('roots.bin'), key: opts.cacheKeyOf?.('roots.bin') ?? `${opts.key}/roots.bin`, ranges });
     if (roots.error || !roots.pages) throw new Error(`첫 페이지를 받지 못했습니다: ${roots.error}`);
     this.loadedBytes += roots.bytes ?? 0;
     roots.pages.forEach((p, k) => this.upload(this.pageBase[k], p, true, 0));
@@ -524,7 +526,7 @@ export class LabEngine {
     const file = page.file ?? t.file;
     this.state[global] = 1;
     this.inFlight++;
-    void this.run({ url: this.opts.urlOf(file), key: `${this.opts.key}/${file}`, start: page.off, end: page.off + page.len - 1 }).then((res) => {
+    void this.run({ url: this.opts.urlOf(file), key: this.opts.cacheKeyOf?.(file) ?? `${this.opts.key}/${file}`, start: page.off, end: page.off + page.len - 1 }).then((res) => {
       this.inFlight--;
       if (this.disposed) return;
       if (res.error || !res.pages?.[0]) { this.state[global] = 0; return; }

@@ -58,7 +58,7 @@ export function LabModel() {
         const token = data.session?.access_token;
         if (!token) throw new Error('로그인이 필요합니다.');
         const res = await fetch(`/api/lab-model?project=${encodeURIComponent(projectId)}`, { headers: { authorization: `Bearer ${token}` } });
-        const body = (await res.json().catch(() => ({}))) as { error?: string; urls?: Record<string, string>; run?: string; builtAt?: string | null };
+        const body = (await res.json().catch(() => ({}))) as { error?: string; urls?: Record<string, string>; run?: string; builtAt?: string | null; hash?: Record<string, string | null> | null };
         if (!res.ok || !body.urls) throw new Error(body.error ?? `시험 데이터를 열지 못했습니다(HTTP ${res.status}).`);
         const urls = body.urls;
         const index = (await (await fetch(urls['index.json'])).json()) as LabIndex;
@@ -68,6 +68,7 @@ export function LabModel() {
         await engine.open(index, {
           urlOf: (f) => urls[f] ?? '',
           key: `lab/${body.run ?? 'run'}`,
+          cacheKeyOf: (f) => (body.hash?.[f] ? `lab/h/${body.hash[f]}` : `lab/${body.run ?? 'run'}/${f}`),
           onStats: (s) => { if (alive) setStats(s); },
           onError: (m) => { if (alive) setWarning(m); },
         });

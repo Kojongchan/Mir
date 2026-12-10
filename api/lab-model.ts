@@ -73,15 +73,26 @@ export default async function handler(req: Request): Promise<Response> {
     } catch { /* 별칭 손상: 없음으로 */ }
   }
   if (!text) return json({ error: '이 모델의 시험 데이터가 아직 없습니다(시험 데이터 만들기 작업을 먼저 돌려야 합니다).', missing: true }, 404);
-  let current: { v?: number; run?: string; files?: unknown; builtAt?: string; totals?: unknown };
+  let current: { v?: number; run?: string; files?: unknown; hash?: Record<string, unknown>; builtAt?: string; totals?: unknown };
   try { current = JSON.parse(text); } catch { return json({ error: '시험 데이터 기록이 손상되었습니다.' }, 500); }
-  if (current.v !== 1 || !/^runs\/[0-9a-zA-Z-]+$/.test(current.run ?? '') || !Array.isArray(current.files))
+  // v1: 실행분 폴더 runs/<id>/<파일> · v2: 내용 기준 files/<SHA-256>.<확장자>(다시 만들 때 바뀐 파일만 올림)
+  const v2 = current.v === 2 && !!current.hash && typeof current.hash === 'object';
+  if (!(current.v === 1 || v2) || !(v2 ? /^[0-9a-zA-Z-]{1,64}$/ : /^runs\/[0-9a-zA-Z-]+$/).test(current.run ?? '') || !Array.isArray(current.files))
     return json({ error: '시험 데이터 기록이 손상되었습니다.' }, 500);
-  const files = current.files.filter((f): f is string => typeof f === 'string' && LAB_FILE.test(f));
+  const ext = (f: string) => (f.endsWith('.json') ? '.json' : f.endsWith('.glb') ? '.glb' : '.bin');
+  const hashOf = (f: string): string | null => { const h = current.hash?.[f]; return typeof h === 'string' && /^[0-9a-f]{64}$/.test(h) ? h : null; };
+  const keyOf = (f: string): string | null => {
+    if (!v2) return `${prefix}/lab-clusters/${current.run}/${f}`;
+    const h = hashOf(f);
+    return h ? `${prefix}/lab-clusters/files/${h}${ext(f)}` : null;
+  };
+  const files = current.files.filter((f): f is string => typeof f === 'string' && LAB_FILE.test(f) && keyOf(f) !== null);
   if (!files.includes('index.json') || !files.includes('roots.bin')) return json({ error: '시험 데이터 기록이 손상되었습니다.' }, 500);
   const urls = Object.fromEntries(await Promise.all(files.map(async (f, i) => {
-    const key = `${prefix}/lab-clusters/${current.run}/${f}`;
+    const key = keyOf(f) as string;
     return [f, await sign(f.endsWith('.bin') && i % 2 === 1 ? altObjUrl(key) : objUrl(key), SIGNED_FOR_S)] as const;
   })));
-  return json({ run: current.run, builtAt: current.builtAt ?? null, totals: current.totals ?? null, expiresIn: SIGNED_FOR_S, urls });
+  // 내용 해시(v2): 브라우저 저장 열쇠로 — 다시 만들어도 안 바뀐 파일은 다시 받지 않는다.
+  const hash = v2 ? Object.fromEntries(files.map((f) => [f, hashOf(f)])) : null;
+  return json({ run: current.run, builtAt: current.builtAt ?? null, totals: current.totals ?? null, expiresIn: SIGNED_FOR_S, urls, hash });
 }
