@@ -827,23 +827,29 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (section?.mode !== 'box') setStatus(s => (s.startsWith('단면 상자') ? statusBeforeBox.current : s));
     if (!viewer) return;
     if (!section) { viewer.sectionClear(); return; }
-    if (section.mode === 'plane' && !prev && selectionNow.current.length) {
-      // 처음 켤 때 선택한 객체가 있으면 그 가운데를 지나는 평면(구조물 가운데는 화면 밖일 때가 많다).
-      viewer.sectionPlane(section.axis);
-      const ids = expand(selectionNow.current), loading = loadBoxes();
-      void loading?.then(boxes => {
-        const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-        for (const id of ids) {
-          if (id * 6 + 5 >= boxes.length || Number.isNaN(boxes[id * 6])) continue;
-          for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], boxes[id * 6 + a]); b[a + 3] = Math.max(b[a + 3], boxes[id * 6 + 3 + a]); }
-        }
-        if (b.every(Number.isFinite) && sectionRef.current?.mode === 'plane') viewer.sectionPlane(sectionRef.current.axis, viewer.sceneBoxOf(b).getCenter(new Vector3()));
-      });
+    if (section.mode === 'plane' && !prev) {
+      // 처음 켤 때: 지금 보는 곳(화면 가운데, 보는 거리에 맞춘 크기) — 선택한 객체가 있으면 그 가운데·그 크기에 맞춰.
+      // 구조물 가운데·공구 전체 크기 면은 화면 밖이거나 손잡이가 아주 작게 보였다(12-10).
+      const focus = viewer.viewFocus();
+      viewer.sectionPlane(section.axis, focus.point, focus.reach * 1.5);
+      if (selectionNow.current.length) {
+        const ids = expand(selectionNow.current), loading = loadBoxes();
+        void loading?.then(boxes => {
+          const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+          for (const id of ids) {
+            if (id * 6 + 5 >= boxes.length || Number.isNaN(boxes[id * 6])) continue;
+            for (let a = 0; a < 3; a++) { b[a] = Math.min(b[a], boxes[id * 6 + a]); b[a + 3] = Math.max(b[a + 3], boxes[id * 6 + 3 + a]); }
+          }
+          if (!b.every(Number.isFinite) || sectionRef.current?.mode !== 'plane') return;
+          const sel = viewer.sceneBoxOf(b), size = sel.getSize(new Vector3());
+          viewer.sectionPlane(sectionRef.current.axis, sel.getCenter(new Vector3()), Math.max(size.x, size.y, size.z) * 2 + 10);
+        });
+      }
     } else if (section.mode === 'plane' && (!prev || prev.mode !== 'plane' || prev.axis !== section.axis)) viewer.sectionPlane(section.axis);
     viewer.sectionGizmo(section.gizmo);
   }, [section]);
   useEffect(() => { setSection(null); }, [tree]);
-  /** 단면 상자: 선택한 객체 둘레(1 m 여유), 선택이 없으면 구조물 전체. */
+  /** 단면 상자: 선택한 객체 둘레(1 m 여유), 선택이 없으면 지금 보는 곳 둘레(보는 거리에 맞춤). */
   const sectionBoxFit = useCallback(async () => {
     const viewer = viewerRef.current;
     if (!viewer) return;
@@ -860,7 +866,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     }
     if (!fitted) viewer.sectionBox();
     setSection(v => ({ mode: 'box', axis: v?.axis ?? 2, gizmo: v?.gizmo && v.gizmo !== 'rotate' ? v.gizmo : 'scale' }));
-    const note = fitted ? '단면 상자: 선택한 객체 둘레(1 m 여유) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 모델 전체 — 손잡이로 크기·위치·방향 조절';
+    const note = fitted ? '단면 상자: 선택한 객체 둘레(1 m 여유) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 지금 보는 곳 둘레 — 손잡이로 크기·위치·방향 조절';
     setStatus(s => { if (!s.startsWith('단면 상자')) statusBeforeBox.current = s; return note; });
   }, [loadBoxes, selection, expand]);
   const openMarkup = useCallback(async () => {
@@ -1366,8 +1372,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                   onClick={() => { viewerRef.current?.sectionPlane(section.axis); setSection({ ...section, mode: 'plane', gizmo: section.gizmo === 'scale' ? 'translate' : section.gizmo }); }}
                   title="평면 하나로 자르기">평면</button>
                 <button type="button" className={`btn btn--sm${section.mode === 'box' ? ' btn--primary' : ''}`} onClick={() => void sectionBoxFit()}
-                  title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '모델 전체 크기의 상자 — 손잡이로 줄여 원하는 부분만 남기기'}>
-                  {selection.length ? '상자(선택)' : '상자(전체)'}</button>
+                  title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '지금 화면 가운데 보는 곳 둘레의 상자 — 손잡이로 크기·위치 조절'}>
+                  {selection.length ? '상자(선택)' : '상자(보는 곳)'}</button>
                 </span>
                 {section.mode === 'plane' && (
                   <>
