@@ -130,8 +130,11 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   let at = 0;
   results.forEach((m, k) => { m.pages[0].off = at; m.pages[0].file = 'roots.bin'; at += roots[k].length; });
   fs.writeFileSync(path.join(outDir, 'roots.bin'), Buffer.concat(roots));
-  // 지형: 단계 트리 그대로, 파일은 terrain/ 에 복사.
-  const terrain = only ? [] : terrainTree(tileset).map((t) => {
+  // 지형: 단계 트리 그대로, 파일은 terrain/ 에 복사(파일이 하나라도 없으면 — 로컬 시험 등 — 지형 없이).
+  const tree = only ? [] : terrainTree(tileset);
+  const missingTerrain = tree.filter((t) => !fs.existsSync(path.join(inDir, t.uri))).length;
+  if (missingTerrain) console.warn(`지형 파일 ${missingTerrain}개가 없어 지형 없이 만듭니다.`);
+  const terrain = missingTerrain ? [] : tree.map((t) => {
     const file = `terrain/${path.basename(t.uri)}`;
     fs.mkdirSync(path.join(outDir, 'terrain'), { recursive: true });
     fs.copyFileSync(path.join(inDir, t.uri), path.join(outDir, file));

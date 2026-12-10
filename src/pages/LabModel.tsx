@@ -14,6 +14,9 @@ import { supabase } from '../lib/supabase';
 type Phase = 'starting' | 'loading' | 'ready' | 'nogpu' | 'error';
 
 const LAB_STATS_KEY = 'mir.lab.stats';
+const LAB_TAU_KEY = 'mir.lab.tau';
+/** 단계 기준(허용 화면 오차 px): 작을수록 곱게. 1 = 기본(가장 고움). */
+const TAUS = [1, 2, 3] as const;
 
 export function LabModel() {
   const { projectId = '' } = useParams();
@@ -27,6 +30,8 @@ export function LabModel() {
   const [terrainOn, setTerrainOn] = useState(true);
   const [statsOn, setStatsOn] = useState(() => { try { return localStorage.getItem(LAB_STATS_KEY) !== '0'; } catch { return true; } });
   const [built, setBuilt] = useState<string | null>(null);
+  const [tau, setTau] = useState<number>(() => { try { const v = Number(localStorage.getItem(LAB_TAU_KEY)); return (TAUS as readonly number[]).includes(v) ? v : 1; } catch { return 1; } });
+  const tauRef = useRef(tau);
 
   useEffect(() => {
     let alive = true;
@@ -51,6 +56,7 @@ export function LabModel() {
       }
       if (!alive) { engine.dispose(); return; }
       engineRef.current = engine;
+      engine.setTau(tauRef.current);
       setPhase('loading');
       try {
         // 2) 서명된 주소(이 메뉴 전용 API)
@@ -111,6 +117,12 @@ export function LabModel() {
     return () => { canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp); };
   }, []);
 
+  const pickTau = (v: number) => {
+    tauRef.current = v;
+    setTau(v);
+    engineRef.current?.setTau(v);
+    try { localStorage.setItem(LAB_TAU_KEY, String(v)); } catch { /* storage off */ }
+  };
   const toggleStats = () => setStatsOn((v) => { try { localStorage.setItem(LAB_STATS_KEY, v ? '0' : '1'); } catch { /* storage off */ } return !v; });
   const s = stats;
 
@@ -122,6 +134,12 @@ export function LabModel() {
           <button className="btn btn--sm" disabled={phase !== 'ready'} onClick={() => engineRef.current?.frameAll()}>전체 보기</button>
           <button className={`btn btn--sm${terrainOn ? ' btn--primary' : ''}`} aria-pressed={terrainOn} disabled={phase !== 'ready'}
             onClick={() => { const on = !terrainOn; setTerrainOn(on); engineRef.current?.setTerrainShown(on); }}>지형</button>
+          <label className="threed-test2__tier" title="허용 화면 오차: 작을수록 멀리 있는 부분도 곱게 그립니다(1px 가 가장 고움)">
+            단계 기준
+            <select value={tau} onChange={(e) => pickTau(Number(e.target.value))}>
+              {TAUS.map((v) => <option key={v} value={v}>{v}px{v === 1 ? ' (가장 고움)' : ''}</option>)}
+            </select>
+          </label>
           <button className={`btn btn--sm${statsOn ? ' btn--primary' : ''}`} aria-pressed={statsOn} onClick={toggleStats}>성능 표시</button>
           <div className="spacer" />
           <span className="muted threed-test2__status">
