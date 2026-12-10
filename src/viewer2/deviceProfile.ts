@@ -30,10 +30,8 @@ export const PROFILES: Record<DeviceTier, DeviceProfile> = {
  * Picture quality over the device tier: a smaller screen error (finer levels load from farther away) with a larger
  * memory budget so they stay loaded. 「표준」 is the tier's own values.
  */
-export type Quality = 'light' | 'standard' | 'fine' | 'best';
+export type Quality = 'standard' | 'fine' | 'best';
 export const QUALITIES: Record<Quality, { label: string; error: number; memory: number }> = {
-  // 내장 그래픽 사무용 PC·발표(12-10): 먼 곳을 한 단계 거칠게, 해상도 비율 1 — 기본값은 아니고 사람이 고른다.
-  light: { label: '가볍게', error: 2, memory: 0.75 },
   standard: { label: '표준', error: 1, memory: 1 },
   fine: { label: '선명', error: 0.5, memory: 1.5 },
   best: { label: '최고', error: 0.25, memory: 2 },
