@@ -45,6 +45,7 @@ struct FOut {
 
 @fragment
 fn fs(i: VOut) -> FOut {
+  if (clipped(i.rel)) { discard; }
   var n = normalize(i.normal);
   if (dot(n, i.rel) > 0.0) { n = -n; }
   let sun = normalize(vec3f(0.3, -0.4, 1.0));

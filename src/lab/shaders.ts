@@ -13,8 +13,19 @@ struct Frame {
   params: vec4f,      // x = 허용 화면 오차(px) · y = 가까운 면(m) · z, w = 화면 크기(px)
   planes: array<vec4f, 5>,
   counts: vec4u,      // x = 덩어리 칸 수 · y = 보이는 목록 한쪽 크기 · z = 점검 스위치(1 화면 밖 제외 끔, 2 단계 고르기 끔)
+  clip: array<vec4f, 6>, // 단면 평면(카메라 기준): dot(xyz, rel) + w >= 0 인 쪽만 남는다
+  clipInfo: vec4u,    // x = 단면 평면 수 · y = 1 이면 외곽선 끔
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+/** 단면에 잘려 나간 쪽이면 true(카메라 기준 위치). */
+fn clipped(rel: vec3f) -> bool {
+  for (var i = 0u; i < frame.clipInfo.x; i++) {
+    let p = frame.clip[i];
+    if (dot(p.xyz, rel) + p.w < 0.0) { return true; }
+  }
+  return false;
+}
 `;
 
 export const CULL_WGSL = /* wgsl */`
@@ -60,6 +71,11 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
       let p = frame.planes[i];
       if (dot(p.xyz, c) + p.w < -r) { return; }
     }
+  }
+  // 단면에 통째로 잘려 나간 덩어리도 뺀다.
+  for (var i = 0u; i < frame.clipInfo.x; i++) {
+    let p = frame.clip[i];
+    if (dot(p.xyz, c) + p.w < -r) { return; }
   }
   var t = (info >> 27u) & 1u;
   if ((dbg & 4u) != 0u) { t = 0u; }
@@ -130,6 +146,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
   o.pos.z = o.pos.z * (1.0 + rank * 9.5367e-7);
   o.rel = rel;
   o.color = unpack4x8unorm(vertices[v + 2u]);
+  // 색 구분(파일별·분류별): 상태 단어의 위 24비트 색(기존 화면과 같은 규칙 — 선택·강조가 위)
+  if ((st & 8u) != 0u) { o.color = vec4f(f32((st >> 24u) & 255u) / 255.0, f32((st >> 16u) & 255u) / 255.0, f32((st >> 8u) & 255u) / 255.0, o.color.a); }
   if ((st & 2u) != 0u) { o.color = vec4f(0.149, 0.502, 1.0, 1.0); } // 선택(기존 화면과 같은 파랑)
   else if ((st & 4u) != 0u) { o.color = vec4f(1.0, 0.62, 0.078, 1.0); } // 강조(같은 주황)
   if ((frame.counts.z & 4u) != 0u) { // 점검: 단계별 색(원본 빨강 → 굵을수록 파랑), 투명 표시는 노랑
@@ -148,6 +166,7 @@ struct FOut {
 
 @fragment
 fn fs(i: VOut) -> FOut {
+  if (clipped(i.rel)) { discard; }
   var n = normalize(cross(dpdx(i.rel), dpdy(i.rel)));
   if (dot(n, i.rel) > 0.0) { n = -n; }
   let sun = normalize(vec3f(0.3, -0.4, 1.0));
@@ -165,6 +184,7 @@ fn fs(i: VOut) -> FOut {
 export const COMPOSITE_WGSL = /* wgsl */`
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var ids: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> flags: vec4u;  // x = 1 이면 외곽선 끔
 
 struct VOut { @builtin(position) pos: vec4f };
 
@@ -192,7 +212,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
   let here = textureLoad(ids, p, 0);
   let n = differs(here.rgb, p + vec2i(1, 0), size) + differs(here.rgb, p + vec2i(0, 1), size)
     + differs(here.rgb, p - vec2i(1, 0), size) + differs(here.rgb, p - vec2i(0, 1), size);
-  var edge = step(0.5, n) * step(n, 2.5);
+  var edge = step(0.5, n) * step(n, 2.5) * select(1.0, 0.0, (flags.x & 1u) != 0u);
   let metres = here.a * 2000.0;
   edge = edge * mix(1.0, 0.25, smoothstep(250.0, 1200.0, metres));
   let c = textureLoad(picture, p, 0).rgb;
