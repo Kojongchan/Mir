@@ -17,6 +17,7 @@
 // =====================================================================
 import { createClient } from '@supabase/supabase-js';
 import { AwsClient } from 'aws4fetch';
+import { presigner } from './_presign';
 
 export const config = { runtime: 'edge' };
 
@@ -420,10 +421,14 @@ export default async function handler(req: Request): Promise<Response> {
       try { kept = JSON.parse(keptText ?? 'null') as SignedTileset | null; } catch { kept = null; }
       if (kept?.v === 1 && kept.run === current.run && kept.metaKey === metaKey && kept.expiresAt - now > SIGNED_REUSE_S * 1000 && kept.urls)
         return json({ run: current.run, builtAt: current.builtAt, expiresIn: Math.floor((kept.expiresAt - now) / 1000), urls: kept.urls, meta: kept.meta });
-      // Every other tile file on the second host name (tileset.json and objects.bin stay on the first).
+      // Every other tile file on the second host name (tileset.json and objects.bin stay on the first). One signer for
+      // the whole list (api/_presign.ts: the day's key imported once — aws4fetch imported it again for each file).
+      const sign = await presigner({ accessKeyId: R2_ACCESS_KEY_ID as string, secretAccessKey: R2_SECRET_ACCESS_KEY as string });
       const [urls, meta] = await Promise.all([
-        Promise.all(paths.map(async (p, i) =>
-          [p, await r2PresignGet(keyOf(p) as string, SIGNED_FOR_S, p.endsWith('.glb') && i % 2 === 1)] as const)).then(Object.fromEntries),
+        Promise.all(paths.map(async (p, i) => {
+          const key = keyOf(p) as string;
+          return [p, await sign(p.endsWith('.glb') && i % 2 === 1 ? altObjUrl(key) : objUrl(key), SIGNED_FOR_S)] as const;
+        })).then(Object.fromEntries),
         metaIndex(dir, SIGNED_FOR_S, pointer),
       ]);
       const fresh: SignedTileset = { v: 1, run: current.run as string, metaKey, expiresAt: now + SIGNED_FOR_S * 1000, urls, meta };

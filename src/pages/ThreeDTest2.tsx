@@ -25,7 +25,7 @@ import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
-import { readSignedTiles, saveSignedTiles, type SignedTiles } from '../viewer2/signedTiles';
+import { readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from '../viewer2/signedTiles';
 import { Sim45dDock } from '../components/sim45d/Sim45dDock';
 import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
 import { useSim45d } from '../components/sim45d/useSim45d';
@@ -104,8 +104,8 @@ function svfTiles(): 'lite' | 'svf' {
     const q = new URLSearchParams(window.location.search).get('tiles');
     if (q === 'svf') localStorage.setItem('mir.viewer2.tiles', 'svf');
     else if (q === 'lite') localStorage.removeItem('mir.viewer2.tiles');
-    return localStorage.getItem('mir.viewer2.tiles') === 'svf' ? 'svf' : 'lite';
-  } catch { return 'lite'; }
+  } catch { /* storage off */ }
+  return svfTilesChoice();
 }
 
 export function ThreeDTest2({ variant, project = false, purpose = 'model', onUnavailable, sim = false }: {

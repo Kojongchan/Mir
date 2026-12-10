@@ -34,3 +34,12 @@ export async function saveSignedTiles(scope: string, value: SignedTiles): Promis
 export async function clearSignedTiles(): Promise<void> {
   try { if (typeof caches !== 'undefined') await caches.delete(CACHE); } catch { /* nothing kept */ }
 }
+
+/**
+ * Which tiles the precise screens (통합모델·4D/5D) open: the lightened ones (tiles3d-lite — the same shape with fewer
+ * triangles; the server answers with the svf tileset where a model has none), unless this browser chose the svf ones
+ * for comparison (?tiles=svf on the model page).
+ */
+export function svfTilesChoice(): 'lite' | 'svf' {
+  try { return localStorage.getItem('mir.viewer2.tiles') === 'svf' ? 'svf' : 'lite'; } catch { return 'lite'; }
+}

@@ -29,6 +29,7 @@ function api(store) {
   const exports = {};
   new Function('exports', 'require', 'process', 'fetch', code)(exports, name => {
     if (name === 'aws4fetch') return { AwsClient };
+    if (name === './_presign') return { presigner: async () => async url => url }; // signed as the stub above: unchanged
     if (name === '@supabase/supabase-js') return { createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u' } } }) } }) };
     throw new Error(name);
   }, { env }, async () => { throw new Error('no dispatch'); });
