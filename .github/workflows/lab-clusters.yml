@@ -1,0 +1,56 @@
+name: 신엔진 시험 데이터(덩어리 단계)
+run-name: Lab cluster data for the new engine test (D41)
+
+# 신엔진 시험(결정 D41): 현장 통합모델의 가벼운 타일(tiles3d-lite, 읽기만)로 덩어리 단계 데이터를 만들어
+# R2 <model>/lab-clusters/ 에만 쓴다. 기존 타일·뷰어와 별개(scripts/lab/publish.mjs).
+# 실행: Actions 에서 수동(현장 이름) 또는 작업 브랜치에서 .github/lab-request.json 을 바꿔 푸시.
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: '현장 이름(그 현장 통합모델(3D)의 모델로 만든다)'
+        required: true
+        default: 'TEST 프로젝트'
+  push:
+    branches: ['claude/3d-view-testing-hlrugl']
+    paths: ['.github/lab-request.json']
+
+# R2 에 쓰는 다른 작업(convert-4d.yml)과 차례로(용량 상한을 함께 본다).
+concurrency:
+  group: mir-r2-writer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Prepare lab runtime
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab/scripts/lab" "$RUNNER_TEMP/lab/.github"
+          cp scripts/lab/*.mjs "$RUNNER_TEMP/lab/scripts/lab/"
+          cp scripts/cache-key.mjs scripts/storage-budget.mjs "$RUNNER_TEMP/lab/scripts/"
+          cp .github/lab-request.json "$RUNNER_TEMP/lab/.github/" 2>/dev/null || true
+          npm install --prefix "$RUNNER_TEMP/lab" --ignore-scripts --no-audit --no-fund @aws-sdk/client-s3@3 meshoptimizer@1.3.0
+      - name: Build and publish
+        env:
+          PROJECT_NAME: ${{ github.event.inputs.project_name }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [ -n "$PROJECT_NAME" ]; then
+            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --project "$PROJECT_NAME" --jobs 4 --work "$RUNNER_TEMP/lab-work"
+          else
+            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --jobs 4 --work "$RUNNER_TEMP/lab-work"
+          fi

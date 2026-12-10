@@ -53,6 +53,19 @@ export async function buildTile(buf, tileIndex, uri) {
   return { meta, encoded };
 }
 
+/** tileset.json → 지형(항공사진) 원본 단계 타일 목록. 지형은 덩어리로 바꾸지 않고 파일 그대로 그린다(기존 화면과 같은 지형). */
+export function terrainLeaves(tileset) {
+  const out = [];
+  const visit = (n, kind) => {
+    const k = n.extras?.mir ?? kind;
+    const uri = n.content?.uri;
+    if (uri && +n.geometricError === 0 && k === 'terrain') out.push(uri);
+    for (const c of n.children ?? []) visit(c, k);
+  };
+  visit(tileset.root, 'root');
+  return out;
+}
+
 /** tileset.json → 원본 단계(오차 0) 구조물 타일 목록(지형 제외), 트리 순서. */
 export function structureLeaves(tileset) {
   const out = [];
@@ -110,11 +123,19 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   let at = 0;
   results.forEach((m, k) => { m.pages[0].off = at; m.pages[0].file = 'roots.bin'; at += roots[k].length; });
   fs.writeFileSync(path.join(outDir, 'roots.bin'), Buffer.concat(roots));
+  // 지형: 파일 그대로 terrain/ 에 복사.
+  const terrain = only ? [] : terrainLeaves(tileset).map((u) => {
+    const name = `terrain/${path.basename(u)}`;
+    fs.mkdirSync(path.join(outDir, 'terrain'), { recursive: true });
+    fs.copyFileSync(path.join(inDir, u), path.join(outDir, name));
+    return name;
+  });
   const index = {
     v: FORMAT_VERSION, kind: 'mir-lab-clusters', createdAt: new Date().toISOString(), source: 'tiles3d-lite 원본 단계',
     limits: { page: PAGE_LIMITS, root: ROOT_LIMITS, clusterWords: CLUSTER_WORDS }, config: DEFAULT_CONFIG,
     totals: { ...totals, tiles: results.length, seconds: Math.round((Date.now() - started) / 1000) },
     tiles: results,
+    terrain,
   };
   fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index));
   console.log(JSON.stringify(index.totals));

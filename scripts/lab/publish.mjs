@@ -1,0 +1,150 @@
+// 신엔진 시험(D41) 데이터 만들기 — GitHub Actions(.github/workflows/lab-clusters.yml)에서 돈다.
+//   현장 이름 → 그 현장 통합모델(3D)의 모델(acc_default_urn) → 가벼운 타일(R2 <model>/tiles3d-lite, 읽기만) 받기
+//   → 덩어리 단계 빌드(build.mjs) → R2 <model>/lab-clusters/runs/<id>/ 에 올리기 → <model>/lab-clusters/current.json
+//   → 예전 시험 실행분 지우기(lab-clusters 안에서만).
+// 기존 타일·폴더는 읽기만 하고 쓰지 않는다. 로그에 현장·모델 식별자를 남기지 않는다(공개 저장소).
+//   env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+//   node scripts/lab/publish.mjs --project "<현장 이름>" [--jobs 4] [--work <폴더>] [--dry 1]
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { cacheKey } from '../cache-key.mjs';
+import { checkStorageBudget } from '../storage-budget.mjs';
+
+const env = process.env;
+const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
+const here = path.dirname(fileURLToPath(import.meta.url));
+let projectName = arg('project', '');
+if (!projectName) {
+  try { projectName = JSON.parse(fs.readFileSync(path.resolve(here, '../../.github/lab-request.json'), 'utf8')).project ?? ''; } catch { /* 없음 */ }
+}
+if (!projectName) throw new Error('현장 이름(--project)이 없습니다.');
+const jobs = Number(arg('jobs', Math.max(1, os.cpus().length)));
+const work = path.resolve(arg('work', path.join(os.tmpdir(), 'mir-lab')));
+const dry = arg('dry', '') === '1';
+for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'])
+  if (!env[k]) throw new Error(`환경변수 ${k} 가 없습니다.`);
+
+// 1) 현장 → 통합모델(3D) 모델
+const q = `${env.SUPABASE_URL}/rest/v1/projects?select=id,acc_default_urn&name=eq.${encodeURIComponent(projectName)}`;
+const rows = await (await fetch(q, { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } })).json();
+if (!Array.isArray(rows) || rows.length !== 1) throw new Error(`이름이 「${projectName}」인 현장을 하나로 찾지 못했습니다(${Array.isArray(rows) ? rows.length : '오류'}).`);
+const urn = rows[0].acc_default_urn;
+if (!urn) throw new Error('이 현장에 통합모델(3D) 모델이 지정되어 있지 않습니다.');
+
+// 2) R2
+const { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = await import('@aws-sdk/client-s3');
+const client = new S3Client({ region: 'auto', endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  credentials: { accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY } });
+const Bucket = env.R2_BUCKET;
+const missing = (e) => e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404;
+async function getBytes(Key) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await client.send(new GetObjectCommand({ Bucket, Key }));
+      const b = Buffer.from(await r.Body.transformToByteArray());
+      return b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b, { maxOutputLength: 1024 * 1048576 }) : b;
+    } catch (e) {
+      if (missing(e)) return null;
+      if (attempt >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+}
+const getJson = async (Key) => { const b = await getBytes(Key); return b ? JSON.parse(b.toString()) : null; };
+async function put(Key, Body, ContentType) {
+  for (let attempt = 0; ; attempt++) {
+    try { await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentType, ContentLength: Body.length })); return; }
+    catch (e) { if (attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); }
+  }
+}
+async function listAll(Prefix) {
+  const out = [];
+  let token;
+  do {
+    const r = await client.send(new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken: token }));
+    for (const o of r.Contents ?? []) out.push({ key: o.Key, size: o.Size });
+    token = r.IsTruncated ? r.NextContinuationToken : undefined;
+  } while (token);
+  return out;
+}
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+}
+
+// 모델 폴더(api/aps-convert.ts·build-tiles3d.mjs 와 같은 규칙, 읽기만): 새 열쇠, 그 별칭(alias.json)이 있으면 별칭 쪽.
+let prefix = cacheKey(urn);
+let lite = await getJson(`${prefix}/tiles3d-lite/current.json`);
+if (!lite) {
+  const alias = await getJson(`${prefix}/alias.json`);
+  if (alias && alias.urn === urn && /^[A-Za-z0-9]{1,64}$/.test(alias.prefix ?? '')) {
+    prefix = alias.prefix;
+    lite = await getJson(`${prefix}/tiles3d-lite/current.json`);
+  }
+}
+if (!lite || !/^runs\/[a-zA-Z0-9-]+$/.test(lite.run ?? '') || !Array.isArray(lite.files)) throw new Error('이 모델의 가벼운 타일(tiles3d-lite)이 없습니다.');
+console.log(`가벼운 타일: 기록 v${lite.v} · 파일 ${lite.files.length}개 · 만든 때 ${lite.builtAt ?? '?'}`);
+
+// 3) 받기
+const src = path.join(work, 'src'), out = path.join(work, 'out');
+fs.rmSync(work, { recursive: true, force: true });
+fs.mkdirSync(path.join(src, 'c'), { recursive: true });
+const keyOf = (p) => {
+  if (lite.v === 2 && p.startsWith('c/')) { const h = lite.hash?.[p]; return /^[0-9a-f]{64}$/.test(h ?? '') ? `${prefix}/tiles3d-lite/files/${h}.glb` : null; }
+  return `${prefix}/tiles3d-lite/${lite.run}/${p}`;
+};
+const wanted = lite.files.filter((p) => typeof p === 'string' && (p === 'tileset.json' || /^c\/[a-z]\d+(?:-\d+)?\.glb$/.test(p)));
+let got = 0, gotBytes = 0;
+const t0 = Date.now();
+await pool(wanted, 24, async (p) => {
+  const k = keyOf(p);
+  if (!k) throw new Error(`파일 열쇠 없음: ${p}`);
+  const b = await getBytes(k);
+  if (!b) throw new Error(`파일 없음: ${p}`);
+  fs.writeFileSync(path.join(src, p), b);
+  got++; gotBytes += b.length;
+  if (got % 500 === 0) console.log(`받기 ${got}/${wanted.length} · ${(gotBytes / 1048576).toFixed(0)} MB`);
+});
+console.log(`받기 끝: ${got}개 · ${(gotBytes / 1048576).toFixed(0)} MB · ${Math.round((Date.now() - t0) / 1000)} s`);
+
+// 4) 덩어리 빌드
+const r = spawnSync(process.execPath, [path.join(here, 'build.mjs'), '--in', src, '--out', out, '--jobs', String(jobs)], { stdio: 'inherit' });
+if (r.status !== 0) throw new Error(`빌드 실패(${r.status})`);
+const index = JSON.parse(fs.readFileSync(path.join(out, 'index.json'), 'utf8'));
+const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => fs.statSync(path.join(out, f)).isFile()).map((f) => f.split(path.sep).join('/'));
+const bytes = files.reduce((a, f) => a + fs.statSync(path.join(out, f)).size, 0);
+console.log(`빌드 끝: 파일 ${files.length}개 · ${(bytes / 1048576).toFixed(0)} MB · 타일 ${index.tiles.length} · 지형 ${index.terrain?.length ?? 0}`);
+if (dry) { console.log('시험 실행(--dry 1): 올리지 않음'); process.exit(0); }
+
+// 5) 용량 확인(무료 10 GB 안: 9.8 GB 상한) — 지우기 전에 더한 값으로(보수적으로).
+const budget = await checkStorageBudget(async (token) => client.send(new ListObjectsV2Command({ Bucket, ContinuationToken: token })), bytes);
+console.log(`저장소: 지금 ${(budget.bytes / 1e9).toFixed(2)} GB + 올림 ${(bytes / 1e9).toFixed(2)} GB = ${(budget.projectedBytes / 1e9).toFixed(2)} GB (상한 ${(budget.limit / 1e9).toFixed(1)} GB)`);
+
+// 6) 올리기
+const run = `runs/${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)}-${randomUUID().slice(0, 8)}`;
+const base = `${prefix}/lab-clusters`;
+let sent = 0, sentBytes = 0;
+const t1 = Date.now();
+await pool(files, 16, async (f) => {
+  const body = fs.readFileSync(path.join(out, f));
+  await put(`${base}/${run}/${f}`, body, f.endsWith('.json') ? 'application/json' : f.endsWith('.glb') ? 'model/gltf-binary' : 'application/octet-stream');
+  sent++; sentBytes += body.length;
+  if (sent % 200 === 0) console.log(`올리기 ${sent}/${files.length} · ${(sentBytes / 1048576).toFixed(0)} MB`);
+});
+console.log(`올리기 끝: ${sent}개 · ${(sentBytes / 1048576).toFixed(0)} MB · ${Math.round((Date.now() - t1) / 1000)} s`);
+const current = { v: 1, kind: 'mir-lab-clusters', run, files, bytes, builtAt: new Date().toISOString(), source: { liteRun: lite.run, liteBuiltAt: lite.builtAt ?? null }, totals: index.totals };
+await put(`${base}/current.json`, Buffer.from(JSON.stringify(current)), 'application/json');
+console.log(`공개: ${run}`);
+
+// 7) 예전 실행분 지우기(lab-clusters/runs 안에서만)
+const old = (await listAll(`${base}/runs/`)).filter((o) => !o.key.startsWith(`${base}/${run}/`));
+for (let i = 0; i < old.length; i += 1000) {
+  const batch = old.slice(i, i + 1000);
+  await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: batch.map((o) => ({ Key: o.key })), Quiet: true } }));
+}
+console.log(`예전 실행분 정리: ${old.length}개 · ${(old.reduce((a, o) => a + o.size, 0) / 1048576).toFixed(0)} MB`);
