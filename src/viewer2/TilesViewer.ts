@@ -91,6 +91,8 @@ export type ViewerStats = {
   firstFrameMs: number | null; settledMs: number | null;
   /** The graphics chip, the drawing size in device pixels and whether edges are smoothed (MSAA). */
   gpu: string; drawWidth: number; drawHeight: number; msaa: boolean;
+  /** Frames drawn while the camera moved since the model opened, and their time (ms): the smoothness people feel. */
+  moveFrames: number; moveMs: number;
 };
 type TileStats = { downloading: number; parsing: number; loaded: number; failed: number };
 /** True from the first queued tile until every download/parse has finished (not in the library's typings). */
@@ -146,6 +148,8 @@ export class TilesViewer {
   private firstFrameMs: number | null = null;
   /** The graphics chip (performance line). */
   private gpu = '';
+  /** Frames and time while the camera moved, since the model opened (stats: moveFrames, moveMs). */
+  private moved = { frames: 0, ms: 0 };
   private settledMs: number | null = null;
   private lastStats = 0;
   /** Path → signed URL of the open tileset (kept so renewed URLs apply to later requests), and back. */
@@ -336,6 +340,7 @@ export class TilesViewer {
     this.pathBySigned.clear();
     this.retry = { at: 0, delay: 2000 };
     this.state = new ObjectStateTexture(objects);
+    this.moved = { frames: 0, ms: 0 };
     this.surface = { opaque: createSurfaceMaterial(this.state, false), transparent: createSurfaceMaterial(this.state, true) };
     this.pickMaterial = createPickMaterial(this.state);
     this.ghostMaterial = createGhostMaterial(this.state);
@@ -881,6 +886,7 @@ export class TilesViewer {
       firstFrameMs: this.firstFrameMs, settledMs: this.settledMs, cacheHits: this.tileCache?.hits ?? 0,
       prefetched: this.tileCache?.prefetched ?? 0, prefetchedMB: Math.round((this.tileCache?.prefetchedBytes ?? 0) / 1048576),
       gpu: this.gpu, drawWidth: this.renderer.domElement.width, drawHeight: this.renderer.domElement.height, msaa: this.samples > 0,
+      moveFrames: this.moved.frames, moveMs: Math.round(this.moved.ms),
     };
   }
 
@@ -1854,7 +1860,10 @@ export class TilesViewer {
     this.raf = requestAnimationFrame(this.loop);
     const dt = this.clock.getDelta();
     const moved = this.walkState ? this.walkFrame(dt) : this.controls.update(dt);
-    if (moved) { this.dirty = true; this.needsUpdate = true; this.view++; this.moving = true; this.viewChanged = true; }
+    if (moved) {
+      this.dirty = true; this.needsUpdate = true; this.view++; this.moving = true; this.viewChanged = true;
+      if (dt < 1) { this.moved.frames++; this.moved.ms += dt * 1000; } // a stall over 1 s (tab hidden) is not a frame
+    }
     else if (this.moving) { this.moving = false; this.sampleWanted = this.roomWanted = true; } // at rest: sample what is under the mouse now
     if (moved && this.fastNav) {
       // 움직이는 동안의 프레임 간격으로 이 기기에 맞는 단계를 배운다(느리면 가볍게, 넉넉하면 되돌림).

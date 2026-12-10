@@ -25,6 +25,7 @@ import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
+import { trackViewerPerf } from '../viewer2/perfReport';
 import { pendingSignedTiles, readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from '../viewer2/signedTiles';
 import { Sim45dDock } from '../components/sim45d/Sim45dDock';
 import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
@@ -285,6 +286,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [treeOpen, setTreeOpen] = useState(() => !narrowScreen() && purpose !== 'clash');
   const [propsOpen, setPropsOpen] = useState(() => !narrowScreen() && purpose !== 'clash');
 
+  /** Where this screen is, for the performance record (read once when the viewer starts). */
+  const perfWhere = useRef({ projectId, screen: sim ? '4d5d' : project ? purpose : 'test' });
+
   useEffect(() => {
     if (!canvasRef.current) return;
     let viewer: TilesViewer;
@@ -297,7 +301,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     viewer.onWalk = info => { setWalk(info.on ? info : null); if (info.on) setPlacing(false); };
     viewerRef.current = viewer;
     setViewerReady(true);
-    return () => { viewer.dispose(); viewerRef.current = null; setViewerReady(false); };
+    // 기기별 성능 기록(내장 그래픽 사무용·현장 PC를 가 보지 않고 재기 위해): 화면이 안정된 뒤 한 번.
+    const stopPerf = trackViewerPerf(viewer, perfWhere.current.projectId, perfWhere.current.screen);
+    return () => { stopPerf(); viewer.dispose(); viewerRef.current = null; setViewerReady(false); };
   }, []);
 
   // Narrow screens: the open panel is a bottom sheet; keep the model centred above it.
