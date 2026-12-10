@@ -7,6 +7,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import CameraControls from 'camera-controls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, MeshBasicMaterial, Object3D as SceneObject, PlaneGeometry } from 'three';
+import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace } from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -130,6 +131,8 @@ export class TilesViewer {
   private pickMaterial: ReturnType<typeof createPickMaterial> | null = null;
   /** 간섭 보기 반투명·투명: the blended pass over the picture (objectState.ts createGhostMaterial). */
   private ghostMaterial: ReturnType<typeof createGhostMaterial> | null = null;
+  /** warmShaders' terrain stand-in, held so its program stays compiled for the terrain tiles. */
+  private warmTerrain: Material | null = null;
   private readonly pickTarget = new WebGLRenderTarget(1, 1);
   private readonly clock = new Clock();
   private readonly resize: ResizeObserver;
@@ -288,6 +291,43 @@ export class TilesViewer {
     this.raf = requestAnimationFrame(this.loop);
   }
 
+  /**
+   * Prepares the drawing programs while the first tiles download (12-10, office PCs with integrated graphics): each
+   * program is otherwise compiled the first time it is used — the first picture, the first move (빠른 이동 draws to the
+   * screen without the outline pass: another variant) and the first pick under the mouse — and on Windows a compile
+   * holds the page for a moment. Stand-in meshes carry the same attributes as the tiles (COLOR_0 is RGBA), so the
+   * programs made here are the ones the tiles use.
+   */
+  private warmShaders(): void {
+    const surface = this.surface, pick = this.pickMaterial;
+    if (!surface || !pick) return;
+    const geo = new StandInGeometry();
+    geo.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    geo.setAttribute('color', new Float32BufferAttribute(new Array(12).fill(1), 4));
+    geo.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+    geo.setAttribute('_feature_id_0', new Float32BufferAttribute([0, 0, 0], 1));
+    const photo = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    photo.colorSpace = SRGBColorSpace;
+    photo.needsUpdate = true;
+    const terrain = createTerrainMaterial(photo);
+    const drawn = new Scene(), picked = new Scene();
+    for (const m of [surface.opaque, surface.transparent, terrain]) drawn.add(new Mesh(geo, m));
+    picked.add(new Mesh(geo, pick));
+    const r = this.renderer, before = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
+    try {
+      // Any render target (the outline pass's, the pick's) shares one variant; the screen is the other.
+      r.setRenderTarget(this.pickTarget);
+      jobs.push(r.compileAsync(drawn, this.camera, this.scene), r.compileAsync(picked, this.camera, this.scene));
+      r.setRenderTarget(null);
+      jobs.push(r.compileAsync(drawn, this.camera, this.scene));
+    } catch { /* an old browser: programs compile on first use, as before */ } finally { r.setRenderTarget(before); }
+    // The stand-in terrain material is kept with the tiles: a program no material uses is deleted, and the terrain
+    // tiles (each its own material) may arrive after these compiles finish.
+    this.warmTerrain?.dispose();
+    this.warmTerrain = terrain;
+    void Promise.allSettled(jobs).then(() => geo.dispose());
+  }
+
   /** Open a published tileset: `urls` maps its relative paths (tileset.json, c/*.glb, objects.bin) to signed URLs. */
   open(urls: Record<string, string>, objects: number): void {
     this.sectionClear(); // a section belongs to the model it was made on
@@ -299,6 +339,7 @@ export class TilesViewer {
     this.surface = { opaque: createSurfaceMaterial(this.state, false), transparent: createSurfaceMaterial(this.state, true) };
     this.pickMaterial = createPickMaterial(this.state);
     this.ghostMaterial = createGhostMaterial(this.state);
+    this.warmShaders();
     const tiles = new TilesRenderer(`${BASE}tileset.json`);
     // Terrain photos are KTX2 (Basis): transcoded in workers to the GPU's compressed format. The plugin disposes
     // the loader with these tiles, so each opened tileset gets its own.
@@ -870,6 +911,7 @@ export class TilesViewer {
     this.surface?.opaque.dispose(); this.surface?.transparent.dispose(); this.pickMaterial?.dispose();
     this.state?.texture.dispose();
     this.surface = null; this.pickMaterial = null; this.ghostMaterial?.dispose(); this.ghostMaterial = null; this.state = null;
+    this.warmTerrain?.dispose(); this.warmTerrain = null;
   }
 
   private applyProfile(tiles: TilesRenderer) {
