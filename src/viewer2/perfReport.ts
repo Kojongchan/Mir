@@ -10,17 +10,25 @@ import type { TilesViewer } from './TilesViewer';
  */
 export function trackViewerPerf(viewer: TilesViewer, projectId: string, screen: string): () => void {
   let sent = false, timer = 0;
+  // The picture size as last seen in use: closing the screen shrinks the canvas to 1×1 before the record is sent.
+  let size = { w: 0, h: 0 };
+  const look = (): ReturnType<TilesViewer['stats']> | null => {
+    try {
+      const s = viewer.stats();
+      if (s.drawWidth > 1 && s.drawHeight > 1) size = { w: s.drawWidth, h: s.drawHeight };
+      return s;
+    } catch { return null; } // closed
+  };
   const send = () => {
     if (sent) return;
-    let s: ReturnType<TilesViewer['stats']>;
-    try { s = viewer.stats(); } catch { return; }
-    if (s.settledMs === null) return;
+    const s = look();
+    if (!s || s.settledMs === null) return;
     sent = true;
     const nav = navigator as Navigator & { deviceMemory?: number };
     const row = {
       project_id: projectId || null, screen,
       gpu: s.gpu.slice(0, 80), tier: s.tier,
-      draw_w: s.drawWidth, draw_h: s.drawHeight,
+      draw_w: size.w || s.drawWidth, draw_h: size.h || s.drawHeight,
       screen_w: window.screen?.width ?? null, screen_h: window.screen?.height ?? null, dpr: window.devicePixelRatio || 1,
       msaa: s.msaa, first_ms: s.firstFrameMs, settled_ms: s.settledMs,
       triangles: s.triangles, draw_calls: s.drawCalls,
@@ -32,9 +40,9 @@ export function trackViewerPerf(viewer: TilesViewer, projectId: string, screen: 
     void supabase.from('viewer_perf').insert(row).then(() => undefined, () => undefined);
   };
   const poll = window.setInterval(() => {
-    let settled = false;
-    try { settled = viewer.stats().settledMs !== null; } catch { /* closed */ }
-    if (settled && !timer) { timer = window.setTimeout(send, 45_000); window.clearInterval(poll); }
+    const s = look();
+    if (s && s.settledMs !== null && !timer) timer = window.setTimeout(send, 45_000);
+    if (sent) window.clearInterval(poll);
   }, 2000);
   const onHide = () => { if (document.visibilityState === 'hidden') send(); };
   document.addEventListener('visibilitychange', onHide);
