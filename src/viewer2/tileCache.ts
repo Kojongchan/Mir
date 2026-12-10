@@ -27,6 +27,22 @@ export function runOf(tilesetUrl: string): { model: string; run: string } | null
 export type TileCacheStats = { hits: number; stored: number; prefetched: number; prefetchedBytes: number; pruned: number };
 
 /**
+ * Downloads in progress, by cache key, shared by every plugin of this page: the viewer, the prefetch round and the
+ * warm-up on the project page (warmModel.ts) can ask for the same file at the same moment — the 6.6 MB first tile was
+ * fetched twice when 통합모델 was opened a few seconds after the project page. The second asker waits for the first
+ * and reads the cache.
+ */
+const inflight = new Map<string, Promise<void>>();
+
+/** Marks a download of `key` as running until the returned function is called. */
+function begin(key: string): () => void {
+  let done!: () => void;
+  const p = new Promise<void>(res => { done = res; });
+  inflight.set(key, p);
+  return () => { if (inflight.get(key) === p) inflight.delete(key); done(); };
+}
+
+/**
  * A 3d-tiles-renderer plugin that answers tile downloads from the cache and stores what it fetches. `urls`: the run's
  * files (path → signed URL; renewed URLs keep their paths and hashes); `pathOf` maps a request URL back to its path
  * (null: not a tile file, fetched as usual).
@@ -59,9 +75,20 @@ export function tileCachePlugin(model: string, run: string, urls: Record<string,
       const key = keyOf(path, url);
       const hit = await cache.match(key).catch(() => undefined);
       if (hit) { stats.hits++; return hit; }
-      const res = await fetch(url, options);
-      if (res.ok) cache.put(key, res.clone()).then(() => { stats.stored++; }, () => {});
-      return res;
+      const pending = inflight.get(key);
+      if (pending) {
+        // Someone else is fetching this file now: wait for it rather than download it twice.
+        await pending;
+        const kept = await cache.match(key).catch(() => undefined);
+        if (kept) { stats.hits++; return kept; }
+      }
+      const end = begin(key);
+      try {
+        const res = await fetch(url, options);
+        if (res.ok) cache.put(key, res.clone()).then(() => { stats.stored++; }, () => {}).finally(end);
+        else end();
+        return res;
+      } catch (e) { end(); throw e; }
     },
     /** Whether a file of this run is in the cache (false when the cache is unavailable). */
     async has(path: string): Promise<boolean> {
@@ -72,12 +99,18 @@ export function tileCachePlugin(model: string, run: string, urls: Record<string,
     async store(path: string, url: string, signal?: AbortSignal): Promise<number> {
       const cache = await ready;
       if (!cache) return 0;
-      const res = await fetch(url, { signal });
-      if (!res.ok) return 0;
-      const body = await res.arrayBuffer();
-      await cache.put(keyOf(path, url), new Response(body, { headers: { 'content-type': res.headers.get('content-type') ?? 'application/octet-stream' } }));
-      stats.prefetched++; stats.prefetchedBytes += body.byteLength;
-      return body.byteLength;
+      const key = keyOf(path, url);
+      const pending = inflight.get(key);
+      if (pending) { await pending; return 0; } // already on its way into the cache
+      const end = begin(key);
+      try {
+        const res = await fetch(url, { signal });
+        if (!res.ok) return 0;
+        const body = await res.arrayBuffer();
+        await cache.put(key, new Response(body, { headers: { 'content-type': res.headers.get('content-type') ?? 'application/octet-stream' } }));
+        stats.prefetched++; stats.prefetchedBytes += body.byteLength;
+        return body.byteLength;
+      } finally { end(); }
     },
   };
 }

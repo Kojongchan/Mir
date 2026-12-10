@@ -13,7 +13,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { ObjectStateTexture, createGhostMaterial, createPickMaterial, createSurfaceMaterial, createTerrainMaterial, type GhostMode } from './objectState';
 import { OutlinePass } from './outline';
 import { snapNear, type SnapResult } from './snap';
-import { PROFILES, detailOf, probeDevice, type DeviceProfile, type DeviceTier, type Quality } from './deviceProfile';
+import { PROFILES, detailOf, gpuLabel, probeDevice, type DeviceProfile, type DeviceTier, type Quality } from './deviceProfile';
 import { runOf, tileCachePlugin, type TileCacheStats } from './tileCache';
 import { nearestFiles, structureFiles, type NearbyFile } from './prefetch';
 import { PIVOT_REACH, ROOM_H, ROOM_REACH, ROOM_W, roomSize, unpackDepth, wheelStep } from './navigation';
@@ -88,6 +88,8 @@ export type ViewerStats = {
   /** Files fetched ahead around resting views (prefetch.ts) and their size. */
   prefetched: number; prefetchedMB: number;
   firstFrameMs: number | null; settledMs: number | null;
+  /** The graphics chip, the drawing size in device pixels and whether edges are smoothed (MSAA). */
+  gpu: string; drawWidth: number; drawHeight: number; msaa: boolean;
 };
 type TileStats = { downloading: number; parsing: number; loaded: number; failed: number };
 /** True from the first queued tile until every download/parse has finished (not in the library's typings). */
@@ -139,6 +141,8 @@ export class TilesViewer {
   private frames = 0;
   private openedAt = 0;
   private firstFrameMs: number | null = null;
+  /** The graphics chip (performance line). */
+  private gpu = '';
   private settledMs: number | null = null;
   private lastStats = 0;
   /** Path → signed URL of the open tileset (kept so renewed URLs apply to later requests), and back. */
@@ -252,6 +256,7 @@ export class TilesViewer {
       logarithmicDepthBuffer: bench?.depth !== 'standard', stencil: true }); // stencil: 간섭 보기 — kept objects stay over the ghost pass
     if (bench) (window as unknown as { __mirViewer?: TilesViewer }).__mirViewer = this;
     this.detectedTier = device.tier;
+    this.gpu = gpuLabel(this.renderer.getContext());
     this.samples = antialias ? 4 : 0;
     this.outline = new OutlinePass(this.samples);
     this.profile = PROFILES[tier ?? device.tier];
@@ -834,6 +839,7 @@ export class TilesViewer {
       navStep: this.fastNav ? this.navStep : 0, navScale: this.fastNav ? NAV_SCALE[this.navStep] : 1,
       firstFrameMs: this.firstFrameMs, settledMs: this.settledMs, cacheHits: this.tileCache?.hits ?? 0,
       prefetched: this.tileCache?.prefetched ?? 0, prefetchedMB: Math.round((this.tileCache?.prefetchedBytes ?? 0) / 1048576),
+      gpu: this.gpu, drawWidth: this.renderer.domElement.width, drawHeight: this.renderer.domElement.height, msaa: this.samples > 0,
     };
   }
 

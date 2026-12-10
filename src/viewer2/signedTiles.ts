@@ -10,7 +10,29 @@ export type SignedTiles = {
   run?: string; builtAt?: string; urls: Record<string, string>; meta?: MetaInfo;
   /** ms since 1970 when the URLs stop working. */
   expiresAt: number;
+  /** ms since 1970 when the server signed this list (older entries have none). */
+  fetchedAt?: number;
 };
+
+/**
+ * Lists being fetched now, by scope: the warm-up on the project page and the 3D page ask for the same list when
+ * 통합모델 is opened a few seconds after the project page — the page waits for that answer instead of a second
+ * signing round (≈ 1 s).
+ */
+const pending = new Map<string, Promise<SignedTiles | null>>();
+
+/** Registers a list fetch for `scope` while it runs; returns the same promise. */
+export function shareSignedTiles(scope: string, fetching: Promise<SignedTiles | null>): Promise<SignedTiles | null> {
+  pending.set(scope, fetching);
+  void fetching.catch(() => null).finally(() => { if (pending.get(scope) === fetching) pending.delete(scope); });
+  return fetching;
+}
+
+/** The list for `scope` that is being fetched now, if any (null when it fails). */
+export function pendingSignedTiles(scope: string): Promise<SignedTiles | null> | null {
+  const p = pending.get(scope);
+  return p ? p.catch(() => null) : null;
+}
 
 const CACHE = 'mir-signed-tiles';
 const keyOf = (scope: string) => `https://signed-tiles.mir.invalid/${encodeURIComponent(scope)}`;

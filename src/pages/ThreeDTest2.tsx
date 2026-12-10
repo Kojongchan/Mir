@@ -25,7 +25,7 @@ import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
-import { readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from '../viewer2/signedTiles';
+import { pendingSignedTiles, readSignedTiles, saveSignedTiles, svfTilesChoice, type SignedTiles } from '../viewer2/signedTiles';
 import { Sim45dDock } from '../components/sim45d/Sim45dDock';
 import { Sim45dSetup } from '../components/sim45d/Sim45dSetup';
 import { useSim45d } from '../components/sim45d/useSim45d';
@@ -578,7 +578,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       } else setStatus(tiles.error ?? `${tilesName}을 불러오지 못했습니다.`);
       return null;
     }
-    const kept: SignedTiles = { run: tiles.run, builtAt: tiles.builtAt, urls: tiles.urls, meta, expiresAt: Date.now() + (tiles.expiresIn ?? 14400) * 1000 };
+    const kept: SignedTiles = { run: tiles.run, builtAt: tiles.builtAt, urls: tiles.urls, meta, expiresAt: Date.now() + (tiles.expiresIn ?? 14400) * 1000, fetchedAt: Date.now() };
     // Kept only with the tree signed alongside (valid as long as the tiles); the model state's tree URL lasts 1 h.
     if (tiles.meta) void saveSignedTiles(scope, kept);
     return kept;
@@ -607,13 +607,16 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     try {
       const { data } = await supabase.auth.getSession();
       const scope = `${data.session?.user.id ?? ''}|${tilesQuery}|${f.accUrn}`;
-      const kept = await readSignedTiles(scope);
+      // A list the project page's warm-up is fetching right now (warmModel.ts) is waited for, not signed again.
+      const kept = (await pendingSignedTiles(scope)) ?? await readSignedTiles(scope);
       if (kept && kept.expiresAt - Date.now() > 30 * 60_000) {
         // Opened before in this browser: at once from the kept list, a fresh one behind it (a newer build replaces
         // the view; the same build only renews the URLs).
         setModelName(f.name); setMissing(null);
         show(kept);
         setBusy(false);
+        // Signed moments ago (the warm-up's answer): nothing newer to ask for.
+        if (kept.fetchedAt && Date.now() - kept.fetchedAt < 5 * 60_000) return true;
         void fetchTiles(f, scope, true).catch(() => null).then(fresh => {
           if (!fresh || seq !== openSeq.current) return;
           if (fresh.run !== kept.run) { show(fresh); setStatus(s => `${s} · 새로 생성된 타일로 바꿨습니다`); return; }
@@ -1030,6 +1033,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     `타일 표시 ${stats.tilesVisible} · 로드 ${stats.tilesLoaded} · 다운로드 ${stats.downloading} · 해석 ${stats.parsing}${stats.failed ? ` · 실패 ${stats.failed}` : ''}`,
     `캐시 ${stats.cacheMB}MB (화면 ${stats.usedMB}MB)${stats.cacheHits ? ` · 저장본 ${stats.cacheHits}` : ''}${stats.prefetched ? ` · 미리 받음 ${stats.prefetched} (${stats.prefetchedMB}MB)` : ''}${stats.heapMB !== null ? ` · 힙 ${stats.heapMB}MB` : ''}`,
     stats.firstFrameMs !== null ? `첫 화면 ${(stats.firstFrameMs / 1000).toFixed(1)}s${stats.settledMs !== null ? ` · 안정 ${(stats.settledMs / 1000).toFixed(1)}s` : ''}` : '',
+    // 다른 기기의 사진 한 장으로 원인을 가르려고: 그래픽 칩, 그리는 크기(실제 화소), 가장자리 다듬기(MSAA).
+    `${stats.gpu || '그래픽 칩 모름'} · ${stats.drawWidth}×${stats.drawHeight}${stats.msaa ? ' · MSAA' : ''}`,
   ].filter(Boolean).join(' · ');
   const statsShort = stats && `${PROFILES[stats.tier].label} · ${stats.errorTarget}px · ${stats.fps}fps · 삼각형 ${stats.triangles.toLocaleString()}`;
 

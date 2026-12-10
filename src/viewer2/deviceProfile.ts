@@ -51,6 +51,15 @@ const rendererName =(gl: WebGLRenderingContext | WebGL2RenderingContext | null) 
     return String(gl?.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
   } catch { return ''; }
 };
+/**
+ * The graphics chip, short, for the performance line: "ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11
+ * vs_5_0 ps_5_0, D3D11)" → "Intel(R) UHD Graphics 620" (what a photo of the line should tell).
+ */
+export function gpuLabel(gl: WebGLRenderingContext | WebGL2RenderingContext | null): string {
+  const name = rendererName(gl);
+  const angle = /^ANGLE \([^,]*, (.+?)(?: \(0x[0-9a-f]+\))?(?: Direct3D[^,]*| OpenGL[^,]*| Vulkan[^,]*| Metal[^,]*)?(?:, [^,]*)?\)$/i.exec(name);
+  return (angle ? angle[1] : name).trim().slice(0, 60);
+}
 const isSoftware = (name: string) => /swiftshader|llvmpipe|basic render|software/i.test(name);
 
 /** Best guess from the browser: touch devices are mobile; a discrete GPU with ≥ 8 GB is high; the rest pc. */
