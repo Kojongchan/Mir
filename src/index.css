@@ -9842,3 +9842,30 @@ textarea.input {
 .draw-calib__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .draw-calib__row input { width: 90px; }
 .draw-calib__row .muted { font-size: 12px; }
+
+/* 3D 시험(신엔진, D41) — 기존 3D 화면 틀을 그대로 쓰고 몇 가지만 */
+.lab-model__title {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.lab-model__empty {
+  pointer-events: auto;
+  padding: 24px;
+  max-width: 640px;
+  margin: 0 auto;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+.lab-model__warning {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(180, 83, 9, 0.92);
+  color: #fff;
+  font-size: 12px;
+  z-index: 20;
+}

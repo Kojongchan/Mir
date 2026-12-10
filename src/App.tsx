@@ -35,6 +35,8 @@ const ThreeDTest = lazy(() => named(import('./pages/ThreeDTest'), 'ThreeDTest'))
 const ThreeDTest2 = lazy(() => named(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
 const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'));
 const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
+// 신엔진 시험(D41): 시험 메뉴를 켠 현장에만(메뉴 설정 'lab'). 기존 통합모델(3D)과 코드·상태·데이터가 따로.
+const LabModel = lazy(() => named(import('./pages/LabModel'), 'LabModel'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();
@@ -120,6 +122,7 @@ export default function App() {
             {/* 공정·공사비(4D/5D): 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md */}
             {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
             <Route path="4d5d" element={<FourDFiveDRoute />} />
+            <Route path="lab" element={<LabModel />} />
             {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}
             <Route path="quantities" element={<Quantities />} />
             <Route path="drawings" element={<Drawings />} />

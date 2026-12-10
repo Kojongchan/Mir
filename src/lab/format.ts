@@ -35,6 +35,8 @@ export type LabIndex = {
   createdAt: string;
   totals: { triangles: number; dagTriangles: number; clusters: number; pages: number; bytes: number; rootBytes: number; tiles: number };
   tiles: LabTile[];
+  /** 지형(항공사진) glb 파일들 — 덩어리로 바꾸지 않고 그대로 그린다. */
+  terrain?: string[];
 };
 
 /** 풀린 페이지. clusters 는 CLUSTER_WORDS 단어씩(엔진이 올리기 전에 위치·페이지 번호를 고쳐 쓴다). */

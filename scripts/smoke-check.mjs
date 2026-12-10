@@ -401,6 +401,20 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   return `${note} → 통합모델: 패널·숨김 없음`;
 });
 
+await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async () => {
+  // 시험 메뉴(D41)는 현장 메뉴 설정에서 직접 켠 현장에만 보인다. 헤드리스(소프트웨어 그래픽)는 WebGPU 가 없을 수 있어
+  // 「쓸 수 없습니다」 안내나 화면 준비 중 하나가 나오면 통과(기존 통합모델과 따로라 다른 점검에 영향 없음).
+  await gotoRetry(P());
+  await page.locator('nav.app-sidebar').waitFor({ timeout: 60000 });
+  const link = page.locator('nav.app-sidebar a', { hasText: '3D 시험' });
+  if (!(await link.count())) return { skip: '이 현장에는 시험 메뉴가 꺼져 있음' };
+  await link.first().click();
+  await page.waitForURL(/\/lab$/);
+  await page.locator('.lab-model__empty, .lab-model .threed-test2__stats').first().waitFor({ timeout: 90000 });
+  const text = await page.locator('.lab-model').innerText();
+  return /WebGPU 를 쓸 수 없습니다/.test(text) ? 'WebGPU 없음 안내 표시(헤드리스)' : /열지 못했습니다/.test(text) ? `열기 실패 안내: ${text.split('\n').slice(-1)[0].slice(0, 80)}` : '시험 화면 열림';
+});
+
 await check('페이지 오류 없음', async () => {
   expect(pageErrors.length === 0, `페이지 오류 ${pageErrors.length}건: ${pageErrors.slice(0, 2).join(' / ')}`);
   return '없음';

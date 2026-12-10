@@ -10,6 +10,7 @@ import CameraControls from 'camera-controls';
 import { Box3, Matrix4, PerspectiveCamera, Quaternion, Raycaster, Sphere, Spherical, Vector2, Vector3, Vector4 } from 'three';
 import { CLUSTER_WORDS, NO_PAGE, type DecodedPage, type LabIndex } from './format';
 import { COMPOSITE_WGSL, CULL_WGSL, DRAW_WGSL } from './shaders';
+import { TerrainLayer } from './terrain';
 
 CameraControls.install({ THREE: { Vector2, Vector3, Vector4, Quaternion, Matrix4, Spherical, Box3, Sphere, Raycaster } });
 
@@ -58,6 +59,10 @@ export type LabStats = {
   fps: number; clusters: number; triangles: number; resident: number; requests: number; loadedMB: number;
   poolPct: number; gpu: string; frameMs: number; tau: number; firstMs: number | null; settledMs: number | null;
   moveFps: number; moveFrames: number;
+  /** 지형(항공사진) 삼각형(이번 그림) · 올라온 지형 조각 수. */
+  terrainTriangles: number; terrainTiles: number;
+  /** 그리는 화소(가로×세로). */
+  drawW: number; drawH: number;
 };
 
 export type LabOptions = {
@@ -116,6 +121,8 @@ export class LabEngine {
   private argsBuf!: GPUBuffer;
   private argsRead!: GPUBuffer;
   private objectBuf!: GPUBuffer;
+  private terrain: TerrainLayer | null = null;
+  private selected = 0;
   private cullPipe!: GPUComputePipeline;
   private opaquePipe!: GPURenderPipeline;
   private glassPipe!: GPURenderPipeline;
@@ -163,7 +170,10 @@ export class LabEngine {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('이 PC 의 그래픽 장치에서 WebGPU 를 쓸 수 없습니다(오래된 그래픽·원격 데스크톱·가속 꺼짐 등). chrome://gpu 에서 WebGPU 줄을 확인하세요.');
     const lim = adapter.limits;
+    // 항공사진(KTX2) 압축 형식: 장치가 받는 것만.
+    const features = (['texture-compression-bc', 'texture-compression-etc2', 'texture-compression-astc'] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({
+      requiredFeatures: features,
       requiredLimits: {
         maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 1024 * 1048576),
         maxBufferSize: Math.min(lim.maxBufferSize, 1024 * 1048576),
@@ -311,6 +321,13 @@ export class LabEngine {
     this.loadedBytes += roots.bytes ?? 0;
     roots.pages.forEach((p, k) => this.upload(this.pageBase[k], p, true, 0));
     this.dirty = true;
+    // 지형(항공사진): 구조물 첫 페이지 뒤에 받는다(기존 화면과 같은 지형 파일).
+    if (index.terrain?.length) {
+      this.terrain = new TerrainLayer(this.device, this.frameBuf, SAMPLES);
+      const terrain = this.terrain;
+      void terrain.load(index.terrain.map((f) => opts.urlOf(f)), opts.onError).then(() => { this.dirty = true; });
+      const tick = window.setInterval(() => { this.dirty = true; if (this.disposed || terrain.count >= index.terrain!.length) window.clearInterval(tick); }, 500);
+    }
     this.lastLoop = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -483,7 +500,7 @@ export class LabEngine {
     this.targets = {
       w, h,
       color: tex('rgba8unorm-srgb', SAMPLES, A), colorR: tex('rgba8unorm-srgb', 1, A | T),
-      id: tex('rgba8unorm', SAMPLES, A), idR: tex('rgba8unorm', 1, A | T),
+      id: tex('rgba8unorm', SAMPLES, A), idR: tex('rgba8unorm', 1, A | T | GPUTextureUsage.COPY_SRC),
       depth: tex('depth32float', SAMPLES, A),
     };
     this.compositeGroup = d.createBindGroup({ layout: this.compositeLayout, entries: [
@@ -561,6 +578,8 @@ export class LabEngine {
     rp.setPipeline(this.opaquePipe);
     rp.setBindGroup(0, this.drawGroups[0]);
     rp.drawIndirect(this.argsBuf, 0);
+    // 지형은 불투명 구조물 뒤에(구조물에 가린 화소는 깊이로 먼저 걸러진다).
+    this.terrain?.draw(rp, cam.position, planes);
     rp.setPipeline(this.glassPipe);
     rp.setBindGroup(0, this.drawGroups[1]);
     rp.drawIndirect(this.argsBuf, 16);
@@ -600,6 +619,8 @@ export class LabEngine {
       requests: this.inFlight, loadedMB: Math.round(this.loadedBytes / 1048576), poolPct: Math.round(pool * 100), gpu: this.gpuName,
       frameMs: +this.lastFrameMs.toFixed(1), tau: this.tau, firstMs: this.firstMs, settledMs: this.settledMs,
       moveFps: this.moved.ms > 0 ? +(this.moved.frames / (this.moved.ms / 1000)).toFixed(1) : 0, moveFrames: this.moved.frames,
+      terrainTriangles: Math.round(this.terrain?.drawnTriangles ?? 0), terrainTiles: this.terrain?.count ?? 0,
+      drawW: this.targets?.w ?? 0, drawH: this.targets?.h ?? 0,
     };
   }
 
@@ -672,6 +693,39 @@ export class LabEngine {
     return { checked, bad, samples };
   }
 
+  /** 화면 위치(클라이언트 좌표)의 부재 번호(없으면 0) — 마지막 그림의 부재 번호 그림에서 읽는다. */
+  async pick(clientX: number, clientY: number): Promise<number> {
+    const t = this.targets;
+    if (!t || this.disposed) return 0;
+    const r = this.canvas.getBoundingClientRect();
+    const x = Math.floor(((clientX - r.left) / Math.max(1, r.width)) * t.w), y = Math.floor(((clientY - r.top) / Math.max(1, r.height)) * t.h);
+    if (x < 0 || y < 0 || x >= t.w || y >= t.h) return 0;
+    const buf = this.device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: t.idR, origin: [x, y] }, { buffer: buf, bytesPerRow: 256 }, [1, 1]);
+    this.device.queue.submit([enc.finish()]);
+    try {
+      await buf.mapAsync(GPUMapMode.READ);
+      const p = new Uint8Array(buf.getMappedRange().slice(0, 4));
+      buf.unmap();
+      return (p[0] << 16) | (p[1] << 8) | p[2];
+    } catch { return 0; } finally { buf.destroy(); }
+  }
+
+  /** 부재 하나를 선택 색으로(0 = 선택 해제). */
+  select(id: number): void {
+    const write = (k: number, v: number) => { if (k > 0 && k < 1_048_576) this.device.queue.writeBuffer(this.objectBuf, k * 4, new Uint32Array([v])); };
+    if (this.selected) write(this.selected, 0);
+    this.selected = id > 0 && id < 1_048_576 ? id : 0;
+    if (this.selected) write(this.selected, 2);
+    this.dirty = true;
+  }
+
+  get selectedId(): number { return this.selected; }
+
+  /** 지형 보이기·숨기기. */
+  setTerrainShown(on: boolean): void { if (this.terrain) this.terrain.shown = on; this.dirty = true; }
+
   /** 카메라를 타일셋 좌표의 눈·목표로(비교 시점). */
   lookAt(eye: [number, number, number], target: [number, number, number]): void {
     void this.controls.setLookAt(eye[0], eye[1], eye[2], target[0], target[1], target[2], false);
@@ -684,6 +738,7 @@ export class LabEngine {
     this.resizeObs.disconnect();
     this.controls.dispose();
     for (const w of this.workers) w.terminate();
+    this.terrain?.dispose();
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
     this.offTex?.destroy();
     for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf]) b?.destroy();
