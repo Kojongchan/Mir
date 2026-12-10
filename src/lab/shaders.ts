@@ -130,7 +130,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
   o.pos.z = o.pos.z * (1.0 + rank * 9.5367e-7);
   o.rel = rel;
   o.color = unpack4x8unorm(vertices[v + 2u]);
-  if ((st & 2u) != 0u) { o.color = vec4f(0.149, 0.502, 1.0, 1.0); } // 선택
+  if ((st & 2u) != 0u) { o.color = vec4f(0.149, 0.502, 1.0, 1.0); } // 선택(기존 화면과 같은 파랑)
+  else if ((st & 4u) != 0u) { o.color = vec4f(1.0, 0.62, 0.078, 1.0); } // 강조(같은 주황)
   if ((frame.counts.z & 4u) != 0u) { // 점검: 단계별 색(원본 빨강 → 굵을수록 파랑), 투명 표시는 노랑
     let lvl = select(clamp(log2(max(bitcast<f32>(clusters[b + 8u]), 0.01) / 0.01) / 12.0, 0.0, 1.0), 0.0, clusters[b + 14u] == 0xFFFFFFFFu);
     o.color = vec4f(1.0 - lvl, 0.2, lvl, 1.0);

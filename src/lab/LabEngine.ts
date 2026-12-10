@@ -133,6 +133,8 @@ export class LabEngine {
   private objectBuf!: GPUBuffer;
   private terrain: TerrainLayer | null = null;
   private selected = 0;
+  /** 부재별 상태(셰이더 objects 와 같은 내용): 1 숨김 · 2 선택 · 4 강조. */
+  private objState = new Uint32Array(1 << 20);
   /** 받을 차례의 급한 정도(요청 때 기록). */
   private reqPri = new Map<number, number>();
   /** 풀이 차서 못 올린 요청의 급한 정도: 이보다 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉬고(같은 페이지를 다시 받는 것 방지). */
@@ -850,14 +852,34 @@ export class LabEngine {
 
   /** 부재 하나를 선택 색으로(0 = 선택 해제). */
   select(id: number): void {
-    const write = (k: number, v: number) => { if (k > 0 && k < 1_048_576) this.device.queue.writeBuffer(this.objectBuf, k * 4, new Uint32Array([v])); };
-    if (this.selected) write(this.selected, 0);
-    this.selected = id > 0 && id < 1_048_576 ? id : 0;
-    if (this.selected) write(this.selected, 2);
-    this.dirty = true;
+    this.setStates(id > 0 ? [id] : [], [], []);
   }
 
   get selectedId(): number { return this.selected; }
+
+  /**
+   * 부재 상태(기존 통합모델과 같은 규칙: 숨김 > 선택 > 강조). 모델 트리·속성 창이 정한 목록(트리 노드를 형상 부재까지 편 dbId)을
+   * 그대로 받는다. 1 백만 번 이하만(그 위는 무시).
+   */
+  setStates(selected: Iterable<number>, highlighted: Iterable<number>, hidden: Iterable<number>): void {
+    const st = this.objState, N = st.length;
+    st.fill(0);
+    for (const id of highlighted) if (id > 0 && id < N) st[id] |= 4;
+    let first = 0;
+    for (const id of selected) if (id > 0 && id < N) { st[id] |= 2; first ||= id; }
+    for (const id of hidden) if (id > 0 && id < N) st[id] |= 1;
+    this.selected = first;
+    if (this.device && this.objectBuf) this.device.queue.writeBuffer(this.objectBuf, 0, st);
+    this.dirty = true;
+  }
+
+  /** 타일셋 좌표 상자 [minX, minY, minZ, maxX, maxY, maxZ] 가 화면에 꽉 차게(감싸는 구에 맞춤). */
+  frameBox(box: ArrayLike<number>, animate = true): void {
+    const c = new Vector3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
+    const r = Math.max(Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2 * 1.1, 1);
+    void this.controls.fitToSphere(new Sphere(c, r), animate);
+    this.dirty = true;
+  }
 
   /** 지형 보이기·숨기기. */
   setTerrainShown(on: boolean): void { if (this.terrain) this.terrain.shown = on; this.dirty = true; }

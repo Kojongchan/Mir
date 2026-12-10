@@ -1,7 +1,9 @@
 // =====================================================================
 // MIR_VDC — 신엔진 시험(결정 D41) 데이터의 서명된 주소. 기존 3D 타일 API(aps-convert)와 별개.
 //   GET /api/lab-model?project=<현장 id>   (Authorization: Bearer <세션>)
-//   → { run, builtAt, totals, expiresIn, urls: { 'index.json', 'roots.bin', 'p<k>.bin', 'terrain/<g|t><k>.glb' → 서명 주소 } }
+//   → { run, builtAt, totals, expiresIn, urls: { 'index.json', 'roots.bin', 'p<k>.bin', 'terrain/<g|t><k>.glb' → 서명 주소 },
+//       urn, meta?: 모델 트리·속성 색인(기존 화면과 같은 것), objects?: 부재 상자(objects.bin, 가벼운 타일의 것) }
+// 모델 트리·속성·부재 상자는 같은 모델의 기존 데이터를 읽기만 한다(속성 조각은 기존 /api/aps-convert?metaShards=all 로).
 // 데이터: R2 <model>/lab-clusters/current.json 이 가리키는 실행분(scripts/lab/publish.mjs 가 만든다).
 // 권한: 로그인 + 사용자 자신의 토큰으로 그 현장을 읽을 수 있어야(RLS = 구성원) + 그 현장에 「3D 시험(신엔진)」 메뉴가 켜져 있어야.
 // Required env: SUPABASE_URL(or VITE_) / SUPABASE_ANON_KEY(or VITE_) / R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET
@@ -94,5 +96,21 @@ export default async function handler(req: Request): Promise<Response> {
   })));
   // 내용 해시(v2): 브라우저 저장 열쇠로 — 다시 만들어도 안 바뀐 파일은 다시 받지 않는다.
   const hash = v2 ? Object.fromEntries(files.map((f) => [f, hashOf(f)])) : null;
-  return json({ run: current.run, builtAt: current.builtAt ?? null, totals: current.totals ?? null, expiresIn: SIGNED_FOR_S, urls, hash });
+  // 모델 트리·속성 색인(<model>/meta/current.json)과 부재 상자(가벼운 타일 objects.bin) — 읽기만.
+  const [metaText, liteText] = await Promise.all([getText(`${prefix}/meta/current.json`), getText(`${prefix}/tiles3d-lite/current.json`)]);
+  let meta: { tree: string; shardSize: number; shardCount: number; objects: number; alias?: string } | null = null;
+  try {
+    const m = JSON.parse(metaText ?? 'null') as { v?: number; gen?: string; shardSize?: number; shardCount?: number; objects?: number; alias?: string } | null;
+    if (m && m.v === 1 && /^runs\/[a-zA-Z0-9-]+$/.test(m.gen ?? '') && Number.isSafeInteger(m.shardSize) && Number.isSafeInteger(m.shardCount)) {
+      meta = { tree: await sign(objUrl(`${prefix}/meta/${m.gen}/tree.json`), SIGNED_FOR_S), shardSize: m.shardSize as number, shardCount: m.shardCount as number, objects: m.objects ?? 0 };
+      if (typeof m.alias === 'string' && /^alias\/[a-zA-Z0-9-]+\.json$/.test(m.alias)) meta.alias = await sign(objUrl(`${prefix}/meta/${m.alias}`), SIGNED_FOR_S);
+    }
+  } catch { meta = null; }
+  let objects: string | null = null;
+  try {
+    const l = JSON.parse(liteText ?? 'null') as { run?: string; files?: unknown } | null;
+    if (l && /^runs\/[a-zA-Z0-9-]+$/.test(l.run ?? '') && Array.isArray(l.files) && l.files.includes('objects.bin'))
+      objects = await sign(objUrl(`${prefix}/tiles3d-lite/${l.run}/objects.bin`), SIGNED_FOR_S);
+  } catch { objects = null; }
+  return json({ run: current.run, builtAt: current.builtAt ?? null, totals: current.totals ?? null, expiresIn: SIGNED_FOR_S, urls, hash, urn, meta, objects });
 }
