@@ -336,9 +336,7 @@ export class LabEngine {
     // 지형(항공사진): 구조물 첫 페이지 뒤에 받는다(기존 화면과 같은 지형 파일).
     if (index.terrain?.length) {
       this.terrain = new TerrainLayer(this.device, this.frameBuf, SAMPLES);
-      const terrain = this.terrain;
-      void terrain.load(index.terrain.map((f) => opts.urlOf(f)), opts.onError).then(() => { this.dirty = true; });
-      const tick = window.setInterval(() => { this.dirty = true; if (this.disposed || terrain.count >= index.terrain!.length) window.clearInterval(tick); }, 500);
+      this.terrain.setup(index.terrain, opts.urlOf, opts.onError);
     }
     this.lastLoop = performance.now();
     this.raf = requestAnimationFrame(this.loop);
@@ -606,7 +604,7 @@ export class LabEngine {
     rp.setBindGroup(0, this.drawGroups[0]);
     rp.drawIndirect(this.argsBuf, 0);
     // 지형은 불투명 구조물 뒤에(구조물에 가린 화소는 깊이로 먼저 걸러진다).
-    this.terrain?.draw(rp, cam.position, planes);
+    this.terrain?.draw(rp, cam.position, planes, pxPerUnit, this.tau, near, () => { this.dirty = true; });
     rp.setPipeline(this.glassPipe);
     rp.setBindGroup(0, this.drawGroups[1]);
     rp.drawIndirect(this.argsBuf, 16);

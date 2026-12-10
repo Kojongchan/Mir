@@ -53,16 +53,23 @@ export async function buildTile(buf, tileIndex, uri) {
   return { meta, encoded };
 }
 
-/** tileset.json → 지형(항공사진) 원본 단계 타일 목록. 지형은 덩어리로 바꾸지 않고 파일 그대로 그린다(기존 화면과 같은 지형). */
-export function terrainLeaves(tileset) {
+/**
+ * tileset.json → 지형(항공사진) 단계 트리: 내용이 있는 지형 노드를 너비 우선으로 [{ uri, error, parent, box }].
+ * 지형은 덩어리로 바꾸지 않고 파일 그대로 그린다(기존 화면과 같은 지형·같은 단계: 전체 → 구역 → 원본).
+ */
+export function terrainTree(tileset) {
   const out = [];
-  const visit = (n, kind) => {
+  const queue = [{ n: tileset.root, kind: 'root', parent: -1 }];
+  while (queue.length) {
+    const { n, kind, parent } = queue.shift();
     const k = n.extras?.mir ?? kind;
-    const uri = n.content?.uri;
-    if (uri && +n.geometricError === 0 && k === 'terrain') out.push(uri);
-    for (const c of n.children ?? []) visit(c, k);
-  };
-  visit(tileset.root, 'root');
+    let me = parent;
+    if (k === 'terrain' && n.content?.uri) {
+      me = out.length;
+      out.push({ uri: n.content.uri, error: +n.geometricError || 0, parent, box: n.boundingVolume?.box ?? null });
+    }
+    for (const c of n.children ?? []) queue.push({ n: c, kind: k, parent: me });
+  }
   return out;
 }
 
@@ -123,12 +130,12 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   let at = 0;
   results.forEach((m, k) => { m.pages[0].off = at; m.pages[0].file = 'roots.bin'; at += roots[k].length; });
   fs.writeFileSync(path.join(outDir, 'roots.bin'), Buffer.concat(roots));
-  // 지형: 파일 그대로 terrain/ 에 복사.
-  const terrain = only ? [] : terrainLeaves(tileset).map((u) => {
-    const name = `terrain/${path.basename(u)}`;
+  // 지형: 단계 트리 그대로, 파일은 terrain/ 에 복사.
+  const terrain = only ? [] : terrainTree(tileset).map((t) => {
+    const file = `terrain/${path.basename(t.uri)}`;
     fs.mkdirSync(path.join(outDir, 'terrain'), { recursive: true });
-    fs.copyFileSync(path.join(inDir, u), path.join(outDir, name));
-    return name;
+    fs.copyFileSync(path.join(inDir, t.uri), path.join(outDir, file));
+    return { file, error: t.error, parent: t.parent, box: t.box };
   });
   const index = {
     v: FORMAT_VERSION, kind: 'mir-lab-clusters', createdAt: new Date().toISOString(), source: 'tiles3d-lite 원본 단계',

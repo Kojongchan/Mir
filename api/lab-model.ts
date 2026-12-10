@@ -1,7 +1,7 @@
 // =====================================================================
 // MIR_VDC — 신엔진 시험(결정 D41) 데이터의 서명된 주소. 기존 3D 타일 API(aps-convert)와 별개.
 //   GET /api/lab-model?project=<현장 id>   (Authorization: Bearer <세션>)
-//   → { run, builtAt, totals, expiresIn, urls: { 'index.json', 'roots.bin', 'p<k>.bin', 'terrain/t<k>.glb' → 서명 주소 } }
+//   → { run, builtAt, totals, expiresIn, urls: { 'index.json', 'roots.bin', 'p<k>.bin', 'terrain/<g|t><k>.glb' → 서명 주소 } }
 // 데이터: R2 <model>/lab-clusters/current.json 이 가리키는 실행분(scripts/lab/publish.mjs 가 만든다).
 // 권한: 로그인 + 사용자 자신의 토큰으로 그 현장을 읽을 수 있어야(RLS = 구성원) + 그 현장에 「3D 시험(신엔진)」 메뉴가 켜져 있어야.
 // Required env: SUPABASE_URL(or VITE_) / SUPABASE_ANON_KEY(or VITE_) / R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET
@@ -20,7 +20,7 @@ const R2_BUCKET = process.env.R2_BUCKET;
 const objUrl = (key: string) => `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_BUCKET}/${key}`;
 // 같은 파일을 버킷 이름 주소로도(브라우저가 주소마다 연결 6개라 두 주소로 나누면 동시에 더 받는다).
 const altObjUrl = (key: string) => (/^[a-z0-9-]+$/.test(R2_BUCKET ?? '') ? `https://${R2_BUCKET}.${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${key}` : objUrl(key));
-const LAB_FILE = /^(?:index\.json|roots\.bin|p\d{1,5}\.bin|terrain\/t\d{1,5}\.glb)$/;
+const LAB_FILE = /^(?:index\.json|roots\.bin|p\d{1,5}\.bin|terrain\/[a-z]\d{1,5}\.glb)$/;
 const SIGNED_FOR_S = 9 * 3600;
 /** 현장 메뉴 키(src/lib/projectMenus.ts 의 'lab'). */
 const LAB_MENU = 'lab';

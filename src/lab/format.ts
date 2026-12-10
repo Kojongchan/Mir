@@ -35,9 +35,14 @@ export type LabIndex = {
   createdAt: string;
   totals: { triangles: number; dagTriangles: number; clusters: number; pages: number; bytes: number; rootBytes: number; tiles: number };
   tiles: LabTile[];
-  /** 지형(항공사진) glb 파일들 — 덩어리로 바꾸지 않고 그대로 그린다. */
-  terrain?: string[];
+  /**
+   * 지형(항공사진) — 덩어리로 바꾸지 않고 파일 그대로. 단계 트리(너비 우선, parent = 위 단계 번호, box = 3D Tiles 상자)
+   * 또는 예전 형식(원본 단계 파일 이름만).
+   */
+  terrain?: (string | LabTerrainNode)[];
 };
+
+export type LabTerrainNode = { file: string; error: number; parent: number; box: number[] | null };
 
 /** 풀린 페이지. clusters 는 CLUSTER_WORDS 단어씩(엔진이 올리기 전에 위치·페이지 번호를 고쳐 쓴다). */
 export type DecodedPage = {
