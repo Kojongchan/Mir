@@ -1264,7 +1264,8 @@ export class TilesViewer {
   // 손잡이를 잡으면 카메라 조작·클릭 선택은 쉰다.
   private readonly overlay = new Scene();
   private gizmo: TransformControls | null = null;
-  private section: { mode: 'plane' | 'box'; obj: SceneObject; flip: boolean } | null = null;
+  /** `extent`: the plane's drawn size (m) — around where it was made, not the whole structure (the gizmo stays in view). */
+  private section: { mode: 'plane' | 'box'; obj: SceneObject; flip: boolean; extent?: number } | null = null;
   /** True after a pointer-down on the gizmo until the next pointer-up (the page skips its click selection). */
   gizmoHeld = false;
   /** 단면이 바뀔 때(손잡이로 끌 때 포함). */
@@ -1331,13 +1332,18 @@ export class TilesViewer {
   }
 
   /**
-   * 단면 평면: `axis` 방향 법선, 지나는 점 `at`(장면 좌표, 없으면 지금 단면 위치 → 구조물 중심). 기본은 축 + 쪽을 잘라
-   * 낸다(높이: 위쪽을 잘라 안이 보임). 크기는 구조물 범위.
+   * 단면 평면: `axis` 방향 법선, 지나는 점 `at`(장면 좌표, 없으면 지금 단면 위치 → 지금 보는 곳). 기본은 축 + 쪽을 잘라
+   * 낸다(높이: 위쪽을 잘라 안이 보임). 그리는 면의 크기 `extent`(m, 없으면 지금 단면의 크기 → 보는 거리에 맞춤)는 구조물
+   * 범위를 넘지 않는다 — 공구 전체 크기 면은 손잡이가 화면 밖·아주 작게 보였다(12-10).
    */
-  sectionPlane(axis: 0 | 1 | 2, at?: Vector3): void {
+  sectionPlane(axis: 0 | 1 | 2, at?: Vector3, extent?: number): void {
     const box = this.structureSceneBox();
     if (!box) return;
-    const centre = at ?? (this.section ? this.section.obj.position.clone() : box.getCenter(new Vector3()));
+    const focus = this.viewFocus();
+    const centre = at ?? (this.section ? this.section.obj.position.clone() : focus.point);
+    const was = this.section;
+    const ext = extent ?? (was?.mode === 'plane' ? was.extent : was?.mode === 'box' ? Math.max(was.obj.scale.x, was.obj.scale.y, was.obj.scale.z) * 1.5 : undefined)
+      ?? focus.reach * 1.5;
     const flip = this.section?.mode === 'plane' ? this.section.flip : false;
     this.sectionClear(false);
     const obj = new SceneObject();
@@ -1346,21 +1352,28 @@ export class TilesViewer {
     // 면 크기: 구조물 범위를 평면의 두 방향(지역 X·Z)으로 잰 것보다 조금 크게(긴 교량이면 긴 직사각형).
     const size = box.getSize(new Vector3());
     const along = (v: Vector3) => Math.abs(v.x) * size.x + Math.abs(v.y) * size.y + Math.abs(v.z) * size.z;
-    const w = Math.max(1, along(new Vector3(1, 0, 0).applyQuaternion(obj.quaternion)) * 1.1);
-    const h = Math.max(1, along(new Vector3(0, 0, 1).applyQuaternion(obj.quaternion)) * 1.1);
+    const w = Math.max(1, Math.min(along(new Vector3(1, 0, 0).applyQuaternion(obj.quaternion)) * 1.1, ext));
+    const h = Math.max(1, Math.min(along(new Vector3(0, 0, 1).applyQuaternion(obj.quaternion)) * 1.1, ext));
     const geo = new PlaneGeometry(w, h).rotateX(-Math.PI / 2);
     // 아주 옅게: 잘린 속(원래 색으로 그림)을 주황으로 물들이지 않게(이전 0.14 는 속이 갈색으로 보였다).
     const fill = new Mesh(geo, new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.05, side: DoubleSide, depthTest: true, depthWrite: false }));
     const edge = new LineSegments(new EdgesGeometry(geo), new LineBasicMaterial({ color: 0xf59e0b, depthTest: false }));
     obj.add(fill, edge);
     this.overlay.add(obj);
-    this.section = { mode: 'plane', obj, flip };
+    this.section = { mode: 'plane', obj, flip, extent: ext };
     this.applySection();
   }
 
-  /** 단면 상자: 장면 좌표 상자(없으면 구조물 전체보다 조금 크게). 상자 안만 남는다. */
+  /** What the camera looks at (the orbit target, on the model where it was last aimed) and how far away it is (m). */
+  viewFocus(): { point: Vector3; reach: number } {
+    return { point: this.controls.getTarget(new Vector3()), reach: Math.max(this.controls.distance, 1) };
+  }
+
+  /**
+   * 단면 상자: 장면 좌표 상자(없으면 지금 보는 곳 둘레 — 보는 거리에 맞춘 정육면체, 구조물 범위 안). 상자 안만 남는다.
+   */
   sectionBox(box?: Box3): void {
-    const b = box ?? this.structureSceneBox()?.expandByScalar(1);
+    const b = box ?? this.boxAroundFocus();
     if (!b || b.isEmpty()) return;
     this.sectionClear(false);
     const obj = new SceneObject();
@@ -1374,6 +1387,16 @@ export class TilesViewer {
     this.overlay.add(obj);
     this.section = { mode: 'box', obj, flip: false };
     this.applySection();
+  }
+
+  /** A cube around what the camera looks at, its side about 0.7 × the viewing distance, kept within the structures. */
+  private boxAroundFocus(): Box3 | null {
+    const all = this.structureSceneBox()?.expandByScalar(1);
+    if (!all) return null;
+    const { point, reach } = this.viewFocus();
+    const half = Math.min(Math.max(reach * 0.35, 2), 500);
+    const b = new Box3(point.clone().subScalar(half), point.clone().addScalar(half)).intersect(all);
+    return b.isEmpty() ? all : b;
   }
 
   /** A tileset-frame box [minX, minY, minZ, maxX, maxY, maxZ] (objects.bin) in the scene, widened by `margin` m. */
