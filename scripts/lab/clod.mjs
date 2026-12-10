@@ -205,7 +205,8 @@ export function buildDag(mesh, cfg = DEFAULT_CONFIG) {
   let clusters = clusterize(mesh.indices, positions, cfg, -1);
   for (const c of clusters) c.bounds = sphereOf(positions, uniqueOf(c.indices));
   const groups = [];
-  const tight = (c) => sphereOf(positions, uniqueOf(c.indices));
+  // 빈 덩어리(아래 묶음이 통째로 지워진 자리 표시)는 그 묶음 구 그대로.
+  const tight = (c) => (c.indices.length ? sphereOf(positions, uniqueOf(c.indices)) : { ...c.bounds, c: [...c.bounds.c], e: 0 });
   let depth = 0;
   while (clusters.length > 1) {
     const tri = clusters.reduce((a, c) => a + c.indices.length / 3, 0);
@@ -224,7 +225,8 @@ export function buildDag(mesh, cfg = DEFAULT_CONFIG) {
       for (const c of group) { merged.set(c.indices, at); at += c.indices.length; }
       const target = Math.floor((merged.length / 3) * cfg.simplifyRatio) * 3;
       const bounds = mergeSpheres(group.map((c) => c.bounds));
-      const s = simplifyGroup(merged, positions, locks, target, Math.max(limit, bounds.e), cfg);
+      // 빈 덩어리만 모인 묶음: 줄일 것이 없다(위 단계로 빈 덩어리 하나를 넘긴다).
+      const s = merged.length ? simplifyGroup(merged, positions, locks, target, Math.max(limit, bounds.e), cfg) : { indices: new Uint32Array(0), error: 0, sloppy: false };
       if (s.indices.length > merged.length * cfg.simplifyThreshold) {
         if (limit < cfg.maxError) { stats.carried = (stats.carried ?? 0) + 1; pending.push(...group); continue; } // 다음 단계(오차 2배)에서 다시
         stats.stuck++;
@@ -236,7 +238,11 @@ export function buildDag(mesh, cfg = DEFAULT_CONFIG) {
       bounds.e = Math.max(bounds.e, s.error);
       const gid = groups.length;
       groups.push({ depth, simplified: bounds, clusters: group.map((c) => ({ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) })) });
-      for (const c of clusterize(s.indices, positions, cfg, gid)) { c.bounds = { ...bounds, c: [...bounds.c] }; pending.push(c); }
+      const outs = clusterize(s.indices, positions, cfg, gid);
+      for (const c of outs) { c.bounds = { ...bounds, c: [...bounds.c] }; pending.push(c); }
+      // 묶음이 통째로 지워지면(아주 작은 조각 지우기) 위 단계에 이 묶음을 가리키는 덩어리가 없어, 이 묶음이 든 페이지를 아무도
+      // 요청하지 않는다(멀리서 몇 px 로 보여야 할 작은 부재가 빠짐). 그리지 않고 길만 가리키는 빈 덩어리를 대신 남긴다.
+      if (!outs.length) { pending.push({ indices: new Uint32Array(0), refined: gid, bounds: { ...bounds, c: [...bounds.c] } }); stats.placeholders = (stats.placeholders ?? 0) + 1; }
     }
     clusters = pending;
     depth++;

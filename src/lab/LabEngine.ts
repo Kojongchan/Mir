@@ -157,6 +157,8 @@ export class LabEngine {
   private visibleHalf = 0;
   private tileData: Float32Array<ArrayBuffer> = new Float32Array(0);
   private reading = false;
+  /** GPU 가 아직 끝내지 못한 그림 수 — 2장을 넘으면 새로 그리지 않는다(느린 그래픽에서 입력 지연·밀림 방지). */
+  private framesInFlight = 0;
   private lastRead = 0;
   private drawn = { clusters: 0, triangles: 0 };
   private frameTimes: number[] = [];
@@ -418,8 +420,21 @@ export class LabEngine {
       if (local !== NO_PAGE) {
         const q = base + local;
         u[o + 14] = q;
-        const e = f[o + 8], prev = frontier.get(q);
-        if (!prev || e > prev.e || f[o + 7] > prev.r) frontier.set(q, { q, x: f[o + 4], y: f[o + 5], z: f[o + 6], r: Math.max(f[o + 7], prev?.r ?? 0), e: Math.max(e, prev?.e ?? 0) });
+        // 같은 페이지를 가리키는 덩어리들의 「고운 단계 묶음」 구를 모두 감싸는 구 + 가장 큰 오차(요청 우선순위가 셰이더의
+        // 덩어리별 판단보다 작아지지 않게 — 예전엔 한 묶음의 중심만 써서 일부 페이지가 요청되지 않고 굵은 단계가 남았다).
+        const e = f[o + 8], cx = f[o + 4], cy = f[o + 5], cz = f[o + 6], cr = f[o + 7], prev = frontier.get(q);
+        if (!prev) frontier.set(q, { q, x: cx, y: cy, z: cz, r: cr, e });
+        else {
+          const dx = cx - prev.x, dy = cy - prev.y, dz = cz - prev.z, d = Math.hypot(dx, dy, dz);
+          if (d + cr > prev.r) {
+            if (d + prev.r <= cr) { prev.x = cx; prev.y = cy; prev.z = cz; prev.r = cr; }
+            else {
+              const r = (d + prev.r + cr) / 2, k = (r - prev.r) / d;
+              prev.x += dx * k; prev.y += dy * k; prev.z += dz * k; prev.r = r;
+            }
+          }
+          prev.e = Math.max(prev.e, e);
+        }
       }
       const vw = u[o + 15], tw = u[o + 16], info = u[o + 17];
       const vc = vw >>> 24, tc = tw >>> 24;
@@ -493,18 +508,32 @@ export class LabEngine {
     if (!idx) return;
     const now = performance.now();
     const want: { q: number; pri: number }[] = [];
+    /**
+     * 페이지 q 가 필요하다: 올라와 있으면 「쓰는 중」 표시, 아니면 먼저 있어야 할 페이지(q 의 묶음이 줄어 만든 더 굵은 덩어리가 든
+     * 페이지 — 겹쳐 그리지 않으려는 규칙)까지 함께 요청한다. 예전엔 먼저 있어야 할 페이지가 없으면 q 를 건너뛰기만 해서, 그 페이지가
+     * 따로 필요하지 않은 시점에선 q 가 영영 요청되지 않고 굵은 단계가 남았다(처음 연 시점이 덜 고움).
+     */
+    const need = (q: number, pri: number, depth: number): void => {
+      const st = this.state[q];
+      if (st === 2) {
+        const res = this.residents.get(q);
+        if (res) { if (res.lastWanted !== now) res.pri = 0; res.lastWanted = now; res.pri = Math.max(res.pri, pri); }
+        return;
+      }
+      if (st === 1 || depth > 64) return;
+      const tile = this.pageTile[q], base = this.pageBase[tile];
+      let ready = true;
+      for (const dd of idx.tiles[tile].pages[this.pageLocal[q]].deps) {
+        const g = base + dd;
+        if (this.state[g] !== 2) ready = false;
+        need(g, pri, depth + 1);
+      }
+      if (ready && pri > this.blockedPri) want.push({ q, pri });
+    };
     for (const r of this.residents.values()) {
       for (const fr of r.frontier) {
         const pri = this.projErr(fr.x, fr.y, fr.z, fr.r, fr.e, pxPerUnit);
-        if (pri <= this.tau) continue;
-        const st = this.state[fr.q];
-        if (st === 2) { const res = this.residents.get(fr.q); if (res) { if (res.lastWanted !== now) res.pri = 0; res.lastWanted = now; res.pri = Math.max(res.pri, pri); } continue; }
-        if (st === 1) continue;
-        const tile = this.pageTile[fr.q], base = this.pageBase[tile];
-        const deps = idx.tiles[tile].pages[this.pageLocal[fr.q]].deps;
-        if (!deps.every((dd) => this.state[base + dd] === 2)) continue;
-        if (pri <= this.blockedPri) continue;
-        want.push({ q: fr.q, pri });
+        if (pri > this.tau) need(fr.q, pri, 0);
       }
       if (r.root) r.lastWanted = now;
     }
@@ -576,7 +605,12 @@ export class LabEngine {
       this.schedule(pxPerUnit);
       this.evict(0.85);
     }
-    if (this.dirty) { this.dirty = false; this.draw(pxPerUnit); }
+    if (this.dirty && this.framesInFlight < 2) {
+      this.dirty = false;
+      this.draw(pxPerUnit);
+      this.framesInFlight++;
+      this.device.queue.onSubmittedWorkDone().then(() => { this.framesInFlight--; }, () => { this.framesInFlight = 0; });
+    }
     if (now - this.lastRead > 500 && !this.reading) this.readStats();
     if (this.firstMs === null && this.drawn.clusters > 0) this.firstMs = Math.round(now - this.openedAt);
     if (this.firstMs !== null && this.settledMs === null && this.inFlight === 0 && now - this.openedAt > 500) this.settledMs = Math.round(now - this.openedAt);
@@ -703,6 +737,19 @@ export class LabEngine {
   }
 
   setTau(px: number): void { this.tau = Math.max(0.25, px); this.dirty = true; }
+
+  /** 측정용: GPU 가 밀린 그림을 다 끝낸 뒤 한 장 더 그려, 그 그림의 수치(덩어리·삼각형)를 돌려준다. */
+  async measure(): Promise<LabStats> {
+    await this.device.queue.onSubmittedWorkDone();
+    this.dirty = true;
+    const t0 = performance.now();
+    while (this.dirty && performance.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 16));
+    await this.device.queue.onSubmittedWorkDone();
+    while (this.reading && performance.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 16));
+    this.readStats();
+    while (this.reading && performance.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 16));
+    return this.stats();
+  }
 
   /** 메모리 그림 읽기(offscreen 일 때) → RGBA 바이트. 자동 점검의 화면 저장용. */
   async snapshot(): Promise<{ w: number; h: number; data: Uint8ClampedArray } | null> {

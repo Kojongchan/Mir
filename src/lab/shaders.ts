@@ -48,6 +48,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     if (fine && ((resident[rp >> 5u] >> (rp & 31u)) & 1u) == 1u) { return; }
   }
   }
+  // 빈 덩어리(지워진 묶음 자리 표시 — 페이지 요청용)는 그릴 것이 없다.
+  if (((info >> 19u) & 0xFFu) == 0u) { return; }
   if ((dbg & 8u) != 0u && clusters[b + 14u] == 0xFFFFFFFFu) { return; }   // 점검: 원본 단계 빼기
   if ((dbg & 16u) != 0u && clusters[b + 14u] != 0xFFFFFFFFu) { return; }  // 점검: 원본 단계만
   // 화면 밖이면 뺀다(덩어리 하나 단위).
