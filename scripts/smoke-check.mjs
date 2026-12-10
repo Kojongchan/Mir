@@ -405,7 +405,8 @@ await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async
   // 시험 메뉴(D41)는 현장 메뉴 설정에서 직접 켠 현장에만 보인다. 헤드리스(소프트웨어 그래픽)는 WebGPU 가 없을 수 있어
   // 「쓸 수 없습니다」 안내나 화면 준비 중 하나가 나오면 통과(기존 통합모델과 따로라 다른 점검에 영향 없음).
   await gotoRetry(P());
-  await page.locator('nav.app-sidebar').waitFor({ timeout: 60000 });
+  // 메뉴 목록은 현장 설정(DB)을 읽은 뒤에 그려진다 — 늘 있는 메뉴가 보일 때까지 기다린다.
+  await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).first().waitFor({ timeout: 60000 });
   const link = page.locator('nav.app-sidebar a', { hasText: '3D 시험' });
   if (!(await link.count())) return { skip: '이 현장에는 시험 메뉴가 꺼져 있음' };
   await link.first().click();

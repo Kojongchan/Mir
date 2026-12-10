@@ -142,6 +142,14 @@ export class LabEngine {
   private cullGroup!: GPUBindGroup;
   private drawGroups!: [GPUBindGroup, GPUBindGroup];
   private compositeLayout!: GPUBindGroupLayout;
+  /** 누른 곳의 깊이 읽기(회전 중심 = 누른 곳, 기존 화면과 같은 느낌). */
+  private probePipe!: GPUComputePipeline;
+  private probeBuf!: GPUBuffer;
+  private probeOut!: GPUBuffer;
+  private probeRead!: GPUBuffer;
+  private probeGroup: GPUBindGroup | null = null;
+  private probe: { x: number; y: number; done: (p: Vector3 | null) => void } | null = null;
+  private probeBusy = false;
   private compositeGroup: GPUBindGroup | null = null;
   private targets: { w: number; h: number; color: GPUTexture; colorR: GPUTexture; id: GPUTexture; idR: GPUTexture; depth: GPUTexture } | null = null;
   private visibleHalf = 0;
@@ -255,6 +263,19 @@ export class LabEngine {
       fragment: { module: comp, entryPoint: 'fs', targets: [{ format: this.format }] },
       primitive: { topology: 'triangle-list' },
     });
+    const probeModule = d.createShaderModule({ code: /* wgsl */`
+      @group(0) @binding(0) var depthTex: texture_depth_multisampled_2d;
+      @group(0) @binding(1) var<uniform> at: vec4u;
+      @group(0) @binding(2) var<storage, read_write> outv: array<f32>;
+      @compute @workgroup_size(1) fn main() {
+        var dd = 0.0;
+        for (var k = 0; k < ${SAMPLES}; k++) { dd = max(dd, textureLoad(depthTex, vec2i(at.xy), k)); }
+        outv[0] = dd;
+      }` });
+    this.probePipe = d.createComputePipeline({ layout: 'auto', compute: { module: probeModule, entryPoint: 'main' } });
+    this.probeBuf = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.probeOut = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.probeRead = d.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     (this as unknown as { cullLayout: GPUBindGroupLayout }).cullLayout = cullLayout;
     (this as unknown as { drawLayout: GPUBindGroupLayout }).drawLayout = drawLayout;
   }
@@ -526,8 +547,11 @@ export class LabEngine {
       w, h,
       color: tex('rgba8unorm-srgb', SAMPLES, A), colorR: tex('rgba8unorm-srgb', 1, A | T),
       id: tex('rgba8unorm', SAMPLES, A), idR: tex('rgba8unorm', 1, A | T | GPUTextureUsage.COPY_SRC),
-      depth: tex('depth32float', SAMPLES, A),
+      depth: tex('depth32float', SAMPLES, A | T),
     };
+    this.probeGroup = d.createBindGroup({ layout: this.probePipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: this.targets.depth.createView() }, { binding: 1, resource: { buffer: this.probeBuf } }, { binding: 2, resource: { buffer: this.probeOut } },
+    ] });
     this.compositeGroup = d.createBindGroup({ layout: this.compositeLayout, entries: [
       { binding: 0, resource: this.targets.colorR.createView() }, { binding: 1, resource: this.targets.idR.createView() },
     ] });
@@ -587,6 +611,10 @@ export class LabEngine {
     });
     d.queue.writeBuffer(this.tileBuf, 0, this.tileData);
     d.queue.writeBuffer(this.argsBuf, 0, new Uint32Array([384, 0, 0, 0, 384, 0, 0, 0, 0, 0, 0, 0]));
+    // 누른 곳 깊이 읽기를 기다리는 중이면 이번 그림의 깊이를 남겨 둔다.
+    const probe = this.probe && !this.probeBusy ? this.probe : null;
+    if (probe) { this.probe = null; d.queue.writeBuffer(this.probeBuf, 0, new Uint32Array([Math.min(probe.x, t.w - 1), Math.min(probe.y, t.h - 1), 0, 0])); }
+    const vpInv = probe ? vp.clone().invert() : null;
     const enc = d.createCommandEncoder();
     const cp = enc.beginComputePass();
     cp.setPipeline(this.cullPipe);
@@ -598,7 +626,7 @@ export class LabEngine {
         { view: t.color.createView(), resolveTarget: t.colorR.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'discard' },
         { view: t.id.createView(), resolveTarget: t.idR.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'discard' },
       ],
-      depthStencilAttachment: { view: t.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+      depthStencilAttachment: { view: t.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: probe ? 'store' : 'discard' },
     });
     rp.setPipeline(this.opaquePipe);
     rp.setBindGroup(0, this.drawGroups[0]);
@@ -615,7 +643,28 @@ export class LabEngine {
     out.setBindGroup(0, this.compositeGroup!);
     out.draw(3);
     out.end();
+    if (probe && this.probeGroup) {
+      const pp = enc.beginComputePass();
+      pp.setPipeline(this.probePipe);
+      pp.setBindGroup(0, this.probeGroup);
+      pp.dispatchWorkgroups(1);
+      pp.end();
+      enc.copyBufferToBuffer(this.probeOut, 0, this.probeRead, 0, 16);
+    }
     d.queue.submit([enc.finish()]);
+    if (probe && vpInv) {
+      this.probeBusy = true;
+      const camAt = cam.position.clone(), w = t.w, h = t.h;
+      void this.probeRead.mapAsync(GPUMapMode.READ).then(() => {
+        const depth = new Float32Array(this.probeRead.getMappedRange().slice(0, 4))[0];
+        this.probeRead.unmap();
+        this.probeBusy = false;
+        if (!(depth > 0)) { probe.done(null); return; }
+        // 화면 좌표·깊이(reversed-Z) → 카메라 기준 위치 → 절대 위치
+        const ndc = new Vector4(((probe.x + 0.5) / w) * 2 - 1, 1 - ((probe.y + 0.5) / h) * 2, depth, 1).applyMatrix4(vpInv);
+        probe.done(new Vector3(ndc.x / ndc.w + camAt.x, ndc.y / ndc.w + camAt.y, ndc.z / ndc.w + camAt.z));
+      }).catch(() => { this.probeBusy = false; probe.done(null); });
+    }
     this.lastFrameMs = performance.now() - t0;
     const now = performance.now();
     this.frameTimes.push(now);
@@ -739,6 +788,17 @@ export class LabEngine {
     } catch { return 0; } finally { buf.destroy(); }
   }
 
+  /** 누른 곳을 회전 중심으로(빈 하늘이면 그대로) — 기존 화면과 같은 회전 느낌. 다음 그림에서 깊이를 읽는다. */
+  orbitAt(clientX: number, clientY: number): void {
+    const t = this.targets;
+    if (!t || this.disposed) return;
+    const r = this.canvas.getBoundingClientRect();
+    const x = Math.floor(((clientX - r.left) / Math.max(1, r.width)) * t.w), y = Math.floor(((clientY - r.top) / Math.max(1, r.height)) * t.h);
+    if (x < 0 || y < 0 || x >= t.w || y >= t.h) return;
+    this.probe = { x, y, done: (p) => { if (p && !this.disposed) this.controls.setOrbitPoint(p.x, p.y, p.z); } };
+    this.dirty = true;
+  }
+
   /** 부재 하나를 선택 색으로(0 = 선택 해제). */
   select(id: number): void {
     const write = (k: number, v: number) => { if (k > 0 && k < 1_048_576) this.device.queue.writeBuffer(this.objectBuf, k * 4, new Uint32Array([v])); };
@@ -768,6 +828,7 @@ export class LabEngine {
     this.terrain?.dispose();
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
     this.offTex?.destroy();
+    for (const b of [this.probeBuf, this.probeOut, this.probeRead]) b?.destroy();
     for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf]) b?.destroy();
     this.device?.destroy();
   }

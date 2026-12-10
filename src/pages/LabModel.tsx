@@ -93,7 +93,12 @@ export function LabModel() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let down: { x: number; y: number } | null = null;
-    const onDown = (e: PointerEvent) => { if (e.button === 0) down = { x: e.clientX, y: e.clientY }; };
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      down = { x: e.clientX, y: e.clientY };
+      // 누른 곳을 회전 중심으로(기존 통합모델 화면과 같은 느낌).
+      engineRef.current?.orbitAt(e.clientX, e.clientY);
+    };
     const onUp = (e: PointerEvent) => {
       const d = down; down = null;
       const engine = engineRef.current;
