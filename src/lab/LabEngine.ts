@@ -19,6 +19,12 @@ const CLEAR = { r: 0.78, g: 0.84, b: 0.9, a: 1 };
 const MAX_IN_FLIGHT = 10;
 
 /** 첫 칸부터 맞는 빈자리를 찾는 구간 할당(놓으면 이웃 빈자리와 합침). */
+/** GPU 에 둘 형상 상한(MB): 기기 메모리에 맞춰(내장 그래픽은 시스템 메모리를 나눠 씀). 8 GB 이상 768, 4 GB 512, 그 아래 384. */
+function defaultPoolMB(): number {
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  return mem >= 8 ? 768 : mem >= 4 ? 512 : 384;
+}
+
 class RangeAllocator {
   private free: [number, number][];
   used = 0;
@@ -53,6 +59,8 @@ type Frontier = { q: number; x: number; y: number; z: number; r: number; e: numb
 type Resident = {
   global: number; tile: number; c0: number; cn: number; v0: number; vn: number; t0: number; tn: number;
   frontier: Frontier[]; dependents: number; lastWanted: number; root: boolean; bytes: number;
+  /** 이번 화면에서 이 페이지를 원하는 정도(화면 오차 px, 클수록 급함) — 풀이 찼을 때 덜 급한 것부터 내린다. */
+  pri: number;
 };
 
 export type LabStats = {
@@ -123,6 +131,10 @@ export class LabEngine {
   private objectBuf!: GPUBuffer;
   private terrain: TerrainLayer | null = null;
   private selected = 0;
+  /** 받을 차례의 급한 정도(요청 때 기록). */
+  private reqPri = new Map<number, number>();
+  /** 풀이 차서 못 올린 요청의 급한 정도: 이보다 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉬고(같은 페이지를 다시 받는 것 방지). */
+  private blockedPri = 0;
   private cullPipe!: GPUComputePipeline;
   private opaquePipe!: GPURenderPipeline;
   private glassPipe!: GPURenderPipeline;
@@ -155,7 +167,7 @@ export class LabEngine {
     this.controls.maxDistance = 200000;
     this.controls.smoothTime = 0.12;
     this.controls.draggingSmoothTime = 0.06;
-    this.controls.addEventListener('update', () => { this.dirty = true; });
+    this.controls.addEventListener('update', () => { this.dirty = true; this.blockedPri = 0; });
     this.resizeObs = new ResizeObserver(() => { this.dirty = true; });
     this.resizeObs.observe(canvas);
   }
@@ -256,7 +268,7 @@ export class LabEngine {
     const lim = d.limits;
     const maxBind = lim.maxStorageBufferBindingSize;
     // 풀 크기: 꼭짓점 70 %, 삼각형 20 %, 덩어리 기록 10 %(전체 모델 평균 비율).
-    const pool = (opts.poolMB ?? 256) * 1048576;
+    const pool = (opts.poolMB ?? defaultPoolMB()) * 1048576;
     const slotCap = Math.floor(Math.min(pool * 0.1 / (CLUSTER_WORDS * 4), maxBind / (CLUSTER_WORDS * 4)) / 64) * 64;
     const vertCap = Math.floor(Math.min(pool * 0.7 / 20, maxBind / 20));
     const triCap = Math.floor(Math.min(pool * 0.2 / 4, maxBind / 4));
@@ -364,15 +376,19 @@ export class LabEngine {
     if (c0 < 0 || v0 < 0 || t0 < 0) {
       if (c0 >= 0) this.clusterAlloc.release(c0, p.clusterCount);
       if (v0 >= 0) this.vertexAlloc.release(v0, p.vertexCount);
-      this.evict(0.6);
+      this.evict(0.6, root ? Infinity : (this.reqPri.get(global) ?? 0));
       c0 = this.clusterAlloc.alloc(p.clusterCount); v0 = c0 >= 0 ? this.vertexAlloc.alloc(p.vertexCount) : -1; t0 = v0 >= 0 ? this.triangleAlloc.alloc(p.triangleCount) : -1;
       if (c0 < 0 || v0 < 0 || t0 < 0) {
         if (c0 >= 0) this.clusterAlloc.release(c0, p.clusterCount);
         if (v0 >= 0) this.vertexAlloc.release(v0, p.vertexCount);
         this.state[global] = 0;
+        // 자리가 없다: 이만큼 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉰다.
+        this.blockedPri = Math.max(this.blockedPri, this.reqPri.get(global) ?? 0);
+        this.reqPri.delete(global);
         return false;
       }
     }
+    this.reqPri.delete(global);
     const u = p.clusters, f = new Float32Array(u.buffer, u.byteOffset, u.length);
     const frontier = new Map<number, Frontier>();
     for (let k = 0; k < p.clusterCount; k++) {
@@ -394,7 +410,7 @@ export class LabEngine {
     q.writeBuffer(this.clusterBuf, c0 * CLUSTER_WORDS * 4, u, 0, p.clusterCount * CLUSTER_WORDS);
     q.writeBuffer(this.vertexBuf, v0 * 20, p.vertices, 0, p.vertexCount * 5);
     q.writeBuffer(this.triangleBuf, t0 * 4, p.triangles, 0, p.triangleCount);
-    const r: Resident = { global, tile, c0, cn: p.clusterCount, v0, vn: p.vertexCount, t0, tn: p.triangleCount, frontier: [...frontier.values()], dependents: 0, lastWanted: performance.now(), root, bytes };
+    const r: Resident = { global, tile, c0, cn: p.clusterCount, v0, vn: p.vertexCount, t0, tn: p.triangleCount, frontier: [...frontier.values()], dependents: 0, lastWanted: performance.now(), root, bytes, pri: 0 };
     this.residents.set(global, r);
     this.state[global] = 2;
     this.setBit(global, true);
@@ -410,14 +426,23 @@ export class LabEngine {
   }
 
   /** 풀이 차면 오래 안 쓴 페이지부터 내린다(그 페이지에 기대는 더 고운 페이지가 없을 때만). */
-  private evict(target: number): void {
+  /**
+   * 풀이 target 비율 아래가 될 때까지 내린다(더 고운 페이지가 기대지 않는 것만). 먼저 이번 화면에 필요 없는 것을 오래된 순으로,
+   * 그래도 모자라면(forPri > 0: 들어올 페이지의 급한 정도) 지금 화면에 쓰이지만 그보다 덜 급한 것을 덜 급한 순으로.
+   */
+  private evict(target: number, forPri = 0): void {
     const full = () => Math.max(this.vertexAlloc.used / this.vertexAlloc.capacity, this.triangleAlloc.used / this.triangleAlloc.capacity, this.clusterAlloc.used / this.clusterAlloc.capacity);
     if (full() < target) return;
     const now = performance.now();
-    const list = [...this.residents.values()].filter((r) => !r.root && r.dependents === 0 && now - r.lastWanted > 500).sort((a, b) => a.lastWanted - b.lastWanted);
-    for (const r of list) {
-      if (full() < target) break;
-      this.drop(r);
+    const free = [...this.residents.values()].filter((r) => !r.root && r.dependents === 0);
+    const stale = free.filter((r) => now - r.lastWanted > 500).sort((a, b) => a.lastWanted - b.lastWanted);
+    let freed = 0;
+    for (const r of stale) { if (full() < target) break; this.drop(r); freed++; }
+    // 필요 없던 것을 내려 자리가 났으면 쉬던 요청을 다시 받는다(덜 급한 것을 밀어낸 경우는 그대로 — 서로 밀어내기 방지).
+    if (freed) this.blockedPri = 0;
+    if (full() >= target && forPri > 0) {
+      const less = free.filter((r) => now - r.lastWanted <= 500 && r.pri < forPri && this.residents.has(r.global)).sort((a, b) => a.pri - b.pri);
+      for (const r of less) { if (full() < target) break; this.drop(r); }
     }
   }
 
@@ -452,11 +477,12 @@ export class LabEngine {
         const pri = this.projErr(fr.x, fr.y, fr.z, fr.r, fr.e, pxPerUnit);
         if (pri <= this.tau) continue;
         const st = this.state[fr.q];
-        if (st === 2) { const res = this.residents.get(fr.q); if (res) res.lastWanted = now; continue; }
+        if (st === 2) { const res = this.residents.get(fr.q); if (res) { if (res.lastWanted !== now) res.pri = 0; res.lastWanted = now; res.pri = Math.max(res.pri, pri); } continue; }
         if (st === 1) continue;
         const tile = this.pageTile[fr.q], base = this.pageBase[tile];
         const deps = idx.tiles[tile].pages[this.pageLocal[fr.q]].deps;
         if (!deps.every((dd) => this.state[base + dd] === 2)) continue;
+        if (pri <= this.blockedPri) continue;
         want.push({ q: fr.q, pri });
       }
       if (r.root) r.lastWanted = now;
@@ -468,6 +494,7 @@ export class LabEngine {
       if (this.inFlight >= MAX_IN_FLIGHT) break;
       if (seen.has(w.q)) continue;
       seen.add(w.q);
+      this.reqPri.set(w.q, w.pri);
       this.request(w.q);
     }
   }
@@ -613,7 +640,9 @@ export class LabEngine {
   }
 
   stats(): LabStats {
-    const pool = Math.max(this.vertexAlloc.used / this.vertexAlloc.capacity, this.triangleAlloc.used / this.triangleAlloc.capacity, this.clusterAlloc.used / this.clusterAlloc.capacity);
+    // 열기 전(풀 없음)에도 부를 수 있게.
+    const share = (a?: RangeAllocator) => (a ? a.used / Math.max(1, a.capacity) : 0);
+    const pool = Math.max(share(this.vertexAlloc), share(this.triangleAlloc), share(this.clusterAlloc));
     return {
       fps: this.frameTimes.length, clusters: this.drawn.clusters, triangles: this.drawn.triangles, resident: this.residents.size,
       requests: this.inFlight, loadedMB: Math.round(this.loadedBytes / 1048576), poolPct: Math.round(pool * 100), gpu: this.gpuName,
