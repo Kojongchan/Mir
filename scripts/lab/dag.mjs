@@ -19,6 +19,7 @@ import { ready, DEFAULT_CONFIG, partition, simplifyGroup, clusterize, sphereOf, 
 import { PAGE_LIMITS, CLUSTER_WORDS } from './pack.mjs';
 import { terrainTree, structureLeaves } from './tileset.mjs';
 import { WELD, FINE, NO_LEAF, UnionFind, nodeKey, weldPoints, countTile, makeLeafOf, makeExtIndex, splitTile, readChunk, absOf } from './blocklib.mjs';
+import { joinTContacts } from './tjoin.mjs';
 
 export const FORMAT_VERSION = 2;
 const NONE = 0xffffffff;
@@ -442,16 +443,36 @@ function prepLeaf(task, ctx) {
   // (다) 이어 붙인 점은 꼭짓점 하나로: 그리는 위치 = 대표(원본 타일 중 하나의 int16 위치 그대로, 다른 쪽과 차이 ≤ 6 mm).
   // 같은 자리·다른 꼭짓점으로 남겨 두면 단순화가 그 줄을 봉합선(seam)으로 다뤄 거의 줄이지 못한다(같은 시점 1.5배).
   // 같은 점이라도 부재·색이 다르면 따로(부재 사이 경계는 원본 그대로).
-  const uniq = new Map(), U = { tile: [], pos: [], color: [], id: [], skin: [], khi: [], klo: [] };
-  const vu = new Int32Array(nv);
+  // (라) 부재 사이 T자 이음 고치기(LAB_TJOIN=1): 같은 점 번호(대표 열쇠) → 다른 부재 열린 변 위 점에서 그 변을 나눈다(scripts/lab/tjoin.mjs).
+  let ownTris = null, ownCls = null, extra = [];
+  const cpId = new Map(), cpKhi = [], cpKlo = [];
+  const cpOf = new Int32Array(nv);
   for (let v = 0; v < nv; v++) {
-    const p = pt[v], khi = repKhi[p], klo = repKlo[p];
-    const k = `${khi}:${klo}:${vId[v]}:${vSkin[v]}:${vCol[v * 4]}:${vCol[v * 4 + 1]}:${vCol[v * 4 + 2]}:${vCol[v * 4 + 3]}`;
+    const p = pt[v], k = `${repKhi[p]}:${repKlo[p]}`;
+    let c = cpId.get(k); if (c === undefined) { c = cpKhi.length; cpId.set(k, c); cpKhi.push(repKhi[p]); cpKlo.push(repKlo[p]); }
+    cpOf[v] = c;
+  }
+  let tjSplits = 0;
+  if (process.env.LAB_TJOIN === '1') {
+    const cpPos = new Float64Array(cpKhi.length * 3);
+    for (let c = 0; c < cpKhi.length; c++) keyPos(ctx.tiles, cpKhi[c], cpKlo[c], cpPos, c * 3);
+    const r = joinTContacts(nt, nv, triV, triFlag, vId, cpOf, cpPos);
+    ownTris = r.tris; ownCls = r.cls; extra = r.newVerts; tjSplits = r.splitEdges;
+  }
+  // 꼭짓점 표(원본 + T자 나누기로 생긴 것): 새 꼭짓점은 상대 부재 꼭짓점(src)의 색·번호 + 그 점의 대표 위치
+  const NVX = nv + extra.length;
+  const xKhi = (v) => (v < nv ? repKhi[pt[v]] : cpKhi[extra[v - nv].cp]), xKlo = (v) => (v < nv ? repKlo[pt[v]] : cpKlo[extra[v - nv].cp]);
+  const xs = (v) => (v < nv ? v : extra[v - nv].src);
+  const uniq = new Map(), U = { tile: [], pos: [], color: [], id: [], skin: [], khi: [], klo: [] };
+  const vu = new Int32Array(NVX);
+  for (let v = 0; v < NVX; v++) {
+    const khi = xKhi(v), klo = xKlo(v), a = xs(v);
+    const k = `${khi}:${klo}:${vId[a]}:${vSkin[a]}:${vCol[a * 4]}:${vCol[a * 4 + 1]}:${vCol[a * 4 + 2]}:${vCol[a * 4 + 3]}`;
     let u = uniq.get(k);
     if (u === undefined) {
       u = U.tile.length; uniq.set(k, u);
       U.tile.push(khi >>> 16); U.pos.push((khi & 0xffff) - 32768, (klo >>> 16) - 32768, (klo & 0xffff) - 32768);
-      U.color.push(vCol[v * 4], vCol[v * 4 + 1], vCol[v * 4 + 2], vCol[v * 4 + 3]); U.id.push(vId[v]); U.skin.push(vSkin[v]); U.khi.push(khi); U.klo.push(klo);
+      U.color.push(vCol[a * 4], vCol[a * 4 + 1], vCol[a * 4 + 2], vCol[a * 4 + 3]); U.id.push(vId[a]); U.skin.push(vSkin[a]); U.khi.push(khi); U.klo.push(klo);
     }
     vu[v] = u;
   }
@@ -468,12 +489,13 @@ function prepLeaf(task, ctx) {
   let merged = 0;
   for (const cls of [0, 1]) {
     const tris = [];
-    for (let t = 0; t < nt; t++) {
-      if ((triFlag[t] & 2) || (triFlag[t] & 1) !== cls) continue;
-      const a = vu[triV[t * 3]], b = vu[triV[t * 3 + 1]], c = vu[triV[t * 3 + 2]];
-      if (a === b || b === c || a === c) { merged++; continue; } // 6 mm 안 꼭짓점 둘이 한 점이 된 삼각형(원본에서도 1화소 미만)
+    const take = (x, y, z) => {
+      const a = vu[x], b = vu[y], c = vu[z];
+      if (a === b || b === c || a === c) { merged++; return; } // 6 mm 안 꼭짓점 둘이 한 점이 된 삼각형(원본에서도 1화소 미만)
       tris.push(a, b, c);
-    }
+    };
+    if (ownTris) { for (let t = 0; t < ownCls.length; t++) if (ownCls[t] === cls) take(ownTris[t * 3], ownTris[t * 3 + 1], ownTris[t * 3 + 2]); }
+    else for (let t = 0; t < nt; t++) if (!(triFlag[t] & 2) && (triFlag[t] & 1) === cls) take(triV[t * 3], triV[t * 3 + 1], triV[t * 3 + 2]);
     if (!tris.length) continue;
     for (const c of clusterize(Uint32Array.from(tris), positions, ctx.cfg, -1)) {
       const sph = tightSphere(abs, uniqueOf(c.indices));
@@ -481,7 +503,7 @@ function prepLeaf(task, ctx) {
     }
   }
   for (const c of own) c.refined = null;
-  return { own, collapsed: merged };
+  return { own, collapsed: merged, tjSplits };
 }
 
 // ───────────────────────── 파일: 덩어리·묶음 기록 ─────────────────────────
@@ -704,9 +726,9 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
   fs.mkdirSync(path.join(work, 'L0'), { recursive: true });
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
-  let original = 0, collapsed = 0;
-  await runPool({ phase: 'dag', tiles, cfg }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; });
-  console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · ${sec()} s`);
+  let original = 0, collapsed = 0, tjSplits = 0;
+  await runPool({ phase: 'dag', tiles, cfg }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; tjSplits += m.tjSplits; });
+  console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · T자 나눈 변 ${tjSplits} · ${sec()} s`);
   // 모델 정육면체(모턴용)
   const cube = { o: frame.o, s: Math.max(span, 1) };
   let level = 0;
@@ -859,12 +881,12 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
         const index = await splitTile(fs.readFileSync(path.join(workerData.inDir, task.uri)), task.k, workerData.frame, leafOf, haloOf, path.join(ctx.work, 'chunks', `t${task.k}.bin`));
         parentPort.postMessage({ k: task.k, index });
       } else if (task.kind === 'prep') {
-        const { own, collapsed } = prepLeaf(task, ctx);
+        const { own, collapsed, tjSplits } = prepLeaf(task, ctx);
         const original = own.reduce((a, c) => a + c.idx.length / 3, 0);
         const file = path.join(ctx.work, 'L0', `p${task.win}.bin`);
         const loc = own.length ? writeRecords(file, own) : [];
         const meta = (c) => [c.cull[0], c.cull[1], c.cull[2], c.cull[3], c.lod[4], c.idx.length / 3, c.n, c.cls];
-        parentPort.postMessage({ win: task.win, original, collapsed, next: own.map((c, i) => ({ file, off: loc[i][0], len: loc[i][1], m: meta(c) })) });
+        parentPort.postMessage({ win: task.win, original, collapsed, tjSplits, next: own.map((c, i) => ({ file, off: loc[i][0], len: loc[i][1], m: meta(c) })) });
       } else if (task.kind === 'level') {
         const own = readRecords(task.own);
         // 테두리 덩어리의 (열쇠, 부재) — 정렬해 두면 창 꼭짓점과 나란히 훑어 맞춘다
