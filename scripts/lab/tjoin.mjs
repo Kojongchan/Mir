@@ -32,12 +32,19 @@ export function joinTContacts(nt, nv, triV, triFlag, vObj, cpOf, cpPos, tol = WE
       if (e) e.n++; else edges.set(k, { n: 1, obj, a: lo, b: hi });
     }
   }
+  // 나눌 변 최소 길이(LAB_TJMIN, m): 멀리서 틈이 보이는 곳은 사면·포장처럼 긴 경계선 — 작은 부품끼리의 짧은 이음까지 다 함께 줄이면 비싸다
+  const minLen = Number(process.env.LAB_TJMIN || 0);
   const open = [];
-  for (const e of edges.values()) if (e.n === 1) open.push(e);
+  for (const e of edges.values()) {
+    if (e.n !== 1) continue;
+    if (minLen > 0) { const A = e.a * 3, B = e.b * 3; e.short = Math.hypot(cpPos[B] - cpPos[A], cpPos[B + 1] - cpPos[A + 1], cpPos[B + 2] - cpPos[A + 2]) < minLen; }
+    open.push(e);
+  }
   if (!open.length) return passThrough(nt, triV, triFlag);
   // 2) 열린 변을 격자에(지나는 칸)
   const grid = new Map();
   open.forEach((e, i) => {
+    if (e.short) return; // 짧은 변은 나누지 않는다(점으로는 쓴다)
     const A = e.a * 3, B = e.b * 3;
     forCellsAlong(cpPos[A], cpPos[A + 1], cpPos[A + 2], cpPos[B], cpPos[B + 1], cpPos[B + 2], CELL, (k) => { const l = grid.get(k); if (l) l.push(i); else grid.set(k, [i]); });
   });

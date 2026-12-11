@@ -130,8 +130,21 @@ function processWindow(own, halo, level, tiles, cfg, final) {
   // 한 점에서 맞닿기만 한 부재(모서리를 같이 쓰지 않음)는 따로 — 그래야 여러 겹 봉합선으로 굳지 않는다.
   const NCC = NV ? remap[NV - 1] + 1 : 0;
   const coupled = new Uint8Array(NCC);
+  const seamObjs = new Map(); // 이음 점 → 그 이음을 이루는 부재들(이 부재들의 꼭짓점만 합친다 — 그 점에 닿기만 한 다른 부재까지 합치면 나비넥타이 꼬임 → 고정)
+  const addSeam = (c, id) => { let l = seamObjs.get(c); if (!l) { l = []; seamObjs.set(c, l); } if (!l.includes(id)) l.push(id); };
   if (process.env.LAB_COUPLE !== '0') {
-    const edges = new Map(); // (점, 점) → 부재·수·다름 을 한 수로: id × 8 + 다름 × 4 + min(수, 3)
+    // 부재 크기(창 안 상자 대각선): 이번 단계 오차 한도의 K 배보다 작은 부재는 잇지 않는다(LAB_CPK) — 작은 부품이 큰 면에 이어지면
+    // 「오차보다 작은 조각 지우기」가 안 되어 거친 단계에 남는다. 그 크기에서 틈은 화면 몇 화소 이하.
+    const K = Number(process.env.LAB_CPK || 0), big = new Set();
+    if (K > 0) {
+      const box = new Map();
+      for (let v = 0; v < NV; v++) {
+        let b = box.get(V.id[v]); if (!b) { b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; box.set(V.id[v], b); }
+        for (let a = 0; a < 3; a++) { const x = abs[v * 3 + a]; if (x < b[a]) b[a] = x; if (x > b[a + 3]) b[a + 3] = x; }
+      }
+      for (const [id, b] of box) if (Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) >= K * limit) big.add(id);
+    }
+    const edges = new Map(); // (점, 점) → [수, 첫 부재, 둘째 부재]
     for (let k = 0; k < own.length; k++) {
       const idx = clusterIdx[k];
       for (let t = 0; t < idx.length; t += 3) for (let j = 0; j < 3; j++) {
@@ -139,21 +152,47 @@ function processWindow(own, halo, level, tiles, cfg, final) {
         if (a === b) continue;
         const key = a < b ? a * 67108864 + b : b * 67108864 + a, id = V.id[va];
         const e = edges.get(key);
-        if (e === undefined) { edges.set(key, id * 8 + 1); continue; }
-        const n = e % 4, diff = Math.floor(e / 4) % 2, id0 = Math.floor(e / 8);
-        edges.set(key, id0 * 8 + (diff || id0 !== id ? 4 : 0) + Math.min(3, n + 1));
+        if (e === undefined) { edges.set(key, [1, id, -1]); continue; }
+        e[0]++;
+        if (id !== e[1] && e[2] === -1) e[2] = id;
       }
     }
-    for (const [key, e] of edges) if (e % 4 === 2 && Math.floor(e / 4) % 2 === 1) { coupled[Math.floor(key / 67108864)] = 1; coupled[key % 67108864] = 1; }
+    for (const [key, e] of edges) {
+      if (e[0] !== 2 || e[2] === -1) continue;
+      if (K > 0 && (!big.has(e[1]) || !big.has(e[2]))) continue;
+      const a = Math.floor(key / 67108864), b = key % 67108864;
+      coupled[a] = 1; coupled[b] = 1;
+      addSeam(a, e[1]); addSeam(a, e[2]); addSeam(b, e[1]); addSeam(b, e[2]);
+    }
+    // 세 부재 이상이 한 변을 쓰는 곳(합치면 비다양체 → 단순화가 그 끝점을 고정해 거친 단계가 멈춘다)은 이음에서 뺀다(LAB_NMFREE).
+    if (process.env.LAB_NMFREE !== '0') {
+      for (let pass = 0; pass < 2; pass++) {
+        const cnt = new Map();
+        for (let k = 0; k < own.length; k++) {
+          const idx = clusterIdx[k];
+          for (let t = 0; t < idx.length; t += 3) for (let j = 0; j < 3; j++) {
+            const va = idx[t + j], vb = idx[t + ((j + 1) % 3)], a = remap[va], b = remap[vb];
+            if (a === b || !coupled[a] || !coupled[b] || !seamObjs.get(a)?.includes(V.id[va]) || !seamObjs.get(b)?.includes(V.id[vb])) continue;
+            const key = a < b ? a * 67108864 + b : b * 67108864 + a;
+            cnt.set(key, (cnt.get(key) ?? 0) + 1);
+          }
+        }
+        let n = 0;
+        for (const [key, c] of cnt) if (c >= 3) { const a = Math.floor(key / 67108864), b = key % 67108864; coupled[a] = 0; coupled[b] = 0; seamObjs.delete(a); seamObjs.delete(b); n++; }
+        if (!n) break;
+      }
+    }
   }
   // 단순화용 위치: 부재마다 아주 작게(≤ 1.2 mm) 통째로 옮긴다. 단순화 도구는 위치가 똑같은 꼭짓점을 한 점(봉합선)으로 보는데,
   // 서로 다른 부재가 맞닿은 점까지 한 점으로 보면 여러 겹 봉합선이 되어 움직이지 않는다(중간 단계 +17~32 %).
   // 부재 통째 이동이라 부재 안 오차는 그대로이고, 결과는 원래 꼭짓점 번호라 그리는 위치는 원본 그대로다. 이음 점은 옮기지 않는다.
+  const joined = new Uint8Array(NV);
+  for (let v = 0; v < NV; v++) { const c = remap[v]; if (coupled[c] && seamObjs.get(c)?.includes(V.id[v])) joined[v] = 1; }
   let simpPos = positions;
   if (process.env.LAB_SIMPL !== 'split') {
     simpPos = new Float32Array(positions.length);
     for (let v = 0; v < NV; v++) {
-      if (coupled[remap[v]]) { simpPos[v * 3] = positions[v * 3]; simpPos[v * 3 + 1] = positions[v * 3 + 1]; simpPos[v * 3 + 2] = positions[v * 3 + 2]; continue; }
+      if (joined[v]) { simpPos[v * 3] = positions[v * 3]; simpPos[v * 3 + 1] = positions[v * 3 + 1]; simpPos[v * 3 + 2] = positions[v * 3 + 2]; continue; }
       const h = Math.imul(V.id[v] >>> 0, 2654435761) >>> 26; // 6비트
       simpPos[v * 3] = positions[v * 3] + ((h & 3) + 1) * 0.0003;
       simpPos[v * 3 + 1] = positions[v * 3 + 1] + (((h >> 2) & 3) + 1) * 0.0003;
@@ -174,7 +213,7 @@ function processWindow(own, halo, level, tiles, cfg, final) {
   // 잠금 열쇠: 이음 점은 점만(두 부재 함께), 나머지는 (점, 부재)
   const NK = NL + NCC;
   const lockOf = new Uint32Array(NV);
-  for (let v = 0; v < NV; v++) lockOf[v] = coupled[remap[v]] ? NL + remap[v] : lk[v];
+  for (let v = 0; v < NV; v++) lockOf[v] = joined[v] ? NL + remap[v] : lk[v];
   const groups = [], next = [], stats = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: NCC, outside: 0, sharedPts: 0, coupled: 0 };
   for (let i = 0; i < NCC; i++) { stats.outside += outsideC[i]; stats.coupled += coupled[i]; }
   const toWin = (b) => ({ c: [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]], r: b[3], e: b[4] ?? 0 });
@@ -197,17 +236,20 @@ function processWindow(own, halo, level, tiles, cfg, final) {
     const locks = new Uint8Array(NV);
     for (let v = 0; v < NV; v++) locks[v] = shared[lockOf[v]] | outsideC[remap[v]];
     for (let i = 0; i < NK; i++) if (owner[i] >= 0 && shared[i]) stats.sharedPts++;
+    // 점검: 이음 점(열쇠 ≥ NL)이 묶음 경계에 걸리는 비율 vs 나머지
+    for (let i = 0; i < NK; i++) if (owner[i] >= 0) { if (i >= NL) { stats.cpUsed = (stats.cpUsed ?? 0) + 1; if (shared[i]) stats.cpLocked = (stats.cpLocked ?? 0) + 1; } else { stats.npUsed = (stats.npUsed ?? 0) + 1; if (shared[i]) stats.npLocked = (stats.npLocked ?? 0) + 1; } }
     // 단순화 위상(LAB_TOPO): 부재 이음 점은 두 부재 꼭짓점을 한 꼭짓점으로 → 이음이 안쪽 변처럼 자유롭게 줄고(봉합선·복잡 꼭짓점으로 굳지 않음)
     // 두 부재가 같은 점을 쓰므로 틈이 없다. 결과 삼각형은 자기 부재 꼭짓점으로 되돌린다.
-    const topo = process.env.LAB_TOPO === '1';
+    const topo = process.env.LAB_TOPO !== '0';
     const topoOf = new Int32Array(NV), topoRep = [], atCanon = new Map(), tplOf = new Map(), idsAt = new Map();
+    const isCoupledT0 = (t) => joined[topoRep[t]] === 1;
     let topoPos = null, topoLock = null;
     if (topo) {
       const cT = new Map();
       for (const c of clusters) for (const v of c.indices) { if (!tplOf.has(V.id[v])) tplOf.set(V.id[v], v); }
       for (let v = 0; v < NV; v++) {
         const c = remap[v];
-        if (coupled[c]) {
+        if (joined[v]) {
           let t = cT.get(c); if (t === undefined) { t = topoRep.length; cT.set(c, t); topoRep.push(v); }
           topoOf[v] = t;
           const k = `${c}:${V.id[v]}`; if (!atCanon.has(k)) atCanon.set(k, v);
@@ -215,10 +257,25 @@ function processWindow(own, halo, level, tiles, cfg, final) {
         } else { topoOf[v] = topoRep.length; topoRep.push(v); }
       }
       topoPos = new Float32Array(topoRep.length * 3); topoLock = new Uint8Array(topoRep.length);
+      // 점검: 위상에서 세 삼각형 이상이 쓰는 변(비다양체) — 단순화가 그 끝점을 고정한다
+      if (process.env.LAB_TOPOSTAT === '1') {
+        const em = new Map();
+        for (const c of clusters) for (let i = 0; i < c.indices.length; i += 3) for (let j = 0; j < 3; j++) {
+          const a = topoOf[c.indices[i + j]], b = topoOf[c.indices[i + ((j + 1) % 3)]];
+          if (a === b) continue;
+          const k = a < b ? a * 67108864 + b : b * 67108864 + a;
+          em.set(k, (em.get(k) ?? 0) + 1);
+        }
+        const nm = new Set();
+        let nmE = 0, nmECoupled = 0;
+        for (const [k, n] of em) if (n >= 3) { nmE++; const a = Math.floor(k / 67108864), b = k % 67108864; nm.add(a); nm.add(b); if (isCoupledT0(a) || isCoupledT0(b)) nmECoupled++; }
+        stats.nmEdges = (stats.nmEdges ?? 0) + nmE; stats.nmEdgesCoupled = (stats.nmEdgesCoupled ?? 0) + nmECoupled; stats.nmVerts = (stats.nmVerts ?? 0) + nm.size; stats.topoVerts = (stats.topoVerts ?? 0) + topoRep.length; stats.topoEdges = (stats.topoEdges ?? 0) + em.size;
+      }
       topoRep.forEach((v, t) => { topoPos[t * 3] = simpPos[v * 3]; topoPos[t * 3 + 1] = simpPos[v * 3 + 1]; topoPos[t * 3 + 2] = simpPos[v * 3 + 2]; });
       for (let v = 0; v < NV; v++) if (locks[v]) topoLock[topoOf[v]] = 1;
     }
-    const isCoupledT = (t) => coupled[remap[topoRep[t]]] === 1;
+    const isCoupledT = (t) => joined[topoRep[t]] === 1;
+    void isCoupledT;
     const backToWindow = (ti) => {
       const out = new Uint32Array(ti.length);
       for (let i = 0; i < ti.length; i += 3) {
@@ -254,7 +311,8 @@ function processWindow(own, halo, level, tiles, cfg, final) {
       for (const c of group) { merged.set(c.indices, o); o += c.indices.length; }
       stats.triIn += total / 3;
       const bounds = mergeSpheres(group.map((c) => c.bounds));
-      const ratio = process.env.LAB_RATIO !== undefined ? Number(process.env.LAB_RATIO) : 0.5;
+      // 목표 = 이번 단계 오차 한도 안에서 최대한(0). 「단계마다 절반」(0.5)은 500 m 구역 같은 시점 50.2만 vs 35.9만으로 무거웠다.
+      const ratio = process.env.LAB_RATIO !== undefined ? Number(process.env.LAB_RATIO) : 0;
       let s;
       if (!merged.length) s = { indices: new Uint32Array(0), error: 0 };
       else if (topo) {
@@ -522,7 +580,7 @@ function prepLeaf(task, ctx) {
     cpOf[v] = c;
   }
   let tjSplits = 0;
-  if (process.env.LAB_TJOIN === '1') {
+  if (process.env.LAB_TJOIN !== '0') {
     const cpPos = new Float64Array(cpKhi.length * 3);
     for (let c = 0; c < cpKhi.length; c++) keyPos(ctx.tiles, cpKhi[c], cpKlo[c], cpPos, c * 3);
     const r = joinTContacts(nt, nv, triV, triFlag, vId, cpOf, cpPos);
@@ -791,7 +849,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     res.groups.forEach((g, gi) => { groupId.set(`${level},${win},${gi}`, groupsMeta.length); groupsMeta.push({ level, ...g }); });
     for (const c of res.next) current.push(c);
   };
-  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0 };
+  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0 };
   const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
   fs.mkdirSync(path.join(work, 'L0'), { recursive: true });
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
@@ -856,7 +914,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const before = { ...stat };
     await runPool({ phase: 'dag', tiles, cfg }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
-    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}% · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${sec()} s`);
+    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${sec()} s`);
     fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true });
     if (final || !current.length) break;
     level++;

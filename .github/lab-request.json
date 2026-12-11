@@ -1,1 +1,1 @@
-{ "project": "TEST 프로젝트", "request": 8, "builder": "blocks", "leaf": 100000 }
+{ "project": "TEST 프로젝트", "request": 9, "builder": "dag", "leaf": 100000, "window": 8192 }
