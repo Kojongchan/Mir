@@ -23,7 +23,7 @@ const NONE = 0xffffffff;
  * dags: [{ transparent, prim, groups }] — prim 은 glb.mjs readTile 의 프리미티브(원본 int16 좌표·색·ID·감쌈).
  * 반환: { pages: [{ groups, clusters, vertices, triangles, deps:Set, sphere, minError, maxError, ... }] }
  */
-export function planPages(tileIndex, dags, firstPage) {
+export function planPages(tileIndex, dags, firstPage, rootFirst = true) {
   // 모든 그룹을 (굵은 단계 먼저, 공간 순서) 줄 세운다.
   const all = [];
   dags.forEach((d, di) => d.groups.forEach((g, gi) => all.push({ di, gi, g })));
@@ -39,7 +39,7 @@ export function planPages(tileIndex, dags, firstPage) {
     const clusters = item.g.clusters;
     let verts = 0, tris = 0;
     for (const c of clusters) { verts += uniqueCount(c.indices); tris += c.indices.length / 3; }
-    const lim = pages.length === 1 ? ROOT_LIMITS : PAGE_LIMITS; // 지금 채우는 페이지가 첫 페이지면 작게
+    const lim = rootFirst && pages.length === 1 ? ROOT_LIMITS : PAGE_LIMITS; // 지금 채우는 페이지가 첫 페이지면 작게(v1 타일의 뿌리)
     const full = cur && cur.items.length > 0 && (cur.clusters + clusters.length > lim.clusters || cur.vertices + verts > lim.vertices || cur.triangles + tris > lim.triangles);
     if (!cur || full) {
       cur = { index: firstPage + pages.length, tile: tileIndex, items: [], clusters: 0, vertices: 0, triangles: 0, deps: new Set() };
@@ -142,6 +142,78 @@ export function encodePage(page, dags, groupPage, origin) {
   out.set(new Uint8Array(head.buffer), 0);
   const lens = new Uint32Array(streams.map((s) => s.length));
   out.set(new Uint8Array(lens.buffer), 32);
+  let at = 56;
+  for (const s of streams) { out.set(s, at); at += s.length; }
+  return out;
+}
+
+/**
+ * v2(공간 블록): 페이지 하나를 이진으로. dags[di] = { transparent, vt, groups } — vt 는 블록의 꼭짓점 표
+ * { pos: Int16Array(n*3 원본 int16), tile: Uint16Array(n 원본 타일 번호), color: Uint8Array(n*4), id: Uint32Array(n), skin: Uint32Array|null }.
+ * 위치 흐름의 넷째 칸(v1 은 0)에 원본 타일 번호를 넣는다 → 꼭짓점마다 자기 타일의 이동·배율로 복원(원본 좌표 그대로).
+ * 덩어리 기록 14: 같은 블록 그룹이면 블록 안 페이지 번호, 아래 블록 그룹이면 (전역 번호 | 0x80000000), 원본이면 없음.
+ * origin = 블록 기준점(타일셋 좌표) — 구 좌표를 절대 좌표로. 아래 블록에서 온 덩어리의 자기 단계 구(ext.simplified)는 이미 절대 좌표.
+ */
+export function encodePageV2(page, dags, groupPage, origin) {
+  const clusters = [];
+  for (const item of page.items) for (const c of item.g.clusters) clusters.push({ c, di: item.di, gi: item.gi, g: item.g });
+  const nc = clusters.length;
+  const rec = new ArrayBuffer(nc * CLUSTER_WORDS * 4);
+  const f = new Float32Array(rec), u = new Uint32Array(rec);
+  const pos = new Int16Array(page.vertices * 4), col = new Uint8Array(page.vertices * 4), ids = new Uint32Array(page.vertices), skin = new Uint32Array(page.vertices);
+  const tri = new Uint32Array(page.triangles);
+  let vAt = 0, tAt = 0;
+  const [ox, oy, oz] = origin;
+  clusters.forEach(({ c, di, g }, k) => {
+    const vt = dags[di].vt, o = k * CLUSTER_WORDS;
+    const b = c.bounds;
+    f[o] = b.c[0] + ox; f[o + 1] = b.c[1] + oy; f[o + 2] = b.c[2] + oz; f[o + 3] = b.r;
+    if (c.refined >= 0) {
+      const s = dags[di].groups[c.refined].simplified;
+      f[o + 4] = s.c[0] + ox; f[o + 5] = s.c[1] + oy; f[o + 6] = s.c[2] + oz; f[o + 7] = s.r; f[o + 8] = s.e;
+      u[o + 14] = groupPage[di][c.refined];
+    } else if (c.refined === -2) {
+      const s = c.ext.simplified;
+      f[o + 4] = s.c[0]; f[o + 5] = s.c[1]; f[o + 6] = s.c[2]; f[o + 7] = s.r; f[o + 8] = s.e;
+      u[o + 14] = (c.ext.page | 0x80000000) >>> 0;
+    } else {
+      f[o + 4] = b.c[0] + ox; f[o + 5] = b.c[1] + oy; f[o + 6] = b.c[2] + oz; f[o + 7] = b.r; f[o + 8] = 0;
+      u[o + 14] = NONE;
+    }
+    const s = g.simplified;
+    f[o + 9] = s.c[0] + ox; f[o + 10] = s.c[1] + oy; f[o + 11] = s.c[2] + oz; f[o + 12] = s.r; f[o + 13] = Number.isFinite(s.e) ? s.e : 3.0e38;
+    const local = new Map(), order = [];
+    for (const v of c.indices) if (!local.has(v)) { local.set(v, order.length); order.push(v); }
+    for (let j = 0; j < order.length; j++) {
+      const v = order[j], w = vAt + j;
+      pos[w * 4] = vt.pos[v * 3]; pos[w * 4 + 1] = vt.pos[v * 3 + 1]; pos[w * 4 + 2] = vt.pos[v * 3 + 2]; pos[w * 4 + 3] = vt.tile[v];
+      col.set(vt.color.subarray(v * 4, v * 4 + 4), w * 4);
+      ids[w] = vt.id[v];
+      skin[w] = vt.skin ? vt.skin[v] : 0;
+    }
+    const nt = c.indices.length / 3;
+    for (let t = 0; t < nt; t++) tri[tAt + t] = local.get(c.indices[t * 3]) | (local.get(c.indices[t * 3 + 1]) << 8) | (local.get(c.indices[t * 3 + 2]) << 16);
+    u[o + 15] = vAt | (order.length << 24);
+    u[o + 16] = tAt | (nt << 24);
+    u[o + 17] = (dags[di].transparent ? 0x80000000 : 0) >>> 0;
+    vAt += order.length; tAt += nt;
+  });
+  const bytes = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  const streams = [
+    MeshoptEncoder.encodeVertexBuffer(new Uint8Array(rec), nc, CLUSTER_WORDS * 4),
+    MeshoptEncoder.encodeVertexBuffer(bytes(pos).subarray(0, vAt * 8), vAt, 8),
+    MeshoptEncoder.encodeVertexBuffer(col.subarray(0, vAt * 4), vAt, 4),
+    MeshoptEncoder.encodeVertexBuffer(bytes(ids).subarray(0, vAt * 4), vAt, 4),
+    MeshoptEncoder.encodeVertexBuffer(bytes(skin).subarray(0, vAt * 4), vAt, 4),
+    MeshoptEncoder.encodeVertexBuffer(bytes(tri).subarray(0, tAt * 4), tAt, 4),
+  ];
+  const head = new Uint32Array(8);
+  head[0] = 0x31504c4d; // 'MLP1'
+  head[1] = nc; head[2] = vAt; head[3] = tAt;
+  const total = 32 + 24 + streams.reduce((a, s) => a + s.length, 0);
+  const out = new Uint8Array(total);
+  out.set(new Uint8Array(head.buffer), 0);
+  out.set(new Uint8Array(new Uint32Array(streams.map((s) => s.length)).buffer), 32);
   let at = 56;
   for (const s of streams) { out.set(s, at); at += s.length; }
   return out;

@@ -112,8 +112,14 @@ await pool(wanted, 24, async (p) => {
 });
 console.log(`받기 끝: ${got}개 · ${(gotBytes / 1048576).toFixed(0)} MB · ${Math.round((Date.now() - t0) / 1000)} s`);
 
-// 4) 덩어리 빌드
-const r = spawnSync(process.execPath, [path.join(here, 'build.mjs'), '--in', src, '--out', out, '--jobs', String(jobs)], { stdio: 'inherit' });
+// 4) 덩어리 빌드 — 기본 v1(build.mjs: 변환본 타일마다), 요청에 builder: "blocks" 면 v2(blocks.mjs: 공간 블록 · 합치며 줄이기)
+let builder = arg('builder', '');
+if (!builder) { try { builder = JSON.parse(fs.readFileSync(path.resolve(here, '../../.github/lab-request.json'), 'utf8')).builder ?? ''; } catch { /* 없음 */ } }
+const blocks = builder === 'blocks';
+const buildArgs = [path.join(here, blocks ? 'blocks.mjs' : 'build.mjs'), '--in', src, '--out', out, '--jobs', String(jobs)];
+if (blocks) buildArgs.push('--work', path.resolve(arg('blocks-work', path.join(work, 'blocks'))));
+console.log(`빌더: ${blocks ? 'v2 공간 블록(blocks.mjs)' : 'v1 타일마다(build.mjs)'}`);
+const r = spawnSync(process.execPath, buildArgs, { stdio: 'inherit' });
 if (r.status !== 0) throw new Error(`빌드 실패(${r.status})`);
 const index = JSON.parse(fs.readFileSync(path.join(out, 'index.json'), 'utf8'));
 const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => fs.statSync(path.join(out, f)).isFile()).map((f) => f.split(path.sep).join('/'));

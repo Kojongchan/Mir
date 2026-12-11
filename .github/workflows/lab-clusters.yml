@@ -49,8 +49,12 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
+          # v2(공간 블록)는 나누기 조각이 몇 GB — 남는 디스크가 큰 곳에(/mnt 가 쓸 수 있으면 거기).
+          df -h / /mnt "$RUNNER_TEMP" 2>/dev/null || true
+          BW="$RUNNER_TEMP/lab-blocks"
+          if sudo mkdir -p /mnt/lab-blocks 2>/dev/null && sudo chown "$(id -u)" /mnt/lab-blocks 2>/dev/null; then BW=/mnt/lab-blocks; fi
           if [ -n "$PROJECT_NAME" ]; then
-            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --project "$PROJECT_NAME" --jobs 4 --work "$RUNNER_TEMP/lab-work"
+            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --project "$PROJECT_NAME" --jobs 4 --work "$RUNNER_TEMP/lab-work" --blocks-work "$BW"
           else
-            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --jobs 4 --work "$RUNNER_TEMP/lab-work"
+            node "$RUNNER_TEMP/lab/scripts/lab/publish.mjs" --jobs 4 --work "$RUNNER_TEMP/lab-work" --blocks-work "$BW"
           fi

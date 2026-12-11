@@ -270,3 +270,77 @@ export function buildDag(mesh, cfg = DEFAULT_CONFIG) {
   }
   return { groups, stats };
 }
+
+/**
+ * v2(공간 블록 · 합치며 줄이기, scripts/lab/blocks.mjs)용: 주어진 덩어리들로 단계를 이어 쌓는다.
+ *   positions: 단순화·이웃 판단용 좌표(Float32, 블록 기준점 기준 — 타일 경계에서 몇 mm 어긋난 같은 점은 같은 값으로 맞붙인 것)
+ *   truePositions: 경계구용 실제 좌표(Float64, 같은 기준점) · remap: 같은 자리 번호(이웃·그룹 경계 판단) · lock: 잠근 꼭짓점(바깥 블록과의 이음)
+ *   clusters: [{ indices(Uint32 전역), refined(-1 원본 · ≥0 이 블록의 그룹 · -2 아래 블록에서 온 것 = ext), ext?, bounds({c,r,e}) }]
+ *   opts: { startDepth, final(뿌리면 끝까지 줄이고 남은 것을 마지막 그룹으로), cap(이 오차를 넘으면 위 블록으로 넘김), inputTriangles }
+ * 반환: { groups, top(위 블록으로 넘길 덩어리), depth, stats }
+ */
+export function buildLevels(state, clusters, opts, cfg = DEFAULT_CONFIG) {
+  const { positions, truePositions, remap } = state;
+  const locks = new Uint8Array(positions.length / 3);
+  const stats = { levels: [], stuck: 0, carried: 0, placeholders: 0 };
+  const groups = [];
+  const tight = (c) => (c.indices.length ? sphereOf(truePositions, uniqueOf(c.indices)) : { ...c.bounds, c: [...c.bounds.c], e: 0 });
+  const memberOf = (c) => ({ ...c, bounds: c.refined === -1 ? c.bounds : tight(c) });
+  const triOf = (list) => list.reduce((a, c) => a + c.indices.length / 3, 0);
+  const inputTri = opts.inputTriangles ?? triOf(clusters);
+  let depth = opts.startDepth ?? 0;
+  for (;;) {
+    const tri = triOf(clusters);
+    if (!opts.final && (clusters.length <= cfg.partitionSize || tri <= inputTri / 8)) break; // 위 블록에서 이웃과 함께
+    if (opts.final && clusters.length <= 1) break;
+    const limit = cfg.baseError * 2 ** depth;
+    stats.levels.push({ depth, clusters: clusters.length, triangles: tri, limit });
+    const parts = partition(clusters, remap, cfg.partitionSize);
+    lockBoundary(locks, clusters, parts, remap, state.lock ?? null);
+    const pending = [];
+    let reduced = false;
+    for (const members of parts) {
+      const group = members.map((i) => clusters[i]);
+      let total = 0;
+      for (const c of group) total += c.indices.length;
+      const merged = new Uint32Array(total);
+      let at = 0;
+      for (const c of group) { merged.set(c.indices, at); at += c.indices.length; }
+      const target = Math.floor((merged.length / 3) * cfg.simplifyRatio) * 3;
+      const bounds = mergeSpheres(group.map((c) => c.bounds));
+      const s = merged.length ? simplifyGroup(merged, positions, locks, target, Math.max(limit, bounds.e), cfg) : { indices: new Uint32Array(0), error: 0, sloppy: false };
+      if (s.indices.length > merged.length * cfg.simplifyThreshold) {
+        if (limit < cfg.maxError) { stats.carried++; pending.push(...group); continue; }
+        stats.stuck++;
+        groups.push({ depth, simplified: { ...bounds, e: Infinity }, clusters: group.map(memberOf) });
+        continue;
+      }
+      reduced = true;
+      bounds.e = Math.max(bounds.e, s.error);
+      const gid = groups.length;
+      groups.push({ depth, simplified: bounds, clusters: group.map(memberOf) });
+      const outs = clusterize(s.indices, positions, cfg, gid);
+      for (const c of outs) { c.bounds = { ...bounds, c: [...bounds.c] }; pending.push(c); }
+      if (!outs.length) { pending.push({ indices: new Uint32Array(0), refined: gid, bounds: { ...bounds, c: [...bounds.c] } }); stats.placeholders++; }
+    }
+    clusters = pending;
+    depth++;
+    if (!reduced) {
+      if (!opts.final && limit >= (opts.cap ?? cfg.maxError)) break;   // 잠긴 이음 때문에 더 못 줄임 → 위 블록으로
+      if (opts.final && limit >= cfg.maxError) break;
+    }
+  }
+  if (opts.final && clusters.length) {
+    // 뿌리: 남은 것 = 마지막 그룹(늘 그림)
+    groups.push({ depth, simplified: { ...mergeSpheres(clusters.map((c) => c.bounds)), e: Infinity }, clusters: clusters.map(memberOf) });
+    clusters = [];
+  }
+  return { groups, top: clusters, depth, stats };
+}
+
+/** v2: 원본 삼각형 → 원본 덩어리(경계구 포함). positions 로 덩어리를 나누고, 경계구는 truePositions 로. */
+export function originalClusters(indices, positions, truePositions, cfg = DEFAULT_CONFIG) {
+  const out = clusterize(indices, positions, cfg, -1);
+  for (const c of out) c.bounds = sphereOf(truePositions, uniqueOf(c.indices));
+  return out;
+}
