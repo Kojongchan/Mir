@@ -142,11 +142,11 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     };
     for (let j = 0; j < Math.min(jobs, tasks.length); j++) spawn();
   });
-  // 1차: 타일마다 열린 가장자리 → .borders/b<k>.bin
+  // 1차(타일 경계 고정을 켰을 때만): 타일마다 열린 가장자리 → .borders/b<k>.bin
   const bdir = path.join(outDir, '.borders');
   fs.mkdirSync(bdir, { recursive: true });
   let done = 0;
-  await runPool(uris.map((uri, k) => ({ kind: 'borders', k, uri })), () => {
+  if (DEFAULT_CONFIG.seams) await runPool(uris.map((uri, k) => ({ kind: 'borders', k, uri })), () => {
     if (++done % 200 === 0 || done === uris.length) console.log(`가장자리 ${done}/${uris.length} · ${Math.round((Date.now() - started) / 1000)} s`);
   });
   // 이웃 = 타일셋 상자가 2 cm 안으로 겹치는 타일
@@ -160,7 +160,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   });
   const neighbors = uris.map((_, k) => {
     const a = aabb[k];
-    if (!a) return [];
+    if (!a || !DEFAULT_CONFIG.seams) return [];
     const out = [];
     for (let j = 0; j < uris.length; j++) {
       const b = aabb[j];

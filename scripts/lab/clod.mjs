@@ -25,7 +25,10 @@ export const DEFAULT_CONFIG = {
   // (시험해 보니 굵은 단계가 3배로 무거워져 기본 끔 — 대신 아래 T자 이음 고치기로 틈을 막는다.)
   lockBorder: process.env.LAB_LOCK_BORDER === '1',
   // T자 이음 고치기(scripts/lab/tjunction.mjs): 이웃 면 긴 변 위의 꼭짓점에서 변을 나눠 이음을 한 몸으로(틈 없이 단순화).
-  tjunctions: process.env.LAB_TJ !== '0',
+  // 타일 경계 고정(seams): 이웃 타일의 열린 가장자리에 닿는 꼭짓점을 고정. 둘 다 사면 틈은 막았지만 전체 모델에서 원본 +20 %·
+  // 같은 시점 삼각형 3.5~6배(경계 꼭짓점 3,600만 개가 굵은 단계까지 남음, 12-11 측정) → 기본 끔. 시험할 때만 LAB_TJ=1 · LAB_SEAMS=1.
+  tjunctions: process.env.LAB_TJ === '1',
+  seams: process.env.LAB_SEAMS === '1',
 };
 
 const BIG = 3.0e38;
