@@ -167,8 +167,8 @@ export class LabEngine {
   /** 화면 저장 요청: 다음 그림을 따로 받아 둔다(rgba). */
   private captureReq: ((img: { w: number; h: number; data: Uint8ClampedArray } | null) => void) | null = null;
   private capturePipe: GPURenderPipeline | null = null;
-  /** 측정 스냅·광선용으로 따로 풀어 둔 페이지(원본 단계 형상) — 최근 것만. */
-  private cpuPages = new Map<number, Promise<DecodedPage | null>>();
+  /** GPU 덩어리 기록의 사본(측정 스냅·광선이 「지금 그려진 덩어리」를 고르려고 — 형상은 그때 GPU 에서 읽는다). */
+  private mirror: Uint32Array = new Uint32Array(0);
   private compositeGroup: GPUBindGroup | null = null;
   private targets: { w: number; h: number; color: GPUTexture; colorR: GPUTexture; id: GPUTexture; idR: GPUTexture; depth: GPUTexture } | null = null;
   private visibleHalf = 0;
@@ -336,6 +336,7 @@ export class LabEngine {
     this.tileBuf = d.createBuffer({ size: Math.max(1, index.tiles.length) * 32, usage: S | C });
     this.residentBuf = d.createBuffer({ size: this.residentBits.byteLength, usage: S | C });
     this.visibleHalf = slotCap;
+    this.mirror = new Uint32Array(slotCap * CLUSTER_WORDS).fill(0xffffffff);
     this.visibleBuf = d.createBuffer({ size: slotCap * 2 * 4, usage: S });
     this.argsBuf = d.createBuffer({ size: 64, usage: S | C | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC });
     this.argsRead = d.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | C });
@@ -473,6 +474,7 @@ export class LabEngine {
     }
     const q = this.device.queue;
     q.writeBuffer(this.clusterBuf, c0 * CLUSTER_WORDS * 4, u, 0, p.clusterCount * CLUSTER_WORDS);
+    this.mirror.set(u.subarray(0, p.clusterCount * CLUSTER_WORDS), c0 * CLUSTER_WORDS);
     q.writeBuffer(this.vertexBuf, v0 * 20, p.vertices, 0, p.vertexCount * 5);
     q.writeBuffer(this.triangleBuf, t0 * 4, p.triangles, 0, p.triangleCount);
     const r: Resident = { global, tile, c0, cn: p.clusterCount, v0, vn: p.vertexCount, t0, tn: p.triangleCount, frontier: [...frontier.values()], dependents: 0, lastWanted: performance.now(), root, bytes, pri: 0 };
@@ -514,6 +516,7 @@ export class LabEngine {
   private drop(r: Resident): void {
     const blank = new Uint32Array(r.cn * CLUSTER_WORDS).fill(0xffffffff);
     this.device.queue.writeBuffer(this.clusterBuf, r.c0 * CLUSTER_WORDS * 4, blank);
+    this.mirror.fill(0xffffffff, r.c0 * CLUSTER_WORDS, (r.c0 + r.cn) * CLUSTER_WORDS);
     this.clusterAlloc.release(r.c0, r.cn);
     this.vertexAlloc.release(r.v0, r.vn);
     this.triangleAlloc.release(r.t0, r.tn);
@@ -1094,66 +1097,80 @@ export class LabEngine {
     this.lookAtV(target.clone().sub(dir.multiplyScalar(Math.max(eye.distanceTo(target) * ratio, 1))), target);
   }
 
-  /** 페이지 하나를 측정용으로 따로 받아 푼다(브라우저 저장본에서 — 보통 이미 받은 것). 최근 32개를 둔다. */
-  private cpuPage(global: number): Promise<DecodedPage | null> {
-    const hit = this.cpuPages.get(global);
-    if (hit) { this.cpuPages.delete(global); this.cpuPages.set(global, hit); return hit; }
-    const tile = this.index!.tiles[this.pageTile[global]], page = tile.pages[this.pageLocal[global]];
-    const file = page.file ?? tile.file;
-    const job = this.run({ url: this.opts.urlOf(file), key: this.opts.cacheKeyOf?.(file) ?? `${this.opts.key}/${file}`, start: page.off, end: page.off + page.len - 1 })
-      .then((res) => (res.pages?.[0] ?? null));
-    this.cpuPages.set(global, job);
-    while (this.cpuPages.size > 32) this.cpuPages.delete(this.cpuPages.keys().next().value as number);
-    return job;
+  /**
+   * 지금 그려지는 덩어리(셰이더와 같은 단계 고르기 · 단면에 통째로 잘린 것 제외) 중 `near` 를 통과하는 칸 번호, 최대 `max`개.
+   * 화면 밖 제외는 하지 않는다(광선이 화면 밖으로 나갈 수 있어서).
+   */
+  private drawnNear(near: (cx: number, cy: number, cz: number, r: number) => boolean, max: number): number[] {
+    const t = this.targets, M = this.mirror;
+    if (!t || !M.length) return [];
+    const f = new Float32Array(M.buffer, M.byteOffset, M.length);
+    const pxPerUnit = t.h / 2 / Math.tan((this.camera.fov * Math.PI) / 360), tau = this.tau, bits = this.residentBits;
+    const out: number[] = [];
+    for (let s = 0, high = this.clusterAlloc.high; s < high && out.length < max; s++) {
+      const b = s * CLUSTER_WORDS, info = M[b + 17];
+      if (info === 0xffffffff || ((info >>> 19) & 0xff) === 0) continue;
+      if (this.projErr(f[b + 9], f[b + 10], f[b + 11], f[b + 12], f[b + 13], pxPerUnit) <= tau) continue;
+      const rp = M[b + 14];
+      if (rp !== NO_PAGE && this.projErr(f[b + 4], f[b + 5], f[b + 6], f[b + 7], f[b + 8], pxPerUnit) > tau && ((bits[rp >>> 5] >>> (rp & 31)) & 1)) continue;
+      const cx = f[b], cy = f[b + 1], cz = f[b + 2], r = f[b + 3];
+      if (this.clip.some((c) => c.n[0] * cx + c.n[1] * cy + c.n[2] * cz + c.d < -r)) continue;
+      if (near(cx, cy, cz, r)) out.push(s);
+    }
+    return out;
   }
 
   /**
-   * 원본 단계(가장 고운 단계) 삼각형을 훑는다: 상자가 `hits` 를 통과하는 페이지(작은 것 먼저, 최대 `max`)의 원본 덩어리 중
-   * 구가 `near` 를 통과하는 것만. 꼭짓점은 타일셋 좌표(m).
+   * 고른 덩어리들의 삼각형(타일셋 좌표, m)을 GPU 에서 읽어 훑는다 — 화면에 그려진 형상 그대로(기존 화면의 스냅과 같은 기준).
    */
-  private async eachOriginalTriangle(
-    hits: (box: number[]) => number | null, near: (cx: number, cy: number, cz: number, r: number) => boolean, max: number,
-    visit: (a: Float64Array, b: Float64Array, c: Float64Array, id: number) => void,
-  ): Promise<void> {
-    const idx = this.index;
-    if (!idx) return;
-    const found: { g: number; key: number }[] = [];
-    idx.tiles.forEach((tile, k) => tile.pages.forEach((pg, i) => {
-      const key = hits(pg.box);
-      if (key !== null) found.push({ g: this.pageBase[k] + i, key });
-    }));
-    found.sort((a, b) => a.key - b.key);
-    const pages = await Promise.all(found.slice(0, max).map((f) => this.cpuPage(f.g).then((p) => ({ g: f.g, p }))));
-    const A = new Float64Array(3), B = new Float64Array(3), Cc = new Float64Array(3);
-    for (const { g, p } of pages) {
-      if (!p) continue;
-      const tile = idx.tiles[this.pageTile[g]];
-      const [tx, ty, tz] = tile.t, [sx, sy, sz] = tile.s;
-      const u = p.clusters, f = new Float32Array(u.buffer, u.byteOffset, u.length), V = p.vertices, T = p.triangles;
-      const put = (out: Float64Array, v: number) => {
-        const w0 = V[v * 5], w1 = V[v * 5 + 1];
-        const x = Math.max(((w0 << 16) >> 16) / 32767, -1), y = Math.max((w0 >> 16) / 32767, -1), z = Math.max(((w1 << 16) >> 16) / 32767, -1);
-        // glTF 노드 (X, Y, Z) = t + s·q → 타일셋 (X, −Z, Y)
-        out[0] = tx + sx * x; out[1] = -(tz + sz * z); out[2] = ty + sy * y;
-      };
-      for (let k = 0; k < p.clusterCount; k++) {
-        const o = k * CLUSTER_WORDS;
-        if (u[o + 14] !== NO_PAGE) continue; // 원본 단계만
-        if (!near(f[o], f[o + 1], f[o + 2], f[o + 3])) continue;
-        const v0 = u[o + 15] & 0xffffff, t0 = u[o + 16] & 0xffffff, tn = u[o + 16] >>> 24;
-        for (let q = 0; q < tn; q++) {
-          const packed = T[t0 + q];
-          const i0 = v0 + (packed & 0xff), i1 = v0 + ((packed >>> 8) & 0xff), i2 = v0 + ((packed >>> 16) & 0xff);
-          put(A, i0); put(B, i1); put(Cc, i2);
-          visit(A, B, Cc, V[i0 * 5 + 3]);
+  private async eachDrawnTriangle(slots: number[], visit: (a: Float64Array, b: Float64Array, c: Float64Array, id: number) => void): Promise<void> {
+    const idx = this.index, M = this.mirror;
+    if (!idx || !slots.length || this.disposed) return;
+    const parts: { tile: number; vOff: number; vc: number; tOff: number; tc: number }[] = [];
+    let size = 0;
+    for (const s of slots) {
+      const b = s * CLUSTER_WORDS, info = M[b + 17];
+      const vc = (info >>> 11) & 0xff, tc = (info >>> 19) & 0xff;
+      parts.push({ tile: info & 0x7ff, vOff: size, vc, tOff: size + vc * 20, tc });
+      size += vc * 20 + tc * 4;
+    }
+    const d = this.device, buf = d.createBuffer({ size: Math.max(4, size), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = d.createCommandEncoder();
+    slots.forEach((s, k) => {
+      const b = s * CLUSTER_WORDS, p = parts[k];
+      if (p.vc) enc.copyBufferToBuffer(this.vertexBuf, M[b + 15] * 20, buf, p.vOff, p.vc * 20);
+      if (p.tc) enc.copyBufferToBuffer(this.triangleBuf, M[b + 16] * 4, buf, p.tOff, p.tc * 4);
+    });
+    d.queue.submit([enc.finish()]);
+    try {
+      await buf.mapAsync(GPUMapMode.READ);
+      const all = new Uint32Array(buf.getMappedRange().slice(0));
+      buf.unmap();
+      const A = new Float64Array(3), B = new Float64Array(3), C = new Float64Array(3);
+      for (const p of parts) {
+        const tile = idx.tiles[p.tile];
+        if (!tile) continue;
+        const [tx, ty, tz] = tile.t, [sx, sy, sz] = tile.s, v0 = p.vOff / 4;
+        const put = (out: Float64Array, v: number) => {
+          const w0 = all[v0 + v * 5], w1 = all[v0 + v * 5 + 1];
+          const x = Math.max(((w0 << 16) >> 16) / 32767, -1), y = Math.max((w0 >> 16) / 32767, -1), z = Math.max(((w1 << 16) >> 16) / 32767, -1);
+          // glTF 노드 (X, Y, Z) = t + s·q → 타일셋 (X, −Z, Y)
+          out[0] = tx + sx * x; out[1] = -(tz + sz * z); out[2] = ty + sy * y;
+        };
+        for (let q = 0; q < p.tc; q++) {
+          const packed = all[p.tOff / 4 + q];
+          const i0 = packed & 0xff, i1 = (packed >>> 8) & 0xff, i2 = (packed >>> 16) & 0xff;
+          if (i0 >= p.vc || i1 >= p.vc || i2 >= p.vc) continue;
+          put(A, i0); put(B, i1); put(C, i2);
+          visit(A, B, C, all[v0 + i0 * 5 + 3]);
         }
       }
-    }
+    } catch { /* 장치가 바쁘거나 끊김 — 스냅 없이 */ } finally { buf.destroy(); }
   }
 
   /**
    * 측정 스냅(기존 화면과 같은 규칙): 누른 곳 가까이(px CSS 화소)에 있는 그 부재의 꼭짓점 → 모서리(두 면이 꺾이는 곳·면 가장자리)
-   * → 면 그 자리. 원본 단계 형상을 쓴다. 단면에 잘린 점은 건너뛴다.
+   * → 면 그 자리. 지금 화면에 그려진 형상을 쓴다(가까이 보면 원본 단계). 단면에 잘린 점은 건너뛴다.
    */
   async snapPick(clientX: number, clientY: number, opts: { vertex: boolean; edge: boolean }, px = 12): Promise<{ point: Vector3; kind: 'vertex' | 'edge' | 'face'; id: number } | null> {
     const hit = await this.hitAt(clientX, clientY);
@@ -1165,10 +1182,8 @@ export class LabEngine {
     const edges = new Map<string, { s0: [number, number, number]; s1: [number, number, number]; normals: [number, number, number][] }>();
     const key = (x: number, y: number, z: number) => `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
     let triangles = 0;
-    await this.eachOriginalTriangle(
-      (b) => (b[0] - radius <= P.x && P.x <= b[3] + radius && b[1] - radius <= P.y && P.y <= b[4] + radius && b[2] - radius <= P.z && P.z <= b[5] + radius
-        ? (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2]) : null),
-      (cx, cy, cz, r) => Math.hypot(cx - P.x, cy - P.y, cz - P.z) <= r + radius, 24,
+    const slots = this.drawnNear((cx, cy, cz, r) => Math.hypot(cx - P.x, cy - P.y, cz - P.z) <= r + radius, 4000);
+    await this.eachDrawnTriangle(slots,
       (a, b, c, id) => {
         if (id !== hit.id || triangles >= 40000) return;
         if (Math.min(a[0], b[0], c[0]) > P.x + radius || Math.max(a[0], b[0], c[0]) < P.x - radius
@@ -1210,31 +1225,19 @@ export class LabEngine {
   }
 
   /**
-   * 광선(타일셋 좌표)이 처음 닿는 원본 단계 표면(`skip` 부재·숨긴 부재·단면에 잘린 곳은 지나감), `reach` m 까지. 측정의
+   * 광선(타일셋 좌표)이 처음 닿는 표면(지금 그려진 형상, `skip` 부재·숨긴 부재·단면에 잘린 곳은 지나감), `reach` m 까지. 측정의
    * 수평·수직 두 번째 점용.
    */
   async castRay(origin: Vector3, dir: Vector3, skip: number, reach = 2000): Promise<{ point: Vector3; id: number } | null> {
     const d = dir.clone().normalize(), o = origin;
-    const inv = [1 / d.x, 1 / d.y, 1 / d.z];
-    const slab = (b: number[]): number | null => {
-      let t0 = 0, t1 = reach;
-      for (let a = 0; a < 3; a++) {
-        const oa = a === 0 ? o.x : a === 1 ? o.y : o.z;
-        let ta = (b[a] - oa) * inv[a], tb = (b[a + 3] - oa) * inv[a];
-        if (ta > tb) [ta, tb] = [tb, ta];
-        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
-        if (t0 > t1) return null;
-      }
-      return t0;
-    };
     let best = reach, bestId = 0;
     const st = this.objState;
-    await this.eachOriginalTriangle(slab,
-      (cx, cy, cz, r) => {
-        // 광선과 구 사이 거리
-        const wx = cx - o.x, wy = cy - o.y, wz = cz - o.z, tt = Math.max(0, Math.min(reach, wx * d.x + wy * d.y + wz * d.z));
-        return Math.hypot(wx - d.x * tt, wy - d.y * tt, wz - d.z * tt) <= r;
-      }, 40,
+    const slots = this.drawnNear((cx, cy, cz, r) => {
+      // 광선(0~reach)과 구 사이 거리
+      const wx = cx - o.x, wy = cy - o.y, wz = cz - o.z, tt = Math.max(0, Math.min(reach, wx * d.x + wy * d.y + wz * d.z));
+      return Math.hypot(wx - d.x * tt, wy - d.y * tt, wz - d.z * tt) <= r;
+    }, 6000);
+    await this.eachDrawnTriangle(slots,
       (a, b, c, id) => {
         if (id === skip || (id < st.length && (st[id] & 1))) return;
         // Möller–Trumbore(양면)
@@ -1266,7 +1269,7 @@ export class LabEngine {
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
     this.offTex?.destroy();
     for (const b of [this.probeBuf, this.probeOut, this.probeRead, this.flagsBuf]) b?.destroy();
-    this.viewListeners.clear(); this.frameListeners.clear(); this.cpuPages.clear();
+    this.viewListeners.clear(); this.frameListeners.clear();
     for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf]) b?.destroy();
     this.device?.destroy();
   }
