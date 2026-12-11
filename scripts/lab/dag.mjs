@@ -89,7 +89,8 @@ function processWindow(own, halo, level, tiles, cfg, final) {
   }
   NL++;
   const NV = first.length;
-  const V = { tile: new Uint16Array(NV), pos: new Int16Array(NV * 3), color: new Uint8Array(NV * 4), id: new Uint32Array(NV), skin: new Uint32Array(NV), khi: new Uint32Array(NV), klo: new Uint32Array(NV) };
+  let cap = NV + 64;
+  const V = { tile: new Uint16Array(cap), pos: new Int16Array(cap * 3), color: new Uint8Array(cap * 4), id: new Uint32Array(cap), skin: new Uint32Array(cap), khi: new Uint32Array(cap), klo: new Uint32Array(cap) };
   const remap = Uint32Array.from(canonOf), lk = Uint32Array.from(lkOf);
   for (let v = 0; v < NV; v++) {
     const i = first[v];
@@ -104,12 +105,26 @@ function processWindow(own, halo, level, tiles, cfg, final) {
     return idx;
   });
   // 위치: 대표 위치(같은 점 = 같은 값), 창 중심 기준 Float32(단순화) + Float64(구)
-  const abs = new Float64Array(NV * 3);
+  let abs = new Float64Array(cap * 3);
   let cx = 0, cy = 0, cz = 0;
   for (let v = 0; v < NV; v++) { keyPos(tiles, V.khi[v], V.klo[v], abs, v * 3); cx += abs[v * 3]; cy += abs[v * 3 + 1]; cz += abs[v * 3 + 2]; }
   const origin = NV ? [cx / NV, cy / NV, cz / NV] : [0, 0, 0];
-  const positions = new Float32Array(NV * 3);
+  let positions = new Float32Array(cap * 3);
   for (let v = 0; v < NV; v++) for (let a = 0; a < 3; a++) positions[v * 3 + a] = abs[v * 3 + a] - origin[a];
+  // 새 꼭짓점(위치 = 기존 꼭짓점 src, 색·번호 = 부재 견본 tpl) — 이음이 다른 부재 쪽으로 줄었을 때 그 삼각형 부재의 꼭짓점
+  let count = NV;
+  const addVertex = (src, tpl) => {
+    if (count >= cap) {
+      const n = cap * 2, grow = (a, k) => { const b = new a.constructor(n * k); b.set(a); return b; };
+      V.tile = grow(V.tile, 1); V.pos = grow(V.pos, 3); V.color = grow(V.color, 4); V.id = grow(V.id, 1); V.skin = grow(V.skin, 1); V.khi = grow(V.khi, 1); V.klo = grow(V.klo, 1);
+      abs = grow(abs, 3); positions = grow(positions, 3); cap = n;
+    }
+    const v = count++;
+    V.tile[v] = V.tile[src]; V.pos.set(V.pos.subarray(src * 3, src * 3 + 3), v * 3); V.khi[v] = V.khi[src]; V.klo[v] = V.klo[src];
+    V.id[v] = V.id[tpl]; V.skin[v] = V.skin[tpl]; V.color.set(V.color.subarray(tpl * 4, tpl * 4 + 4), v * 4);
+    abs.set(abs.subarray(src * 3, src * 3 + 3), v * 3); positions.set(positions.subarray(src * 3, src * 3 + 3), v * 3);
+    return v;
+  };
   // 부재 사이 이음(한 면이 부재만 나뉜 곳): 모서리 하나를 정확히 두 삼각형이 쓰고 그 둘이 다른 부재면, 그 모서리 양 끝점은
   // 두 부재를 함께 다룬다(위치 같게 · 잠금 같게) — 사면 조각·소단처럼 이어진 면이 멀리서 벌어지지 않게(흰 점선).
   // 한 점에서 맞닿기만 한 부재(모서리를 같이 쓰지 않음)는 따로 — 그래야 여러 겹 봉합선으로 굳지 않는다.
@@ -182,6 +197,54 @@ function processWindow(own, halo, level, tiles, cfg, final) {
     const locks = new Uint8Array(NV);
     for (let v = 0; v < NV; v++) locks[v] = shared[lockOf[v]] | outsideC[remap[v]];
     for (let i = 0; i < NK; i++) if (owner[i] >= 0 && shared[i]) stats.sharedPts++;
+    // 단순화 위상(LAB_TOPO): 부재 이음 점은 두 부재 꼭짓점을 한 꼭짓점으로 → 이음이 안쪽 변처럼 자유롭게 줄고(봉합선·복잡 꼭짓점으로 굳지 않음)
+    // 두 부재가 같은 점을 쓰므로 틈이 없다. 결과 삼각형은 자기 부재 꼭짓점으로 되돌린다.
+    const topo = process.env.LAB_TOPO === '1';
+    const topoOf = new Int32Array(NV), topoRep = [], atCanon = new Map(), tplOf = new Map(), idsAt = new Map();
+    let topoPos = null, topoLock = null;
+    if (topo) {
+      const cT = new Map();
+      for (const c of clusters) for (const v of c.indices) { if (!tplOf.has(V.id[v])) tplOf.set(V.id[v], v); }
+      for (let v = 0; v < NV; v++) {
+        const c = remap[v];
+        if (coupled[c]) {
+          let t = cT.get(c); if (t === undefined) { t = topoRep.length; cT.set(c, t); topoRep.push(v); }
+          topoOf[v] = t;
+          const k = `${c}:${V.id[v]}`; if (!atCanon.has(k)) atCanon.set(k, v);
+          let l = idsAt.get(c); if (!l) { l = []; idsAt.set(c, l); } if (!l.includes(V.id[v])) l.push(V.id[v]);
+        } else { topoOf[v] = topoRep.length; topoRep.push(v); }
+      }
+      topoPos = new Float32Array(topoRep.length * 3); topoLock = new Uint8Array(topoRep.length);
+      topoRep.forEach((v, t) => { topoPos[t * 3] = simpPos[v * 3]; topoPos[t * 3 + 1] = simpPos[v * 3 + 1]; topoPos[t * 3 + 2] = simpPos[v * 3 + 2]; });
+      for (let v = 0; v < NV; v++) if (locks[v]) topoLock[topoOf[v]] = 1;
+    }
+    const isCoupledT = (t) => coupled[remap[topoRep[t]]] === 1;
+    const backToWindow = (ti) => {
+      const out = new Uint32Array(ti.length);
+      for (let i = 0; i < ti.length; i += 3) {
+        // 이 삼각형의 부재: 이음 아닌 꼭짓점들 중 많은 쪽, 모두 이음이면 세 점에 공통인 부재
+        const cand = [];
+        for (let j = 0; j < 3; j++) if (!isCoupledT(ti[i + j])) cand.push(V.id[topoRep[ti[i + j]]]);
+        let obj;
+        if (cand.length) obj = cand.sort((a, b) => cand.filter((x) => x === b).length - cand.filter((x) => x === a).length)[0];
+        else {
+          const sets = [0, 1, 2].map((j) => idsAt.get(remap[topoRep[ti[i + j]]]) ?? []);
+          obj = sets[0].find((x) => sets[1].includes(x) && sets[2].includes(x)) ?? sets[0][0];
+        }
+        for (let j = 0; j < 3; j++) {
+          const t = ti[i + j], r = topoRep[t];
+          let v;
+          if (!isCoupledT(t) && V.id[r] === obj) v = r;
+          else {
+            const k = `${remap[r]}:${obj}`;
+            v = atCanon.get(k);
+            if (v === undefined) { v = addVertex(r, tplOf.get(obj) ?? r); atCanon.set(k, v); stats.added = (stats.added ?? 0) + 1; }
+          }
+          out[i + j] = v;
+        }
+      }
+      return out;
+    };
     for (const ms of parts) {
       const group = ms.map((i) => clusters[i]);
       let total = 0;
@@ -192,9 +255,15 @@ function processWindow(own, halo, level, tiles, cfg, final) {
       stats.triIn += total / 3;
       const bounds = mergeSpheres(group.map((c) => c.bounds));
       const ratio = process.env.LAB_RATIO !== undefined ? Number(process.env.LAB_RATIO) : 0.5;
-      const s = !merged.length ? { indices: new Uint32Array(0), error: 0 }
-        : process.env.LAB_SIMPL === 'split' ? simplifyByObject(merged, positions, locks, ratio, Math.max(limit, bounds.e), cfg, V.id)
-          : simplifyGroup(merged, simpPos, locks, Math.floor((merged.length / 3) * ratio) * 3, Math.max(limit, bounds.e), cfg);
+      let s;
+      if (!merged.length) s = { indices: new Uint32Array(0), error: 0 };
+      else if (topo) {
+        const mt = new Uint32Array(merged.length);
+        for (let i = 0; i < merged.length; i++) mt[i] = topoOf[merged[i]];
+        const r = simplifyGroup(mt, topoPos, topoLock, Math.floor((merged.length / 3) * ratio) * 3, Math.max(limit, bounds.e), cfg);
+        s = { indices: backToWindow(r.indices), error: r.error };
+      } else if (process.env.LAB_SIMPL === 'split') s = simplifyByObject(merged, positions, locks, ratio, Math.max(limit, bounds.e), cfg, V.id);
+      else s = simplifyGroup(merged, simpPos, locks, Math.floor((merged.length / 3) * ratio) * 3, Math.max(limit, bounds.e), cfg);
       if (s.indices.length > merged.length * cfg.simplifyThreshold) {
         if (limit < cfg.maxError) { stats.carried++; for (const c of group) next.push(c.src); stats.triOut += total / 3; continue; }
         stats.stuck++;
