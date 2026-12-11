@@ -9,7 +9,7 @@
 import CameraControls from 'camera-controls';
 import { Box3, Matrix4, PerspectiveCamera, Quaternion, Raycaster, Sphere, Spherical, Vector2, Vector3, Vector4 } from 'three';
 import { CLUSTER_WORDS, NO_PAGE, type DecodedPage, type LabIndex, type LabPage } from './format';
-import { COMPOSITE_WGSL, CULL_WGSL, DRAW_WGSL } from './shaders';
+import { COMPOSITE_WGSL, CULL_WGSL, DRAW_WGSL, FIX_WGSL } from './shaders';
 import { TerrainLayer } from './terrain';
 
 CameraControls.install({ THREE: { Vector2, Vector3, Vector4, Quaternion, Matrix4, Spherical, Box3, Sphere, Raycaster } });
@@ -113,6 +113,10 @@ export class LabEngine {
   private pageLocal: Int32Array = new Int32Array(0);
   private groups: { file: string; pages: LabPage[] }[] = [];
   private pageDeps: number[][] = [];
+  /** schedule() 한 번 안에서 본 페이지(번호표·그때 우선순위). */
+  private needSeen = new Uint32Array(0);
+  private needPri = new Float32Array(0);
+  private needStamp = 0;
   private rootPages: number[] = [];
   private vtxTile = false;
   private state: Uint8Array = new Uint8Array(0); // 0 없음 · 1 받는 중 · 2 올라옴
@@ -189,7 +193,11 @@ export class LabEngine {
   /** GPU 덩어리 기록의 사본(측정 스냅·광선이 「지금 그려진 덩어리」를 고르려고 — 형상은 그때 GPU 에서 읽는다). */
   private mirror: Uint32Array = new Uint32Array(0);
   private compositeGroup: GPUBindGroup | null = null;
-  private targets: { w: number; h: number; color: GPUTexture; colorR: GPUTexture; id: GPUTexture; idR: GPUTexture; depth: GPUTexture } | null = null;
+  private targets: { w: number; h: number; color: GPUTexture; colorR: GPUTexture; id: GPUTexture; idR: GPUTexture; depth: GPUTexture; colorF: GPUTexture; idF: GPUTexture } | null = null;
+  /** 틈 메우기 단계(합성 전) — 그림·번호를 colorF·idF 로. */
+  private fixPipe!: GPURenderPipeline;
+  private fixGroup: GPUBindGroup | null = null;
+  private crackFill = true;
   private visibleHalf = 0;
   private tileData: Float32Array<ArrayBuffer> = new Float32Array(0);
   private reading = false;
@@ -300,6 +308,13 @@ export class LabEngine {
     this.opaquePipe = drawPipe(false);
     this.glassBackPipe = drawPipe(true, 'front');
     this.glassPipe = drawPipe(true, 'back');
+    const fixModule = d.createShaderModule({ code: FIX_WGSL });
+    this.fixPipe = d.createRenderPipeline({
+      layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeLayout] }),
+      vertex: { module: fixModule, entryPoint: 'vs' },
+      fragment: { module: fixModule, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' },
+    });
     const comp = d.createShaderModule({ code: COMPOSITE_WGSL });
     this.compositePipe = d.createRenderPipeline({
       layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeLayout] }),
@@ -345,6 +360,8 @@ export class LabEngine {
     this.groups = this.vtxTile ? index.nodes!.map((n) => ({ file: n.file, pages: n.pages })) : index.tiles.map((t) => ({ file: t.file ?? '', pages: t.pages ?? [] }));
     let total = 0;
     this.pageBase = this.groups.map((g) => { const b = total; total += g.pages.length; return b; });
+    // v2: 빌더가 매긴 블록별 시작 번호(블록이 끝난 순서) — 기댐·바깥 페이지 번호가 이 번호라 그대로 써야 한다.
+    if (this.vtxTile && index.nodes!.every((n) => Number.isInteger(n.base))) this.pageBase = index.nodes!.map((n) => n.base!);
     this.pageTile = new Int32Array(total);
     this.pageLocal = new Int32Array(total);
     this.pageDeps = new Array(total);
@@ -355,6 +372,8 @@ export class LabEngine {
     }));
     this.rootPages = this.vtxTile ? (index.roots ?? []) : this.groups.map((_, k) => this.pageBase[k]);
     this.state = new Uint8Array(total);
+    this.needSeen = new Uint32Array(total);
+    this.needPri = new Float32Array(total);
     this.residentBits = new Uint32Array(Math.ceil(total / 32) + 1);
     const S = GPUBufferUsage.STORAGE, C = GPUBufferUsage.COPY_DST;
     this.frameBuf = d.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | C });
@@ -604,7 +623,11 @@ export class LabEngine {
      * 페이지 — 겹쳐 그리지 않으려는 규칙)까지 함께 요청한다. 예전엔 먼저 있어야 할 페이지가 없으면 q 를 건너뛰기만 해서, 그 페이지가
      * 따로 필요하지 않은 시점에선 q 가 영영 요청되지 않고 굵은 단계가 남았다(처음 연 시점이 덜 고움).
      */
+    // 한 번 고르는 동안 같은 페이지는 (더 큰 우선순위로 올 때만) 다시 본다 — v2 는 기댐이 넓어 다시 보면 기하급수로 늘었다(화면 멈춤).
+    const stamp = ++this.needStamp;
     const need = (q: number, pri: number, depth: number): void => {
+      if (this.needSeen[q] === stamp && this.needPri[q] >= pri) return;
+      this.needSeen[q] = stamp; this.needPri[q] = pri;
       const st = this.state[q];
       if (st === 2) {
         const res = this.residents.get(q);
@@ -657,6 +680,7 @@ export class LabEngine {
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.targets && this.targets.w === w && this.targets.h === h) return;
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
+    this.targets?.colorF.destroy(); this.targets?.idF.destroy();
     this.offTex?.destroy();
     this.offTex = this.offscreen ? this.device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }) : null;
     this.canvas.width = w; this.canvas.height = h;
@@ -667,12 +691,17 @@ export class LabEngine {
       color: tex('rgba8unorm-srgb', SAMPLES, A), colorR: tex('rgba8unorm-srgb', 1, A | T),
       id: tex('rgba8unorm', SAMPLES, A), idR: tex('rgba8unorm', 1, A | T | GPUTextureUsage.COPY_SRC),
       depth: tex('depth32float', SAMPLES, A | T),
+      colorF: tex('rgba8unorm-srgb', 1, A | T), idF: tex('rgba8unorm', 1, A | T),
     };
     this.probeGroup = d.createBindGroup({ layout: this.probePipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: this.targets.depth.createView() }, { binding: 1, resource: { buffer: this.probeBuf } }, { binding: 2, resource: { buffer: this.probeOut } },
     ] });
-    this.compositeGroup = d.createBindGroup({ layout: this.compositeLayout, entries: [
+    this.fixGroup = d.createBindGroup({ layout: this.compositeLayout, entries: [
       { binding: 0, resource: this.targets.colorR.createView() }, { binding: 1, resource: this.targets.idR.createView() },
+      { binding: 2, resource: { buffer: this.flagsBuf } },
+    ] });
+    this.compositeGroup = d.createBindGroup({ layout: this.compositeLayout, entries: [
+      { binding: 0, resource: this.targets.colorF.createView() }, { binding: 1, resource: this.targets.idF.createView() },
       { binding: 2, resource: { buffer: this.flagsBuf } },
     ] });
     this.camera.aspect = w / h;
@@ -732,7 +761,7 @@ export class LabEngine {
     uv[72] = this.clip.length;
     if (this.explode) fv.set([...this.explode.at, this.explode.factor], 76);
     d.queue.writeBuffer(this.frameBuf, 0, buf);
-    d.queue.writeBuffer(this.flagsBuf, 0, new Uint32Array([this.outlines ? 0 : 1, 0, 0, 0]));
+    d.queue.writeBuffer(this.flagsBuf, 0, new Uint32Array([this.outlines ? 0 : 1, this.crackFill ? 1 : 0, 0, 0]));
     // 타일 → 카메라 기준 이동(배정밀도로 빼서 float32 로)
     const idx = this.index!;
     idx.tiles.forEach((tile, k) => {
@@ -770,6 +799,15 @@ export class LabEngine {
     rp.setPipeline(this.glassPipe);
     rp.drawIndirect(this.argsBuf, 16);
     rp.end();
+    // 틈 메우기(꺼져 있으면 그대로 옮김) → 합성은 그 결과로(외곽선도 메운 번호로)
+    const fp = enc.beginRenderPass({ colorAttachments: [
+      { view: t.colorF.createView(), loadOp: 'clear', storeOp: 'store', clearValue: CLEAR },
+      { view: t.idF.createView(), loadOp: 'clear', storeOp: 'store', clearValue: CLEAR },
+    ] });
+    fp.setPipeline(this.fixPipe);
+    fp.setBindGroup(0, this.fixGroup!);
+    fp.draw(3);
+    fp.end();
     const target = this.offTex ? this.offTex.createView() : this.context.getCurrentTexture().createView();
     const out = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR }] });
     out.setPipeline(this.compositePipe);
@@ -1113,6 +1151,9 @@ export class LabEngine {
 
   setOutlines(on: boolean): void { this.outlines = on; this.dirty = true; }
 
+  /** 틈 메우기(줄인 단계 경계의 1~2화소 빈 곳을 같은 부재·이어진 깊이일 때만 이웃 색으로) 켜기·끄기. */
+  setCrackFill(on: boolean): void { this.crackFill = on; this.dirty = true; }
+
   /**
    * 분해(기존 화면과 같은 규칙): 부재를 `at`(타일셋 좌표)에서 상자 중심 방향으로 (중심 − at) × factor 만큼 벌린다. boxes = objects.bin
    * (부재마다 [최소 xyz, 최대 xyz]). null 이면 끔.
@@ -1419,6 +1460,7 @@ export class LabEngine {
     for (const w of this.workers) w.terminate();
     this.terrain?.dispose();
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
+    this.targets?.colorF.destroy(); this.targets?.idF.destroy();
     this.offTex?.destroy();
     for (const b of [this.probeBuf, this.probeOut, this.probeRead, this.flagsBuf]) b?.destroy();
     this.viewListeners.clear(); this.frameListeners.clear(); this.beforeFrame.clear(); this.jumpListeners.clear();

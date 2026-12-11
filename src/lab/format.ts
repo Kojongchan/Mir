@@ -31,7 +31,11 @@ export type LabTile = {
 };
 
 /** v2: 공간 블록(8분할 나무 칸) — 페이지 묶음. 페이지 기댐은 전역 번호, 덩어리 기록 14 는 블록 안 번호 또는 (전역 | 0x80000000). */
-export type LabNode = { file: string; cell?: number[]; pages: LabPage[] };
+export type LabNode = {
+  file: string; cell?: number[]; pages: LabPage[];
+  /** 이 블록 페이지의 전역 시작 번호(빌더가 블록이 끝난 순서로 매김). 없으면 블록 순서대로 이어 붙인 번호. */
+  base?: number;
+};
 
 export type LabIndex = {
   v: number;

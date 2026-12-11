@@ -187,7 +187,76 @@ fn fs(i: VOut) -> FOut {
 }
 `;
 
-/** 화면 크기 사각형: 그림을 화면에 옮기며 이웃과 부재가 다른 화소를 어둡게(지금 엔진의 외곽선과 같은 규칙). */
+/**
+ * 틈 메우기(합성 전 한 번): 줄인 단계의 이웃 덩어리 경계가 1~2화소 어긋나 배경이 비치는 화소를, 양쪽(가로·세로·대각선, 폭 1~2화소)이
+ * 같은 부재이고 깊이가 이어질 때만 양쪽 색으로 메운다. 형상은 그대로(그림만) — 다른 부재 사이 틈·깊이가 끊긴 곳(전선 사이 하늘)은 그대로 둔다.
+ */
+export const FIX_WGSL = /* wgsl */`
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var ids: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> flags: vec4u;  // y = 1 이면 틈 메우기
+
+struct VOut { @builtin(position) pos: vec4f };
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> VOut {
+  var o: VOut;
+  let p = vec2f(f32((vi << 1u) & 2u), f32(vi & 2u));
+  o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+  return o;
+}
+
+struct FOut {
+  @location(0) color: vec4f,
+  @location(1) id: vec4f,
+};
+
+fn idAt(q: vec2i, size: vec2i) -> vec4f { return textureLoad(ids, clamp(q, vec2i(0), size), 0); }
+fn colAt(q: vec2i, size: vec2i) -> vec4f { return textureLoad(picture, clamp(q, vec2i(0), size), 0); }
+
+// 두 화소가 이어진 면: 둘 다 형상(배경 아님)이고 깊이 차이가 작다(1 m + 3 %). 부재가 달라도 된다(맞닿은 사면 조각).
+fn level(a: vec4f, b: vec4f) -> bool {
+  return a.a < 0.999 && b.a < 0.999 && abs(a.a - b.a) < 0.0005 + 0.03 * max(a.a, b.a);
+}
+// 한쪽이 가는 선이 아니라 면: 바로 옆과 그다음 화소가 모두 형상이고 깊이가 이어진다(부재는 달라도 — 좁은 소단 띠 옆).
+// 전선처럼 그 너머가 하늘이면 아니다(전선 사이 하늘은 메우지 않게).
+fn wide(a: vec4f, a2: vec4f) -> bool {
+  return level(a, a2);
+}
+
+@fragment
+fn fs(i: VOut) -> FOut {
+  let p = vec2i(i.pos.xy);
+  let size = vec2i(textureDimensions(ids)) - 1;
+  var o: FOut;
+  o.color = colAt(p, size);
+  o.id = idAt(p, size);
+  if ((flags.y & 1u) == 0u) { return o; }
+  let here = o.id;
+  let dirs = array<vec2i, 4>(vec2i(1, 0), vec2i(0, 1), vec2i(1, 1), vec2i(1, -1));
+  let spans = array<vec2i, 3>(vec2i(-1, 1), vec2i(-1, 2), vec2i(-2, 1));
+  for (var k = 0; k < 4; k++) {
+    for (var s = 0; s < 3; s++) {
+      let d = dirs[k];
+      let qa = p + d * spans[s].x;
+      let qb = p + d * spans[s].y;
+      let A = idAt(qa, size);
+      let B = idAt(qb, size);
+      // 이 화소가 양쪽보다 뒤(배경이 섞임)이고, 양쪽이 이어진 넓은 면일 때만
+      if (level(A, B) && here.a > max(A.a, B.a) + 0.002 + 0.02 * max(A.a, B.a)
+          && wide(A, idAt(qa - d, size)) && wide(B, idAt(qb + d, size))) {
+        let t = f32(-spans[s].x) / f32(spans[s].y - spans[s].x);
+        o.color = mix(colAt(qa, size), colAt(qb, size), t);
+        o.id = select(B, A, t <= 0.5);
+        o.id.a = mix(A.a, B.a, t);
+        return o;
+      }
+    }
+  }
+  return o;
+}
+`;
+
 export const COMPOSITE_WGSL = /* wgsl */`
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var ids: texture_2d<f32>;
