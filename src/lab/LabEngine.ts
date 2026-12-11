@@ -416,8 +416,32 @@ export class LabEngine {
     const r = size.length() / 2;
     const dist = r / Math.sin((this.camera.fov * Math.PI) / 360) * 0.9;
     const dir = new Vector3(0.45, -0.75, 0.5).normalize();
+    this.centreTarget();
     void this.controls.setLookAt(c.x + dir.x * dist, c.y + dir.y * dist, c.z + dir.z * dist, c.x, c.y, c.z, false);
     this.dirty = true;
+  }
+
+  /** 지금 움직임(감속)을 그 자리에서 멈춘다 — 움직이는 중에 회전 중심을 바꾸면 남은 움직임이 새 중심으로 돌아 화면이 튀었다. */
+  private freeze(): void {
+    const c = this.controls;
+    const p = c.getPosition(new Vector3(), false), t = c.getTarget(new Vector3(), false), f = c.getFocalOffset(new Vector3(), false);
+    void c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, false);
+    void c.setFocalOffset(f.x, f.y, f.z, false);
+  }
+
+  /**
+   * 화면은 그대로 두고 회전 중심을 시선 축 위(지금 거리)로, 초점 이동 없이. 누른 곳 회전(초점 이동) 뒤 시점을 옮기면 카메라가
+   * 저장한 자리에서 그 이동만큼 어긋났다(관측점·전체 맞춤·확대).
+   */
+  private centreTarget(): void {
+    this.freeze();
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    const eye = this.camera.position.clone(), dir = this.camera.getWorldDirection(new Vector3());
+    const t = eye.clone().addScaledVector(dir, Math.max(this.controls.distance, this.controls.minDistance * 2));
+    void this.controls.setFocalOffset(0, 0, 0, false);
+    void this.controls.setLookAt(eye.x, eye.y, eye.z, t.x, t.y, t.z, false);
+    this.controls.update(0);
   }
 
   /** 페이지 하나를 GPU 에 올린다(덩어리 기록의 위치·번호를 풀 기준으로 고쳐 씀). */
@@ -914,7 +938,7 @@ export class LabEngine {
     const r = this.canvas.getBoundingClientRect();
     const x = Math.floor(((clientX - r.left) / Math.max(1, r.width)) * t.w), y = Math.floor(((clientY - r.top) / Math.max(1, r.height)) * t.h);
     if (x < 0 || y < 0 || x >= t.w || y >= t.h) return;
-    this.probes.push({ x, y, done: (p) => { if (p && !this.disposed) this.controls.setOrbitPoint(p.x, p.y, p.z); } });
+    this.probes.push({ x, y, done: (p) => { if (p && !this.disposed) { this.freeze(); this.controls.setOrbitPoint(p.x, p.y, p.z); this.controls.update(0); } } });
     this.dirty = true;
   }
 
@@ -964,6 +988,7 @@ export class LabEngine {
   frameBox(box: ArrayLike<number>, animate = true): void {
     const c = new Vector3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
     const r = Math.max(Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2 * 1.1, 1);
+    this.centreTarget();
     void this.controls.fitToSphere(new Sphere(c, r), animate);
     this.dirty = true;
   }
@@ -973,6 +998,7 @@ export class LabEngine {
 
   /** 카메라를 타일셋 좌표의 눈·목표로(비교 시점). */
   lookAt(eye: [number, number, number], target: [number, number, number]): void {
+    this.centreTarget();
     void this.controls.setLookAt(eye[0], eye[1], eye[2], target[0], target[1], target[2], false);
     this.dirty = true;
   }
@@ -1013,6 +1039,15 @@ export class LabEngine {
 
   setOutlines(on: boolean): void { this.outlines = on; this.dirty = true; }
 
+  /** 저장용 시점: 눈과 시선 축 위의 목표(초점 이동이 있어도 같은 화면으로 돌아오게). */
+  viewNow(): { eye: Vector3; target: Vector3 } {
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    const eye = this.camera.position.clone(), dir = this.camera.getWorldDirection(new Vector3());
+    const d = Math.max(this.controls.getTarget(new Vector3(), false).distanceTo(eye), 1);
+    return { eye, target: eye.clone().addScaledVector(dir, d) };
+  }
+
   /** 회전 중심(보는 곳)과 보는 거리. */
   viewFocus(): { point: Vector3; reach: number } {
     return { point: this.controls.getTarget(new Vector3()), reach: Math.max(this.controls.distance, 1) };
@@ -1020,6 +1055,7 @@ export class LabEngine {
 
   /** 카메라를 눈·목표(타일셋 좌표)로. */
   lookAtV(eye: Vector3, target: Vector3, animate = true): void {
+    this.centreTarget();
     void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, animate);
     this.dirty = true;
   }

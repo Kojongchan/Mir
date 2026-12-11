@@ -23,7 +23,7 @@ export class LabViewHost implements MirViewHost {
   }
 
   getView(): { position: [number, number, number]; target: [number, number, number] } {
-    const p = this.engine.camera.position, t = this.engine.controls.getTarget(new Vector3(), false);
+    const { eye: p, target: t } = this.engine.viewNow();
     return { position: [p.x, p.z, -p.y], target: [t.x, t.z, -t.y] };
   }
 
