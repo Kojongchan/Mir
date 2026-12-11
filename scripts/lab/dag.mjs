@@ -109,32 +109,58 @@ function processWindow(own, halo, level, tiles, cfg, final) {
   const origin = NV ? [cx / NV, cy / NV, cz / NV] : [0, 0, 0];
   const positions = new Float32Array(NV * 3);
   for (let v = 0; v < NV; v++) for (let a = 0; a < 3; a++) positions[v * 3 + a] = abs[v * 3 + a] - origin[a];
-  // 단순화용 위치: 부재마다 아주 작게(≤ 4 mm) 통째로 옮긴다. 단순화 도구는 위치가 똑같은 꼭짓점을 한 점(봉합선)으로 보는데,
+  // 부재 사이 이음(한 면이 부재만 나뉜 곳): 모서리 하나를 정확히 두 삼각형이 쓰고 그 둘이 다른 부재면, 그 모서리 양 끝점은
+  // 두 부재를 함께 다룬다(위치 같게 · 잠금 같게) — 사면 조각·소단처럼 이어진 면이 멀리서 벌어지지 않게(흰 점선).
+  // 한 점에서 맞닿기만 한 부재(모서리를 같이 쓰지 않음)는 따로 — 그래야 여러 겹 봉합선으로 굳지 않는다.
+  const NCC = NV ? remap[NV - 1] + 1 : 0;
+  const coupled = new Uint8Array(NCC);
+  if (process.env.LAB_COUPLE !== '0') {
+    const edges = new Map(); // (점, 점) → 부재·수·다름 을 한 수로: id × 8 + 다름 × 4 + min(수, 3)
+    for (let k = 0; k < own.length; k++) {
+      const idx = clusterIdx[k];
+      for (let t = 0; t < idx.length; t += 3) for (let j = 0; j < 3; j++) {
+        const va = idx[t + j], a = remap[va], b = remap[idx[t + ((j + 1) % 3)]];
+        if (a === b) continue;
+        const key = a < b ? a * 67108864 + b : b * 67108864 + a, id = V.id[va];
+        const e = edges.get(key);
+        if (e === undefined) { edges.set(key, id * 8 + 1); continue; }
+        const n = e % 4, diff = Math.floor(e / 4) % 2, id0 = Math.floor(e / 8);
+        edges.set(key, id0 * 8 + (diff || id0 !== id ? 4 : 0) + Math.min(3, n + 1));
+      }
+    }
+    for (const [key, e] of edges) if (e % 4 === 2 && Math.floor(e / 4) % 2 === 1) { coupled[Math.floor(key / 67108864)] = 1; coupled[key % 67108864] = 1; }
+  }
+  // 단순화용 위치: 부재마다 아주 작게(≤ 1.2 mm) 통째로 옮긴다. 단순화 도구는 위치가 똑같은 꼭짓점을 한 점(봉합선)으로 보는데,
   // 서로 다른 부재가 맞닿은 점까지 한 점으로 보면 여러 겹 봉합선이 되어 움직이지 않는다(중간 단계 +17~32 %).
-  // 부재 통째 이동이라 부재 안 오차는 그대로이고, 결과는 원래 꼭짓점 번호라 그리는 위치는 원본 그대로다.
+  // 부재 통째 이동이라 부재 안 오차는 그대로이고, 결과는 원래 꼭짓점 번호라 그리는 위치는 원본 그대로다. 이음 점은 옮기지 않는다.
   let simpPos = positions;
   if (process.env.LAB_SIMPL !== 'split') {
     simpPos = new Float32Array(positions.length);
     for (let v = 0; v < NV; v++) {
-      const h = Math.imul(V.id[v] >>> 0, 2654435761) >>> 20; // 12비트
-      simpPos[v * 3] = positions[v * 3] + ((h & 15) + 1) * 0.00025;
-      simpPos[v * 3 + 1] = positions[v * 3 + 1] + (((h >> 4) & 15) + 1) * 0.00025;
-      simpPos[v * 3 + 2] = positions[v * 3 + 2] + (((h >> 8) & 15) + 1) * 0.00025;
+      if (coupled[remap[v]]) { simpPos[v * 3] = positions[v * 3]; simpPos[v * 3 + 1] = positions[v * 3 + 1]; simpPos[v * 3 + 2] = positions[v * 3 + 2]; continue; }
+      const h = Math.imul(V.id[v] >>> 0, 2654435761) >>> 26; // 6비트
+      simpPos[v * 3] = positions[v * 3] + ((h & 3) + 1) * 0.0003;
+      simpPos[v * 3 + 1] = positions[v * 3 + 1] + (((h >> 2) & 3) + 1) * 0.0003;
+      simpPos[v * 3 + 2] = positions[v * 3 + 2] + (((h >> 4) & 3) + 1) * 0.0003;
     }
   }
-  // 창 밖(이웃 창 덩어리)과 공유하는 (점, 부재) = 이번 단계 잠금. 둘 다 (열쇠, 부재) 순으로 정렬돼 있어 나란히 훑는다.
-  const outside = new Uint8Array(NL);
+  // 창 밖(이웃 창 덩어리)과 공유하는 점 = 이번 단계 잠금(부재 가리지 않고 — 창 경계는 적고 한 단계뿐). 둘 다 열쇠 순으로 정렬돼 나란히 훑는다.
+  const outsideC = new Uint8Array(NCC);
   if (halo && halo.n) {
     let h = 0;
     for (let v = 0; v < NV; v++) {
-      if (v > 0 && lk[v] === lk[v - 1]) continue;
-      const a = V.khi[v], b = V.klo[v], d = V.id[v];
-      while (h < halo.n && (halo.khi[h] < a || (halo.khi[h] === a && (halo.klo[h] < b || (halo.klo[h] === b && halo.id[h] < d))))) h++;
-      if (h < halo.n && halo.khi[h] === a && halo.klo[h] === b && halo.id[h] === d) outside[lk[v]] = 1;
+      if (v > 0 && remap[v] === remap[v - 1]) continue;
+      const a = V.khi[v], b = V.klo[v];
+      while (h < halo.n && (halo.khi[h] < a || (halo.khi[h] === a && halo.klo[h] < b))) h++;
+      if (h < halo.n && halo.khi[h] === a && halo.klo[h] === b) outsideC[remap[v]] = 1;
     }
   }
-  const groups = [], next = [], stats = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: NL, outside: 0, sharedPts: 0 };
-  for (let i = 0; i < NL; i++) stats.outside += outside[i];
+  // 잠금 열쇠: 이음 점은 점만(두 부재 함께), 나머지는 (점, 부재)
+  const NK = NL + NCC;
+  const lockOf = new Uint32Array(NV);
+  for (let v = 0; v < NV; v++) lockOf[v] = coupled[remap[v]] ? NL + remap[v] : lk[v];
+  const groups = [], next = [], stats = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: NCC, outside: 0, sharedPts: 0, coupled: 0 };
+  for (let i = 0; i < NCC; i++) { stats.outside += outsideC[i]; stats.coupled += coupled[i]; }
   const toWin = (b) => ({ c: [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]], r: b[3], e: b[4] ?? 0 });
   const fromWin = (s) => [s.c[0] + origin[0], s.c[1] + origin[1], s.c[2] + origin[2], s.r, s.e];
   for (const cls of [0, 1]) {
@@ -147,13 +173,14 @@ function processWindow(own, halo, level, tiles, cfg, final) {
       groups.push({ simplified: [...fromWin(mergeSpheres(clusters.map((c) => c.bounds))).slice(0, 4), Infinity], members: clusters.map((c) => c.src) });
       continue;
     }
-    const parts = process.env.LAB_PART === 'old' ? partition(clusters, remap, cfg.partitionSize) : partitionCompact(clusters, remap, cfg.partitionSize);
-    // 잠금: 다른 묶음(이 창 안)도 쓰는 (점, 부재) + 창 밖과 공유하는 (점, 부재)
-    const owner = new Int32Array(NL).fill(-1), shared = new Uint8Array(NL);
-    parts.forEach((ms, g) => { for (const ci of ms) for (const v of clusters[ci].indices) { const i = lk[v]; if (owner[i] === -1) owner[i] = g; else if (owner[i] !== g) shared[i] = 1; } });
+    const growK = Number(process.env.LAB_RGROW || 0) || Infinity;
+    const parts = process.env.LAB_PART === 'old' ? partition(clusters, remap, cfg.partitionSize) : partitionCompact(clusters, remap, cfg.partitionSize, growK);
+    // 잠금: 다른 묶음(이 창 안)도 쓰는 잠금 열쇠 + 창 밖과 공유하는 점
+    const owner = new Int32Array(NK).fill(-1), shared = new Uint8Array(NK);
+    parts.forEach((ms, g) => { for (const ci of ms) for (const v of clusters[ci].indices) { const i = lockOf[v]; if (owner[i] === -1) owner[i] = g; else if (owner[i] !== g) shared[i] = 1; } });
     const locks = new Uint8Array(NV);
-    for (let v = 0; v < NV; v++) locks[v] = shared[lk[v]] | outside[lk[v]];
-    for (let i = 0; i < NL; i++) if (owner[i] >= 0 && shared[i] && !outside[i]) stats.sharedPts++;
+    for (let v = 0; v < NV; v++) locks[v] = shared[lockOf[v]] | outsideC[remap[v]];
+    for (let i = 0; i < NK; i++) if (owner[i] >= 0 && shared[i]) stats.sharedPts++;
     for (const ms of parts) {
       const group = ms.map((i) => clusters[i]);
       let total = 0;
@@ -204,7 +231,7 @@ function merge2(a, b) {
  * 큰 구는 위 단계로 물려 올라가 화면 오차를 보수적으로 만들어(구 안에 카메라 → 늘 고운 단계) 같은 시점에서 무거웠다.
  * 가까운 것이 너무 멀면(묶음 구의 2배 밖) 묶음을 작게 끝낸다.
  */
-function partitionCompact(clusters, remap, size) {
+function partitionCompact(clusters, remap, size, growK = Infinity) {
   const n = clusters.length;
   if (n <= size) return [clusters.map((_, i) => i)];
   const owners = new Map();
@@ -262,7 +289,10 @@ function partitionCompact(clusters, remap, size) {
     if (part[seed] >= 0) continue;
     const id = parts.length, members = [seed];
     part[seed] = id;
-    let S = { c: [...clusters[seed].bounds.c], r: clusters[seed].bounds.r };
+    let S = { c: [...clusters[seed].bounds.c], r: clusters[seed].bounds.r }, minR = clusters[seed].bounds.r;
+    // 크기가 비슷한 것끼리: 묶음 구가 가장 작은 구성원 구의 growK 배를 넘지 않게. 작은 부재 덩어리가 큰 덩어리와 묶이면 큰 구를
+    // 물려받아(묶음에서 나온 덩어리는 묶음 구를 자기 구로 갖는다) 위 단계로 계속 이어지고, 화면 오차가 보수적이 되어 늘 고운 단계였다.
+    const fits = (c) => merge2(S, clusters[c].bounds).r <= growK * Math.max(1e-3, Math.min(minR, clusters[c].bounds.r));
     const cand = new Map();
     const grow = (c) => { for (const [nb, k] of adj[c]) if (part[nb] < 0) cand.set(nb, (cand.get(nb) ?? 0) + k); };
     grow(seed);
@@ -270,13 +300,16 @@ function partitionCompact(clusters, remap, size) {
       let pick = -1;
       if (cand.size) {
         let bk = -1;
-        for (const [c, k] of cand) if (part[c] >= 0) cand.delete(c); else if (k > bk) { bk = k; pick = c; }
+        for (const [c, k] of cand) {
+          if (part[c] >= 0) { cand.delete(c); continue; }
+          if (k > bk && fits(c)) { bk = k; pick = c; }
+        }
         if (pick >= 0) cand.delete(pick);
       }
-      if (pick < 0) pick = nearest(S, Math.max(2 * S.r, cell));
+      if (pick < 0) { pick = nearest(S, Math.max(2 * S.r, cell)); if (pick >= 0 && !fits(pick)) pick = -1; }
       if (pick < 0) break;
       part[pick] = id; members.push(pick); grow(pick);
-      S = merge2(S, clusters[pick].bounds);
+      S = merge2(S, clusters[pick].bounds); minR = Math.min(minR, clusters[pick].bounds.r);
     }
     parts.push(members);
   }
@@ -667,7 +700,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     res.groups.forEach((g, gi) => { groupId.set(`${level},${win},${gi}`, groupsMeta.length); groupsMeta.push({ level, ...g }); });
     for (const c of res.next) current.push(c);
   };
-  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0 };
+  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0 };
   const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
   fs.mkdirSync(path.join(work, 'L0'), { recursive: true });
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
@@ -732,7 +765,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const before = { ...stat };
     await runPool({ phase: 'dag', tiles, cfg }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
-    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${sec()} s`);
+    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}% · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${sec()} s`);
     fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true });
     if (final || !current.length) break;
     level++;
