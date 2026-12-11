@@ -39,7 +39,7 @@ export async function ready() {
 }
 
 /** 꼭짓점 목록의 경계구(축 정렬 상자 중심 + 최대 거리). */
-function sphereOf(positions, verts) {
+export function sphereOf(positions, verts) {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
   for (const v of verts) {
     const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
@@ -57,7 +57,7 @@ function sphereOf(positions, verts) {
 }
 
 /** 구들을 감싸는 구(보수적), 오차는 최댓값. */
-function mergeSpheres(list) {
+export function mergeSpheres(list) {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, e = 0;
   for (const s of list) {
     x0 = Math.min(x0, s.c[0] - s.r); y0 = Math.min(y0, s.c[1] - s.r); z0 = Math.min(z0, s.c[2] - s.r);
@@ -70,7 +70,7 @@ function mergeSpheres(list) {
   return { c, r, e };
 }
 
-const uniqueOf = (indices) => {
+export const uniqueOf = (indices) => {
   const seen = new Set(), out = [];
   for (const v of indices) if (!seen.has(v)) { seen.add(v); out.push(v); }
   return out;
@@ -100,7 +100,7 @@ function compact(indices, positions, locks) {
 }
 
 /** 삼각형 목록(전역 인덱스) → 덩어리들 { indices: Uint32Array(전역), refined }. */
-function clusterize(indices, positions, cfg, refined) {
+export function clusterize(indices, positions, cfg, refined) {
   if (indices.length === 0) return [];
   const { local, pos, back } = compact(indices, positions, null);
   const m = MeshoptClusterizer.buildMeshletsFlex(local, pos, 3, cfg.maxVertices, cfg.minTriangles, cfg.maxTriangles, 0, 2.0);
@@ -115,7 +115,7 @@ function clusterize(indices, positions, cfg, refined) {
 }
 
 /** 덩어리들을 이웃끼리 묶는다(공유 꼭짓점이 많은 순, 모자라면 공간 순서로 채움). 반환: 그룹별 덩어리 번호 배열. */
-function partition(clusters, remap, size) {
+export function partition(clusters, remap, size) {
   const n = clusters.length;
   if (n <= size) return [clusters.map((_, i) => i)];
   // 공간 순서(모턴 곡선) — 시작점과 채우기에 쓴다.
@@ -186,7 +186,7 @@ function lockBoundary(locks, clusters, parts, remap, extraLock) {
   for (let v = 0; v < remap.length; v++) locks[v] = shared[remap[v]] | (extraLock ? extraLock[v] : 0);
 }
 
-function simplifyGroup(merged, positions, locks, target, limit, cfg) {
+export function simplifyGroup(merged, positions, locks, target, limit, cfg) {
   const { local, pos, lock, back } = compact(merged, positions, locks);
   const flags = ['ErrorAbsolute', ...(cfg.prune ? ['Prune'] : []), ...(cfg.lockBorder ? ['LockBorder'] : [])];
   let [out, error] = MeshoptSimplifier.simplifyWithAttributes(local, pos, 3, new Float32Array(0), 0, [], lock, target, limit, flags);
@@ -295,12 +295,18 @@ export function buildLevels(state, clusters, opts, cfg = DEFAULT_CONFIG) {
     if (opts.final && clusters.length <= 1) break;
     const limit = cfg.baseError * 2 ** depth;
     stats.levels.push({ depth, clusters: clusters.length, triangles: tri, limit });
-    const parts = partition(clusters, remap, cfg.partitionSize);
-    lockBoundary(locks, clusters, parts, remap, state.lock ?? null);
-    const pending = [];
+    // 오차가 비슷한 것끼리만: 자기 오차가 이번 한도보다 작은 덩어리만 묶어 줄이고, 더 굵은 덩어리는 한도가 따라올 때까지 기다린다.
+    // (합치는 블록에 잠겨 있던 원본 경계 덩어리와 이미 굵은 덩어리를 한 그룹에 넣으면 경계 덩어리 오차가 한 번에 16배씩 뛰어,
+    // 같은 거리에서 고운 단계에 머물러 삼각형이 5배로 늘었다.)
+    const active = [], waiting = [];
+    for (const c of clusters) ((c.bounds?.e ?? 0) < limit ? active : waiting).push(c);
+    const parts = active.length ? partition(active, remap, cfg.partitionSize) : [];
+    // 기다리는 덩어리와 닿은 점도 잠근다(한쪽만 줄이면 틈)
+    lockBoundary(locks, waiting.length ? active.concat(waiting) : active, waiting.length ? [...parts, waiting.map((_, k) => active.length + k)] : parts, remap, state.lock ?? null);
+    const pending = waiting.slice();
     let reduced = false;
     for (const members of parts) {
-      const group = members.map((i) => clusters[i]);
+      const group = members.map((i) => active[i]);
       let total = 0;
       for (const c of group) total += c.indices.length;
       const merged = new Uint32Array(total);
@@ -323,12 +329,29 @@ export function buildLevels(state, clusters, opts, cfg = DEFAULT_CONFIG) {
       for (const c of outs) { c.bounds = { ...bounds, c: [...bounds.c] }; pending.push(c); }
       if (!outs.length) { pending.push({ indices: new Uint32Array(0), refined: gid, bounds: { ...bounds, c: [...bounds.c] } }); stats.placeholders++; }
     }
+    if (opts.trace) opts.trace.push({ limit, active: active.length, waiting: waiting.length, groups: parts.length, carried: stats.carried, triIn: triOf(active), triOut: triOf(pending) - triOf(waiting) });
+    const triBefore = tri;
     clusters = pending;
     depth++;
+    // 막힘 → 위 블록으로: 기다리는 덩어리가 없는데 이번 단계가 15 % 도 못 줄였으면 남은 것은 잠긴 블록 경계 띠다. 안쪽만 계속 굵게
+    // 만들면 경계 띠가 여러 단계 원본으로 남고 오차 계단이 벌어져(0.08 → 1.2 m) 같은 거리에서 삼각형이 4배였다. 위 블록에서 경계가
+    // 풀리므로 거기서 함께 줄인다(최신 클러스터 LOD 처럼 잠긴 경계가 한두 단계만 가게).
+    const stall = Number(process.env.LAB_STALL || cfg.stallRatio || 0.85);
+    if (!opts.final && waiting.length === 0 && stall < 1 && triOf(clusters) > triBefore * stall) break;
     if (!reduced) {
       if (!opts.final && limit >= (opts.cap ?? cfg.maxError)) break;   // 잠긴 이음 때문에 더 못 줄임 → 위 블록으로
       if (opts.final && limit >= cfg.maxError) break;
     }
+  }
+  if (opts.trace) {
+    // 점검: 남은 삼각형 중 블록 경계(잠긴 점)에 닿은 것의 비율
+    let touching = 0, total = 0;
+    const L = state.lock;
+    for (const c of clusters) for (let i = 0; i < c.indices.length; i += 3) {
+      total++;
+      if (L && (L[c.indices[i]] || L[c.indices[i + 1]] || L[c.indices[i + 2]])) touching++;
+    }
+    opts.trace.push({ end: true, total, touching });
   }
   if (opts.final && clusters.length) {
     // 뿌리: 남은 것 = 마지막 그룹(늘 그림)

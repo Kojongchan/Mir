@@ -112,19 +112,28 @@ await pool(wanted, 24, async (p) => {
 });
 console.log(`받기 끝: ${got}개 · ${(gotBytes / 1048576).toFixed(0)} MB · ${Math.round((Date.now() - t0) / 1000)} s`);
 
-// 4) 덩어리 빌드 — 기본 v1(build.mjs: 변환본 타일마다), 요청에 builder: "blocks" 면 v2(blocks.mjs: 공간 블록 · 합치며 줄이기)
+// 4) 덩어리 빌드 — 기본 v1(build.mjs: 변환본 타일마다). 요청 builder: "blocks" = v2(blocks.mjs: 공간 블록 · 합치며 줄이기),
+//    builder: "dag" = v3(dag.mjs: 모델 전체 단계 그래프 · 엇갈린 창 · 같은 부재 안 이음).
 let request = {};
 try { request = JSON.parse(fs.readFileSync(path.resolve(here, '../../.github/lab-request.json'), 'utf8')) ?? {}; } catch { /* 없음 */ }
 const builder = arg('builder', '') || request.builder || '';
-const blocks = builder === 'blocks';
-const buildArgs = [path.join(here, blocks ? 'blocks.mjs' : 'build.mjs'), '--in', src, '--out', out, '--jobs', String(jobs)];
-if (blocks) {
+const blocks = builder === 'blocks', dag = builder === 'dag';
+const buildArgs = [path.join(here, dag ? 'dag.mjs' : blocks ? 'blocks.mjs' : 'build.mjs'), '--in', src, '--out', out, '--jobs', String(jobs)];
+if (blocks || dag) {
   buildArgs.push('--work', path.resolve(arg('blocks-work', path.join(work, 'blocks'))));
   // 잎 블록 삼각형 상한(시험에서 쓴 값 10만이 기본)
   const leaf = Number(arg('leaf', '') || request.leaf || 100000);
   if (Number.isFinite(leaf) && leaf >= 10000) buildArgs.push('--leaf', String(Math.round(leaf)));
 }
-console.log(`빌더: ${blocks ? 'v2 공간 블록(blocks.mjs)' : 'v1 타일마다(build.mjs)'}`);
+if (dag) {
+  // 창(한 번에 줄이는 덩어리 수): 클수록 창 경계 잠금이 적다(시험 8192)
+  const win = Number(arg('window', '') || request.window || 8192);
+  if (Number.isFinite(win) && win >= 512) buildArgs.push('--window', String(Math.round(win)));
+  // 주 스레드는 전체 덩어리 요약을 들고 있어 큰 힙, 작업자는 2 GB(작게 두어야 자주 비운다 — 4 GB 에선 16 GB 기계가 메모리 부족)
+  buildArgs.unshift('--max-old-space-size=6144');
+  process.env.LAB_WORKER_MB = process.env.LAB_WORKER_MB || '2048';
+}
+console.log(`빌더: ${dag ? 'v3 전역 단계 그래프(dag.mjs)' : blocks ? 'v2 공간 블록(blocks.mjs)' : 'v1 타일마다(build.mjs)'}`);
 const r = spawnSync(process.execPath, buildArgs, { stdio: 'inherit' });
 if (r.status !== 0) throw new Error(`빌드 실패(${r.status})`);
 const index = JSON.parse(fs.readFileSync(path.join(out, 'index.json'), 'utf8'));
