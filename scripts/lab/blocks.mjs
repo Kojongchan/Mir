@@ -74,24 +74,43 @@ function weldPoints(pts, group, ids, uf, tol) {
   }
 }
 
-/** 점 p 에서 선분 ab 까지 거리와 위치(0~1). */
+/** 점 p 에서 선분 ab 까지: SEG[0] = 위치(0~1), SEG[1] = 거리. (매번 객체를 만들지 않게 — 빌드 시간의 큰 몫이었다) */
+const SEG = new Float64Array(2);
 function segParam(px, py, pz, ax, ay, az, bx, by, bz) {
   const ux = bx - ax, uy = by - ay, uz = bz - az, L2 = ux * ux + uy * uy + uz * uz;
-  if (L2 < 1e-18) return { s: 0, d: Math.hypot(px - ax, py - ay, pz - az) };
+  if (L2 < 1e-18) { SEG[0] = 0; SEG[1] = Math.hypot(px - ax, py - ay, pz - az); return SEG; }
   const s = ((px - ax) * ux + (py - ay) * uy + (pz - az) * uz) / L2;
   const cx = ax + ux * s, cy = ay + uy * s, cz = az + uz * s;
-  return { s, d: Math.hypot(px - cx, py - cy, pz - cz) };
+  SEG[0] = s; SEG[1] = Math.hypot(px - cx, py - cy, pz - cz);
+  return SEG;
 }
 
-/** 선분을 따라 걸으며 칸 목록(점 격자 찾기용): 칸 크기 cell, 둘레 한 칸 포함. */
-function cellsAlong(ax, ay, az, bx, by, bz, cell) {
-  const out = new Set();
-  const L = Math.hypot(bx - ax, by - ay, bz - az), steps = Math.max(1, Math.ceil(L / (cell * 0.5)));
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps, x = Math.floor((ax + (bx - ax) * t) / cell), y = Math.floor((ay + (by - ay) * t) / cell), z = Math.floor((az + (bz - az) * t) / cell);
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) out.add(cellKey(x + dx, y + dy, z + dz));
+/** 1 m 칸 번호 → 수 열쇠(각 축 ±16 km 안). 문자열 열쇠보다 훨씬 빠르다. */
+const CELL_OFF = 16384;
+const ckey = (x, y, z) => ((x + CELL_OFF) * 32768 + (y + CELL_OFF)) * 32768 + (z + CELL_OFF);
+
+/** 선분 ab 가 지나는 칸(크기 cell)을 차례로(3D DDA). 점은 오차 상자만큼 부풀려 넣으므로 둘레 칸은 안 본다. */
+function forCellsAlong(ax, ay, az, bx, by, bz, cell, visit) {
+  let x = Math.floor(ax / cell), y = Math.floor(ay / cell), z = Math.floor(az / cell);
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+  const tdx = sx ? cell / Math.abs(dx) : Infinity, tdy = sy ? cell / Math.abs(dy) : Infinity, tdz = sz ? cell / Math.abs(dz) : Infinity;
+  let tmx = sx ? ((x + (sx > 0 ? 1 : 0)) * cell - ax) / dx : Infinity;
+  let tmy = sy ? ((y + (sy > 0 ? 1 : 0)) * cell - ay) / dy : Infinity;
+  let tmz = sz ? ((z + (sz > 0 ? 1 : 0)) * cell - az) / dz : Infinity;
+  for (let guard = 0; guard < 1000000; guard++) {
+    visit(ckey(x, y, z));
+    if (tmx > 1 && tmy > 1 && tmz > 1) break;
+    if (tmx <= tmy && tmx <= tmz) { x += sx; tmx += tdx; } else if (tmy <= tmz) { y += sy; tmy += tdy; } else { z += sz; tmz += tdz; }
   }
-  return out;
+}
+
+/** 점 (x, y, z) 의 오차(tol) 상자와 겹치는 칸(크기 cell)마다(보통 1개, 많아야 8개). */
+function forCellsNear(x, y, z, tol, cell, visit) {
+  const x0 = Math.floor((x - tol) / cell), x1 = Math.floor((x + tol) / cell);
+  const y0 = Math.floor((y - tol) / cell), y1 = Math.floor((y + tol) / cell);
+  const z0 = Math.floor((z - tol) / cell), z1 = Math.floor((z + tol) / cell);
+  for (let a = x0; a <= x1; a++) for (let b = y0; b <= y1; b++) for (let c = z0; c <= z1; c++) visit(ckey(a, b, c));
 }
 
 // ───────────────────────── 1) 세기 ─────────────────────────
@@ -303,15 +322,17 @@ function buildLeaf(task, ctx) {
     v0 += c.nv; t0 += c.nt;
   }
   T.n = v0;
-  // (가) 같은 타일·같은 int16 = 같은 점
-  const exact = new Map(), canon0 = new Int32Array(T.n);
+  // (가) 같은 타일·같은 int16 = 같은 점(타일마다 수 열쇠 — 문자열 열쇠는 느렸다)
+  const exactByTile = new Map(), canon0 = new Int32Array(T.n);
+  let NP = 0;
   for (let v = 0; v < T.n; v++) {
-    const key = `${T.tile[v]},${T.pos[v * 3]},${T.pos[v * 3 + 1]},${T.pos[v * 3 + 2]}`;
-    let c = exact.get(key);
-    if (c === undefined) { c = exact.size; exact.set(key, c); }
+    let m = exactByTile.get(T.tile[v]);
+    if (!m) { m = new Map(); exactByTile.set(T.tile[v], m); }
+    const key = ((T.pos[v * 3] + 32768) * 65536 + (T.pos[v * 3 + 1] + 32768)) * 65536 + (T.pos[v * 3 + 2] + 32768);
+    let c = m.get(key);
+    if (c === undefined) { c = NP++; m.set(key, c); }
     canon0[v] = c;
   }
-  const NP = exact.size;
   const ptAbs = new Float64Array(NP * 3), ptTile = new Int32Array(NP), ptHalo = new Uint8Array(NP), ptOwn = new Uint8Array(NP);
   for (let v = 0; v < T.n; v++) { const c = canon0[v]; ptAbs.set(T.abs.subarray(v * 3, v * 3 + 3), c * 3); ptTile[c] = T.tile[v]; }
   for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) { const c = canon0[triV[t * 3 + j]]; if (triFlag[t] & 2) ptHalo[c] = 1; else ptOwn[c] = 1; }
@@ -355,8 +376,8 @@ function buildLeaf(task, ctx) {
   const candOk = new Uint8Array(NP);
   for (const e of openSet) { candOk[Math.floor(e / 67108864)] = 1; candOk[e % 67108864] = 1; }
   for (let c = 0; c < NP; c++) if (uf.find(c) === c && (candOk[c] || rootHalo[c])) {
-    const k = cellKey(Math.floor(ptAbs[c * 3] / CELL), Math.floor(ptAbs[c * 3 + 1] / CELL), Math.floor(ptAbs[c * 3 + 2] / CELL));
-    const l = candGrid.get(k); if (l) l.push(c); else candGrid.set(k, [c]);
+    // 오차 상자와 겹치는 칸마다(선분은 지나는 칸만 본다)
+    forCellsNear(ptAbs[c * 3], ptAbs[c * 3 + 1], ptAbs[c * 3 + 2], WELD, CELL, (k) => { const l = candGrid.get(k); if (l) l.push(c); else candGrid.set(k, [c]); });
   }
   /** 점 무리 c 의 대표 꼭짓점(위치 복사용): 같은 타일 것을 먼저. */
   const repOf = new Map();
@@ -380,22 +401,23 @@ function buildLeaf(task, ctx) {
     for (let j = 0; j < 3; j++) {
       const a = canon[vs[j]], b = canon[vs[(j + 1) % 3]];
       if (a === b || !openSet.has(edgeKey(a, b))) continue;
-      const A = T.abs.subarray(vs[j] * 3, vs[j] * 3 + 3), B = T.abs.subarray(vs[(j + 1) % 3] * 3, vs[(j + 1) % 3] * 3 + 3);
-      const seen = new Set();
-      for (const ck of cellsAlong(A[0], A[1], A[2], B[0], B[1], B[2], CELL)) {
+      const ia = vs[j] * 3, ib = vs[(j + 1) % 3] * 3, A = T.abs, ax = A[ia], ay = A[ia + 1], az = A[ia + 2], bx = A[ib], by = A[ib + 1], bz = A[ib + 2];
+      let seen = null;
+      const list = onEdge[j];
+      forCellsAlong(ax, ay, az, bx, by, bz, CELL, (ck) => {
         const l = candGrid.get(ck);
-        if (!l) continue;
+        if (!l) return;
         for (const p of l) {
-          if (p === a || p === b || seen.has(p)) continue;
+          if (p === a || p === b) continue;
+          if (seen) { if (seen.has(p)) continue; } else seen = new Set();
           seen.add(p);
           // 같은 타일 안의 T자는 그대로(지금 데이터와 같게) — 다른 타일·테두리 점만
-          const tiles = rootTiles.get(p);
-          if (!rootHalo[p] && tiles === triTile[t]) continue;
-          const q = segParam(ptAbs[p * 3], ptAbs[p * 3 + 1], ptAbs[p * 3 + 2], A[0], A[1], A[2], B[0], B[1], B[2]);
-          if (q.d <= WELD && q.s > 1e-4 && q.s < 1 - 1e-4) onEdge[j].push({ p, s: q.s });
+          if (!rootHalo[p] && rootTiles.get(p) === triTile[t]) continue;
+          const q = segParam(ptAbs[p * 3], ptAbs[p * 3 + 1], ptAbs[p * 3 + 2], ax, ay, az, bx, by, bz);
+          if (q[1] <= WELD && q[0] > 1e-4 && q[0] < 1 - 1e-4) list.push({ p, s: q[0] });
         }
-      }
-      onEdge[j].sort((x, y) => x.s - y.s);
+      });
+      list.sort((x, y) => x.s - y.s);
     }
     if (!onEdge[0].length && !onEdge[1].length && !onEdge[2].length) { ownTris.push(vs[0], vs[1], vs[2], triFlag[t] & 1); continue; }
     // 다각형(꼭짓점 + 변 위 점) → 부채꼴로 나눔: 점이 없는 변의 맞은편 꼭짓점이 있으면 거기서, 없으면 차례로 귀 자르기.
@@ -448,21 +470,25 @@ function buildLeaf(task, ctx) {
       haloEdges.push(triV[t * 3 + j], triV[t * 3 + ((j + 1) % 3)], triOwner[t]);
     }
   }
+  // 테두리 변은 지나는 칸에, 점은 오차 상자 칸으로 찾는다
   const edgeGrid = new Map();
   for (let i = 0; i < haloEdges.length; i += 3) {
-    const A = T.abs.subarray(haloEdges[i] * 3, haloEdges[i] * 3 + 3), B = T.abs.subarray(haloEdges[i + 1] * 3, haloEdges[i + 1] * 3 + 3);
-    for (const ck of cellsAlong(A[0], A[1], A[2], B[0], B[1], B[2], CELL)) { const l = edgeGrid.get(ck); if (l) l.push(i); else edgeGrid.set(ck, [i]); }
+    const ia = haloEdges[i] * 3, ib = haloEdges[i + 1] * 3, A = T.abs;
+    forCellsAlong(A[ia], A[ia + 1], A[ia + 2], A[ib], A[ib + 1], A[ib + 2], CELL, (ck) => { const l = edgeGrid.get(ck); if (l) { if (l[l.length - 1] !== i) l.push(i); } else edgeGrid.set(ck, [i]); });
   }
   const touch = new Map(); // 점 무리 → 잎 번호들
   for (const p of borderPt) {
     const s = new Set(haloLeavesAt.get(p) ?? []);
     const x = ptAbs[p * 3], y = ptAbs[p * 3 + 1], z = ptAbs[p * 3 + 2];
-    const l = edgeGrid.get(cellKey(Math.floor(x / CELL), Math.floor(y / CELL), Math.floor(z / CELL)));
-    if (l) for (const i of l) {
-      const A = T.abs.subarray(haloEdges[i] * 3, haloEdges[i] * 3 + 3), B = T.abs.subarray(haloEdges[i + 1] * 3, haloEdges[i + 1] * 3 + 3);
-      const q = segParam(x, y, z, A[0], A[1], A[2], B[0], B[1], B[2]);
-      if (q.d <= WELD && q.s > -1e-4 && q.s < 1 + 1e-4) s.add(haloEdges[i + 2]);
-    }
+    forCellsNear(x, y, z, WELD, CELL, (ck) => {
+      const l = edgeGrid.get(ck);
+      if (l) for (const i of l) {
+        if (s.has(haloEdges[i + 2])) continue;
+        const ia = haloEdges[i] * 3, ib = haloEdges[i + 1] * 3, A = T.abs;
+        const q = segParam(x, y, z, A[ia], A[ia + 1], A[ia + 2], A[ib], A[ib + 1], A[ib + 2]);
+        if (q[1] <= WELD && q[0] > -1e-4 && q[0] < 1 + 1e-4) s.add(haloEdges[i + 2]);
+      }
+    });
     s.delete(task.leaf);
     if (s.size) touch.set(p, [...s]);
   }
@@ -722,6 +748,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const pending = new Int32Array(nodes.length);
   for (const n of nodes) pending[n.id] = n.children.length;
   const extDepsAll = [];
+  let badExt = 0;
   let pageCount = 0, doneNodes = 0;
   const totals = { triangles: 0, dagTriangles: 0, clusters: 0, pages: 0, bytes: 0, rootBytes: 0, splits: 0, locked: 0, nodes: nodes.length, leaves: leaves.length };
   const sizeOf = (cell) => FINE * 2 ** (D - cell[0]);
@@ -736,7 +763,17 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     pageBase[id] = pageCount;
     pageCount += m.metas.length;
     topsOf[id] = m.topsFile; depthOf[id] = m.depth;
-    for (const [childPage, local] of m.extDeps) extDepsAll.push([childPage, pageBase[id] + local]);
+    for (const [childPage, local] of m.extDeps) {
+      extDepsAll.push([childPage, pageBase[id] + local]);
+      if (process.env.LAB_CHECK) {
+        // 점검: 아래 페이지의 블록이 이 블록의 자손인가
+        let owner = -1;
+        for (let q = 0; q < nodes.length; q++) if (pageBase[q] >= 0 && childPage >= pageBase[q] && childPage < pageBase[q] + (nodeMeta[q]?.pages.length ?? 0)) { owner = q; break; }
+        let a = owner;
+        while (a >= 0 && a !== id) a = nodes[a].parent;
+        if (a !== id && (badExt = (badExt ?? 0) + 1) <= 5) console.log(`점검: 블록 ${id}${JSON.stringify(nodes[id].cell)} 의 기댐이 자손 아닌 블록 ${owner}${JSON.stringify(nodes[owner]?.cell)} 페이지 ${childPage}`);
+      }
+    }
     // 페이지 파일
     let off = 0;
     const bufs = [];
@@ -746,7 +783,8 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
       meta.off = off; off += meta.len; bufs.push(Buffer.from(m.encoded[k]));
     });
     fs.writeFileSync(path.join(outDir, `p${id}.bin`), Buffer.concat(bufs));
-    nodeMeta[id] = { file: `p${id}.bin`, cell: n.cell, pages: m.metas };
+    // base: 이 블록 페이지의 전역 시작 번호(블록이 끝난 순서로 매김 — 기댐·바깥 페이지 번호가 이 번호를 쓴다)
+    nodeMeta[id] = { file: `p${id}.bin`, cell: n.cell, base: pageBase[id], pages: m.metas };
     totals.pages += m.metas.length; totals.bytes += m.metas.reduce((a, p) => a + p.len, 0);
     for (const meta of m.metas) totals.dagTriangles += meta.t;
     if (n.leaf !== undefined) totals.triangles += m.stats.inTri;
