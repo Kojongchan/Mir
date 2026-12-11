@@ -3,9 +3,10 @@
  * 그림은 신엔진 캔버스 위에 겹친 투명 WebGL 캔버스에 같은 카메라로 그린다(엔진은 잘림 평면만 받는다).
  * 좌표는 타일셋(Z 위) 그대로. 축: 0 X · 1 Y · 2 높이(Z).
  */
-import { Box3, BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, Object3D, PlaneGeometry, Scene, Vector2, Vector3, WebGLRenderer } from 'three';
+import { Box3, BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, Object3D, PlaneGeometry, Vector3 } from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { LabEngine } from './LabEngine';
+import type { LabOverlay } from './overlay';
 
 export type SectionMode = 'plane' | 'box';
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
@@ -14,22 +15,15 @@ const AXES = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
 const ORANGE = 0xf59e0b;
 
 export class LabSection {
-  private readonly renderer: WebGLRenderer;
-  private readonly scene = new Scene();
   private gizmo: TransformControls | null = null;
   private section: { mode: SectionMode; obj: Object3D; flip: boolean; extent?: number } | null = null;
-  private drawn = false;
-  private readonly offFrame: () => void;
   private readonly onDown = (e: PointerEvent) => { this.grab(e); };
   /** 손잡이를 누른 뒤 다음 손 뗌까지 true(그 클릭은 선택으로 치지 않는다). */
   gizmoHeld = false;
   /** 단면이 바뀔 때(손잡이로 끌 때 포함). */
   onChange?: () => void;
 
-  constructor(private readonly engine: LabEngine, overlay: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas: overlay, alpha: true, antialias: true });
-    this.renderer.setClearColor(0x000000, 0);
-    this.offFrame = engine.onFrame(() => this.render());
+  constructor(private readonly engine: LabEngine, private readonly overlay: LabOverlay) {
     // 엔진 카메라 조작보다 먼저(같은 캔버스의 잡기 단계): 손잡이를 누르면 카메라는 쉰다.
     engine.element.addEventListener('pointerdown', this.onDown, { capture: true });
   }
@@ -47,7 +41,7 @@ export class LabSection {
       this.engine.controls.enabled = !dragging;
       if (!dragging) window.setTimeout(() => { this.gizmoHeld = false; }, 0);
     });
-    this.scene.add(g.getHelper());
+    this.overlay.add(g.getHelper());
     this.gizmo = g;
     return g;
   }
@@ -91,7 +85,7 @@ export class LabSection {
     const geo = new PlaneGeometry(w, h).rotateX(-Math.PI / 2);
     obj.add(new LineSegments(new EdgesGeometry(geo), new LineBasicMaterial({ color: ORANGE, depthTest: false })));
     geo.dispose();
-    this.scene.add(obj);
+    this.overlay.add(obj);
     this.section = { mode: 'plane', obj, flip, extent: ext };
     this.apply();
   }
@@ -107,7 +101,7 @@ export class LabSection {
     const geo = new BoxGeometry(1, 1, 1);
     obj.add(new LineSegments(new EdgesGeometry(geo), new LineBasicMaterial({ color: ORANGE, depthTest: false })));
     geo.dispose();
-    this.scene.add(obj);
+    this.overlay.add(obj);
     this.section = { mode: 'box', obj, flip: false };
     this.apply();
   }
@@ -147,7 +141,7 @@ export class LabSection {
   clear(detach = true): void {
     if (detach) this.gizmo?.detach();
     if (this.section) {
-      this.scene.remove(this.section.obj);
+      this.overlay.remove(this.section.obj);
       this.section.obj.traverse((o) => { const l = o as LineSegments; l.geometry?.dispose(); (l.material as LineBasicMaterial | undefined)?.dispose?.(); });
       this.section = null;
     }
@@ -175,25 +169,9 @@ export class LabSection {
     }
   }
 
-  /** 엔진이 그림을 보낸 직후: 같은 카메라로 윤곽·손잡이를 겹쳐 그린다. */
-  private render(): void {
-    const has = this.scene.children.length > 0 && (!!this.section || !!this.gizmo?.object);
-    if (!has && !this.drawn) return;
-    const el = this.engine.element, w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
-    const size = this.renderer.getSize(new Vector2());
-    if (size.x !== w || size.y !== h) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.setSize(w, h, false);
-    }
-    this.renderer.render(this.scene, this.engine.camera);
-    this.drawn = has;
-  }
-
   dispose(): void {
-    this.offFrame();
     this.engine.element.removeEventListener('pointerdown', this.onDown, { capture: true });
     this.clear();
-    if (this.gizmo) { this.gizmo.detach(); this.gizmo.dispose(); }
-    this.renderer.dispose();
+    if (this.gizmo) { this.gizmo.detach(); this.overlay.remove(this.gizmo.getHelper()); this.gizmo.dispose(); }
   }
 }

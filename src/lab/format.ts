@@ -21,13 +21,17 @@ export type LabPage = {
 };
 
 export type LabTile = {
-  uri: string;
   /** glTF 노드 이동·배율: (X, Y, Z) = t + s · int16/32767, 타일셋 (x, y, z) = (X, −Z, Y) */
   t: [number, number, number];
   s: [number, number, number];
-  file: string;
-  pages: LabPage[];
+  /** v1 만: 타일 = 페이지 묶음(파일·페이지, 페이지 기댐은 타일 안 번호). v2 는 이동·배율만(꼭짓점마다 원본 타일 번호). */
+  uri?: string;
+  file?: string;
+  pages?: LabPage[];
 };
+
+/** v2: 공간 블록(8분할 나무 칸) — 페이지 묶음. 페이지 기댐은 전역 번호, 덩어리 기록 14 는 블록 안 번호 또는 (전역 | 0x80000000). */
+export type LabNode = { file: string; cell?: number[]; pages: LabPage[] };
 
 export type LabIndex = {
   v: number;
@@ -35,6 +39,9 @@ export type LabIndex = {
   createdAt: string;
   totals: { triangles: number; dagTriangles: number; clusters: number; pages: number; bytes: number; rootBytes: number; tiles: number };
   tiles: LabTile[];
+  /** v2: 공간 블록들과 처음 받을 페이지(전역 번호, roots.bin). */
+  nodes?: LabNode[];
+  roots?: number[];
   /**
    * 지형(항공사진) — 덩어리로 바꾸지 않고 파일 그대로. 단계 트리(너비 우선, parent = 위 단계 번호, box = 3D Tiles 상자)
    * 또는 예전 형식(원본 단계 파일 이름만).
@@ -47,7 +54,7 @@ export type LabTerrainNode = { file: string; error: number; parent: number; box:
 /** 풀린 페이지. clusters 는 CLUSTER_WORDS 단어씩(엔진이 올리기 전에 위치·페이지 번호를 고쳐 쓴다). */
 export type DecodedPage = {
   clusters: Uint32Array<ArrayBuffer>;
-  /** 꼭짓점 5단어씩: [x | y<<16, z, rgba, dbId, 감싸는 dbId] */
+  /** 꼭짓점 5단어씩: [x | y<<16, z | 원본 타일<<16(v2), rgba, dbId, 감싸는 dbId] */
   vertices: Uint32Array<ArrayBuffer>;
   triangles: Uint32Array<ArrayBuffer>;
   clusterCount: number;

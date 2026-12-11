@@ -13,8 +13,10 @@ import {
 import { LabEngine, type LabStats } from '../lab/LabEngine';
 import type { LabIndex } from '../lab/format';
 import { reportNoWebgpu, trackLabPerf } from '../lab/labPerf';
+import { LabOverlay } from '../lab/overlay';
 import { LabSection, type GizmoMode } from '../lab/section';
 import { LabViewHost, modelOf, sceneOf } from '../lab/viewHost';
+import { LabWalk, type LabWalkInfo } from '../lab/walk';
 import { errMessage } from '../lib/errors';
 import { listIssueCategories, type IssueCategory } from '../lib/issueCategories';
 import { addIssueViewpoint } from '../lib/issueViewpoints';
@@ -69,6 +71,14 @@ export function LabModel() {
   const engineRef = useRef<LabEngine | null>(null);
   const [host, setHost] = useState<LabViewHost | null>(null);
   const sectionToolRef = useRef<LabSection | null>(null);
+  const walkToolRef = useRef<LabWalk | null>(null);
+  // 보행(기존 화면과 같은 조작): 켜져 있으면 그 상태, `placing` = 시작할 곳 클릭을 기다리는 중.
+  const [walk, setWalk] = useState<LabWalkInfo | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const placingRef = useRef(false);
+  useEffect(() => { placingRef.current = placing; }, [placing]);
+  const [heightDraft, setHeightDraft] = useState<string | null>(null);
+  const heightCancelled = useRef(false), heightBefore = useRef(0);
   const [phase, setPhase] = useState<Phase>('starting');
   const [message, setMessage] = useState('');
   const [warning, setWarning] = useState('');
@@ -129,6 +139,7 @@ export function LabModel() {
   useEffect(() => {
     let alive = true;
     let stopPerf: (() => void) | null = null;
+    let overlayTool: LabOverlay | null = null;
     const canvas = canvasRef.current, overlay = overlayRef.current;
     if (!canvas || !overlay || !projectId) return;
     void (async () => {
@@ -181,7 +192,12 @@ export function LabModel() {
         });
         if (!alive) return;
         const viewHost = new LabViewHost(engine);
-        sectionToolRef.current = new LabSection(engine, overlay);
+        // 겹친 그림(단면 손잡이·보행 캐릭터)은 한 캔버스에
+        overlayTool = new LabOverlay(engine, overlay);
+        sectionToolRef.current = new LabSection(engine, overlayTool);
+        const walkTool = new LabWalk(engine, overlayTool);
+        walkTool.onChange = (info) => { if (!alive) return; setWalk(info.on ? info : null); if (info.on) setPlacing(false); };
+        walkToolRef.current = walkTool;
         setHost(viewHost);
         // 통합모델(3D)과 같은 시작 시점(현장 홈뷰)
         const start = await home;
@@ -197,8 +213,13 @@ export function LabModel() {
     return () => {
       alive = false;
       stopPerf?.();
+      walkToolRef.current?.dispose();
+      walkToolRef.current = null;
       sectionToolRef.current?.dispose();
       sectionToolRef.current = null;
+      overlayTool?.dispose();
+      setWalk(null);
+      setPlacing(false);
       engineRef.current?.dispose();
       engineRef.current = null;
       setHost(null);
@@ -227,6 +248,8 @@ export function LabModel() {
     return out;
   }, [hiddenNodes, expand, tree]);
   useEffect(() => { engineRef.current?.setStates(selectedIds, highlighted, hidden); }, [selectedIds, highlighted, hidden, phase]);
+  // 숨긴 부재는 걸어서 통과(보이는 것에만 막힘) — 숨김·단면이 바뀌면 보행 충돌 색인을 다시.
+  useEffect(() => { walkToolRef.current?.invalidate(); }, [hidden, section]);
   // 색 구분(파일별·분류별) — 상태 아래에 깔린다(기존 화면과 같은 색표).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
   useEffect(() => { engineRef.current?.setPaint(painted?.paint ?? null); }, [painted, phase]);
@@ -388,12 +411,13 @@ export function LabModel() {
     } catch (e) { setStatus(`이슈 생성 실패: ${errMessage(e)}`); }
   }, [selection, index, projectId, authorName, loadBoxes, saveViewFor, reloadIssues]);
 
-  /** 클릭으로 점을 찍는 도구(측정·영역 줌)는 한 번에 하나. 단면은 상태라 어느 도구와도 함께 쓴다. */
-  const takeClicks = (who: 'measure' | 'zoom') => {
+  /** 클릭으로 점을 찍는 도구(측정·영역 줌·보행 시작 위치)는 한 번에 하나. 단면은 상태라 어느 도구와도 함께 쓴다. */
+  const takeClicks = (who: 'measure' | 'zoom' | 'walk') => {
     const off: string[] = [];
     if (who !== 'measure' && measuringRef.current) { setMeasuring(false); setMeasurePts([]); off.push('측정'); }
     if (who !== 'zoom' && zoomBox) { setZoomBox(false); setZoomRect(null); off.push('영역 줌'); }
-    if (off.length) setStatus(`${off.join('·')}을(를) 끄고 ${who === 'measure' ? '측정' : '영역 줌'}을 켰습니다.`);
+    if (who !== 'walk' && placingRef.current) { setPlacing(false); off.push('보행 시작 위치 고르기'); }
+    if (off.length) setStatus(`${off.join('·')}을(를) 끄고 ${who === 'measure' ? '측정' : who === 'zoom' ? '영역 줌' : '보행'}을 켰습니다.`);
   };
 
   /** 화면 점 → 측정 점(장면 좌표 — 기존 측정 창과 같게): 스냅, 그리고 거리 두 번째 점이면 방향 제한(수평·수직). */
@@ -435,7 +459,7 @@ export function LabModel() {
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || sectionToolRef.current?.gizmoHeld) return;
       down = { x: e.clientX, y: e.clientY, t: performance.now() };
-      engineRef.current?.orbitAt(e.clientX, e.clientY);
+      if (!walkToolRef.current?.walking) engineRef.current?.orbitAt(e.clientX, e.clientY); // 걷는 중: 끌기는 둘러보기
     };
     const onUp = (e: PointerEvent) => {
       const d = down; down = null;
@@ -459,6 +483,10 @@ export function LabModel() {
         });
         return;
       }
+      if (placingRef.current) {
+        void walkToolRef.current?.startAt(e.clientX, e.clientY).then((ok) => { if (!ok) setStatus('그곳에는 설 곳이 없습니다 — 모델 위를 클릭하세요.'); });
+        return;
+      }
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
       void engine.pick(e.clientX, e.clientY).then((id) => {
         // 가장자리 화소는 이웃 번호가 섞일 수 있어 모델에 있는 번호만(없으면 빈 곳).
@@ -470,7 +498,7 @@ export function LabModel() {
     };
     const onDouble = (e: MouseEvent) => {
       const engine = engineRef.current;
-      if (!engine || measuringRef.current) return;
+      if (!engine || measuringRef.current || placingRef.current || walkToolRef.current?.walking) return; // 걷는 중: 사람은 그 자리에
       void engine.probePoint(e.clientX, e.clientY).then((p) => {
         if (!p) return;
         engine.lookAtV(engine.camera.position.clone().lerp(p, 0.6), p);
@@ -515,7 +543,8 @@ export function LabModel() {
       const k = keys.current, mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Enter' && measuringRef.current) { k.closeArea(); return; }
       if (e.key === 'Escape') {
-        if (measurePtsRef.current.length) setMeasurePts([]);
+        if (placingRef.current) setPlacing(false);
+        else if (measurePtsRef.current.length) setMeasurePts([]);
         else if (measuringRef.current) setMeasuring(false);
         else setSelection((prev) => (prev.length ? [] : prev));
       } else if (e.code === 'KeyZ' && mod && !e.shiftKey && !e.altKey) { e.preventDefault(); k.undoVisibility(); }
@@ -660,6 +689,9 @@ export function LabModel() {
             <button className={`btn btn--sm${section ? ' btn--primary' : ''}`} aria-pressed={!!section} disabled={!ready}
               onClick={() => setSection((v) => (v ? null : { mode: 'plane', axis: 2, gizmo: 'translate' }))}
               title="단면: 평면이나 상자로 잘라 안쪽 보기 — 손잡이로 이동·회전·크기 조절">단면</button>
+            <button className={`btn btn--sm${walk || placing ? ' btn--primary' : ''}`} aria-pressed={!!walk || placing} disabled={!ready}
+              title="보행 모드: 시작할 곳을 클릭한 뒤 사람 눈높이로 걷기 — W·A·S·D(방향키) 이동, Shift 달리기, Space 점프, 드래그로 둘러보기, 휠로 속도. 중력·충돌(보이는 객체에 막힘, 숨긴 객체는 통과)"
+              onClick={() => { if (walk) walkToolRef.current?.set(false); else { if (!placing) takeClicks('walk'); setPlacing((p) => !p); } }}>보행</button>
             <button className="btn btn--sm" disabled={!ready} onClick={() => void openMarkup()} title="마크업: 지금 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
             <details className="threed-test2__settings" ref={toolsRef}>
               <summary className="btn btn--sm" title="영역 줌·분해·층 필터·미니맵">도구</summary>
@@ -789,6 +821,55 @@ export function LabModel() {
                 <input type="range" min={0} max={100} value={explode} aria-label="분해 정도" onChange={(e) => setExplode(Number(e.target.value))} />
                 <span className="muted">{explode}%</span>
                 <button type="button" className="btn btn--sm" onClick={() => setExplode(null)}>끄기</button>
+              </div>
+            )}
+            {placing && !walk && (
+              <div className="threed-test2__selbar" role="toolbar" aria-label="보행 시작 위치">
+                <strong>보행</strong>
+                <span className="muted">시작할 곳을 클릭하세요 (바닥·벽 앞·천장 아래) · 드래그·휠로 찾기 · Esc 취소</span>
+                <button type="button" className="btn btn--sm" title="지금 카메라 아래 바닥에서 시작"
+                  onClick={() => { setPlacing(false); walkToolRef.current?.set(true); }}>지금 위치에서</button>
+                <button type="button" className="btn btn--sm" onClick={() => setPlacing(false)}>취소</button>
+              </div>
+            )}
+            {walk && (
+              <div className="threed-test2__selbar" role="toolbar" aria-label="보행 모드">
+                <strong>보행</strong>
+                <span className="muted">W·A·S·D 이동 · Shift 달리기 · {walk.gravity ? 'Space 점프' : 'Q/E 아래·위'} · 드래그 둘러보기 · 휠 속도</span>
+                <span title="걷는 속도 (휠로 바꿈, Shift 를 누르면 3배)">{walk.speed < 10 ? walk.speed.toFixed(1) : Math.round(walk.speed)} m/s</span>
+                <button type="button" className={`btn btn--sm${walk.gravity ? ' btn--primary' : ''}`} aria-pressed={walk.gravity}
+                  title="중력: 바닥을 따라 걷고 45cm 이하 턱은 오르며, 더 높은 곳에서는 떨어집니다. 끄면 Q/E 로 아래·위"
+                  onClick={() => walkToolRef.current?.options({ gravity: !walk.gravity })}>중력</button>
+                <button type="button" className={`btn btn--sm${walk.collide ? ' btn--primary' : ''}`} aria-pressed={walk.collide}
+                  title="충돌: 보이는 객체에 막혀 벽을 따라 미끄러집니다 (숨긴 객체는 통과)"
+                  onClick={() => walkToolRef.current?.options({ collide: !walk.collide })}>충돌</button>
+                <button type="button" className={`btn btn--sm${walk.figure ? ' btn--primary' : ''}`} aria-pressed={walk.figure}
+                  title="캐릭터: 건설 작업자를 뒤에서 따라가며 봅니다(3인칭). 끄면 사람 눈높이에서 봅니다(1인칭)"
+                  onClick={() => walkToolRef.current?.options({ figure: !walk.figure })}>캐릭터</button>
+                <label className="threed-test2__height" title="키 (140~200cm, 기본 172.5cm: 대한민국 성인 남성 평균) — 눈높이는 키의 93.6%">
+                  키
+                  <input type="number" min={140} max={200} step={0.5} value={heightDraft ?? Math.round(walk.height * 200) / 2}
+                    onChange={(e) => {
+                      setHeightDraft(e.target.value);
+                      const cm = Number(e.target.value);
+                      if (e.target.value !== '' && cm >= 140 && cm <= 200) walkToolRef.current?.options({ height: cm / 100 });
+                    }}
+                    onFocus={() => { heightBefore.current = walk.height; }}
+                    onBlur={() => {
+                      // 범위 밖이면 가장 가까운 허용값, Esc 면 입력 전 키로.
+                      const cm = Number(heightDraft);
+                      if (heightCancelled.current) walkToolRef.current?.options({ height: heightBefore.current });
+                      else if (heightDraft && Number.isFinite(cm)) walkToolRef.current?.options({ height: Math.min(200, Math.max(140, cm)) / 100 });
+                      heightCancelled.current = false;
+                      setHeightDraft(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      else if (e.key === 'Escape') { heightCancelled.current = true; e.currentTarget.blur(); }
+                    }} />
+                  cm
+                </label>
+                <button type="button" className="btn btn--sm" onClick={() => walkToolRef.current?.set(false)} title="보행 끝내기 (일반 조작으로)">끝내기</button>
               </div>
             )}
             {section && (

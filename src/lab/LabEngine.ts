@@ -8,7 +8,7 @@
  */
 import CameraControls from 'camera-controls';
 import { Box3, Matrix4, PerspectiveCamera, Quaternion, Raycaster, Sphere, Spherical, Vector2, Vector3, Vector4 } from 'three';
-import { CLUSTER_WORDS, NO_PAGE, type DecodedPage, type LabIndex } from './format';
+import { CLUSTER_WORDS, NO_PAGE, type DecodedPage, type LabIndex, type LabPage } from './format';
 import { COMPOSITE_WGSL, CULL_WGSL, DRAW_WGSL } from './shaders';
 import { TerrainLayer } from './terrain';
 
@@ -104,9 +104,17 @@ export class LabEngine {
   private disposed = false;
   private index: LabIndex | null = null;
   private opts!: LabOptions;
+  /**
+   * 페이지 묶음(v1 = 변환본 타일, v2 = 공간 블록)과 전역 페이지 번호. 기댐(먼저 있어야 할 페이지)은 전역 번호로 풀어 둔다.
+   * v2 는 꼭짓점마다 원본 타일 번호(위치 흐름 넷째 칸)로 좌표를 되돌린다(vtxTile).
+   */
   private pageBase: number[] = [];
-  private pageTile: Int32Array = new Int32Array(0);
+  private pageTile: Int32Array = new Int32Array(0); // 전역 페이지 → 묶음 번호
   private pageLocal: Int32Array = new Int32Array(0);
+  private groups: { file: string; pages: LabPage[] }[] = [];
+  private pageDeps: number[][] = [];
+  private rootPages: number[] = [];
+  private vtxTile = false;
   private state: Uint8Array = new Uint8Array(0); // 0 없음 · 1 받는 중 · 2 올라옴
   private residents = new Map<number, Resident>();
   private residentBits: Uint32Array<ArrayBuffer> = new Uint32Array(0);
@@ -169,6 +177,11 @@ export class LabEngine {
   private centreBuf!: GPUBuffer;
   private explode: { centres: Float32Array; at: [number, number, number]; factor: number } | null = null;
   private viewListeners = new Set<() => void>();
+  /** 매 프레임 카메라 갱신 전(보행): true 를 돌려주면 다시 그린다. */
+  private beforeFrame = new Set<(dt: number) => boolean | void>();
+  private jumpListeners = new Set<() => void>();
+  /** GPU 에 올린 페이지 수(늘기만 함) — 보행 충돌 색인이 더 고운 단계가 들어왔는지 보려고. */
+  uploadSeq = 0;
   private frameListeners = new Set<() => void>();
   /** 화면 저장 요청: 다음 그림을 따로 받아 둔다(rgba). */
   private captureReq: ((img: { w: number; h: number; data: Uint8ClampedArray } | null) => void) | null = null;
@@ -327,12 +340,20 @@ export class LabEngine {
     this.clusterAlloc = new RangeAllocator(slotCap);
     this.vertexAlloc = new RangeAllocator(vertCap);
     this.triangleAlloc = new RangeAllocator(triCap);
-    // 페이지 번호
+    // 페이지 번호: v1 = 타일마다 페이지(기댐은 타일 안 번호, 뿌리 = 타일마다 첫 페이지), v2 = 블록마다(기댐 전역, 뿌리 목록)
+    this.vtxTile = index.v >= 2 && !!index.nodes;
+    this.groups = this.vtxTile ? index.nodes!.map((n) => ({ file: n.file, pages: n.pages })) : index.tiles.map((t) => ({ file: t.file ?? '', pages: t.pages ?? [] }));
     let total = 0;
-    this.pageBase = index.tiles.map((t) => { const b = total; total += t.pages.length; return b; });
+    this.pageBase = this.groups.map((g) => { const b = total; total += g.pages.length; return b; });
     this.pageTile = new Int32Array(total);
     this.pageLocal = new Int32Array(total);
-    index.tiles.forEach((t, k) => t.pages.forEach((_, i) => { this.pageTile[this.pageBase[k] + i] = k; this.pageLocal[this.pageBase[k] + i] = i; }));
+    this.pageDeps = new Array(total);
+    this.groups.forEach((g, k) => g.pages.forEach((pg, i) => {
+      const q = this.pageBase[k] + i;
+      this.pageTile[q] = k; this.pageLocal[q] = i;
+      this.pageDeps[q] = this.vtxTile ? pg.deps : pg.deps.map((dd) => this.pageBase[k] + dd);
+    }));
+    this.rootPages = this.vtxTile ? (index.roots ?? []) : this.groups.map((_, k) => this.pageBase[k]);
     this.state = new Uint8Array(total);
     this.residentBits = new Uint32Array(Math.ceil(total / 32) + 1);
     const S = GPUBufferUsage.STORAGE, C = GPUBufferUsage.COPY_DST;
@@ -385,11 +406,12 @@ export class LabEngine {
     }
     this.frameAll();
     // 모든 타일의 첫 페이지(가장 굵은 단계)를 한 파일로.
-    const ranges = index.tiles.map((t) => [t.pages[0].off, t.pages[0].off + t.pages[0].len - 1] as [number, number]);
+    const pageOf = (q: number) => this.groups[this.pageTile[q]].pages[this.pageLocal[q]];
+    const ranges = this.rootPages.map((q) => { const pg = pageOf(q); return [pg.off, pg.off + pg.len - 1] as [number, number]; });
     const roots = await this.run({ url: opts.urlOf('roots.bin'), key: opts.cacheKeyOf?.('roots.bin') ?? `${opts.key}/roots.bin`, ranges });
     if (roots.error || !roots.pages) throw new Error(`첫 페이지를 받지 못했습니다: ${roots.error}`);
     this.loadedBytes += roots.bytes ?? 0;
-    roots.pages.forEach((p, k) => this.upload(this.pageBase[k], p, true, 0));
+    roots.pages.forEach((p, k) => this.upload(this.rootPages[k], p, true, 0));
     this.dirty = true;
     // 지형(항공사진): 구조물 첫 페이지 뒤에 받는다(기존 화면과 같은 지형 파일).
     if (index.terrain?.length) {
@@ -414,7 +436,7 @@ export class LabEngine {
     const idx = this.index;
     if (!idx?.tiles.length) return null;
     const box = new Box3();
-    for (const t of idx.tiles) { const b = t.pages[0].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
+    for (const q of this.rootPages) { const b = this.groups[this.pageTile[q]].pages[this.pageLocal[q]].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
     return box;
   }
 
@@ -423,11 +445,12 @@ export class LabEngine {
     const idx = this.index;
     if (!idx) return;
     const box = new Box3();
-    for (const t of idx.tiles) { const b = t.pages[0].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
+    for (const q of this.rootPages) { const b = this.groups[this.pageTile[q]].pages[this.pageLocal[q]].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
     const c = box.getCenter(new Vector3()), size = box.getSize(new Vector3());
     const r = size.length() / 2;
     const dist = r / Math.sin((this.camera.fov * Math.PI) / 360) * 0.9;
     const dir = new Vector3(0.45, -0.75, 0.5).normalize();
+    this.jumped();
     this.centreTarget();
     void this.controls.setLookAt(c.x + dir.x * dist, c.y + dir.y * dist, c.z + dir.z * dist, c.x, c.y, c.z, false);
     this.dirty = true;
@@ -458,6 +481,7 @@ export class LabEngine {
 
   /** 페이지 하나를 GPU 에 올린다(덩어리 기록의 위치·번호를 풀 기준으로 고쳐 씀). */
   private upload(global: number, p: DecodedPage, root: boolean, bytes: number): boolean {
+    this.uploadSeq++;
     const tile = this.pageTile[global], base = this.pageBase[tile];
     let c0 = this.clusterAlloc.alloc(p.clusterCount), v0 = -1, t0 = -1;
     if (c0 >= 0) v0 = this.vertexAlloc.alloc(p.vertexCount);
@@ -484,7 +508,7 @@ export class LabEngine {
       const o = k * CLUSTER_WORDS;
       const local = u[o + 14];
       if (local !== NO_PAGE) {
-        const q = base + local;
+        const q = (local & 0x80000000) !== 0 ? (local & 0x7fffffff) : base + local;
         u[o + 14] = q;
         // 같은 페이지를 가리키는 덩어리들의 「고운 단계 묶음」 구를 모두 감싸는 구 + 가장 큰 오차(요청 우선순위가 셰이더의
         // 덩어리별 판단보다 작아지지 않게 — 예전엔 한 묶음의 중심만 써서 일부 페이지가 요청되지 않고 굵은 단계가 남았다).
@@ -506,7 +530,7 @@ export class LabEngine {
       const vc = vw >>> 24, tc = tw >>> 24;
       u[o + 15] = v0 + (vw & 0xffffff);
       u[o + 16] = t0 + (tw & 0xffffff);
-      u[o + 17] = (tile & 0x7ff) | (vc << 11) | (tc << 19) | ((info >>> 31) << 27);
+      u[o + 17] = (this.vtxTile ? 0 : tile & 0x7ff) | (vc << 11) | (tc << 19) | ((info >>> 31) << 27);
     }
     const q = this.device.queue;
     q.writeBuffer(this.clusterBuf, c0 * CLUSTER_WORDS * 4, u, 0, p.clusterCount * CLUSTER_WORDS);
@@ -517,7 +541,7 @@ export class LabEngine {
     this.residents.set(global, r);
     this.state[global] = 2;
     this.setBit(global, true);
-    for (const dep of this.index!.tiles[tile].pages[this.pageLocal[global]].deps) { const res = this.residents.get(base + dep); if (res) res.dependents++; }
+    for (const dep of this.pageDeps[global]) { const res = this.residents.get(dep); if (res) res.dependents++; }
     this.dirty = true;
     return true;
   }
@@ -559,8 +583,7 @@ export class LabEngine {
     this.residents.delete(r.global);
     this.state[r.global] = 0;
     this.setBit(r.global, false);
-    const base = this.pageBase[r.tile];
-    for (const dep of this.index!.tiles[r.tile].pages[this.pageLocal[r.global]].deps) { const res = this.residents.get(base + dep); if (res) res.dependents--; }
+    for (const dep of this.pageDeps[r.global]) { const res = this.residents.get(dep); if (res) res.dependents--; }
     this.dirty = true;
   }
 
@@ -589,10 +612,8 @@ export class LabEngine {
         return;
       }
       if (st === 1 || depth > 64) return;
-      const tile = this.pageTile[q], base = this.pageBase[tile];
       let ready = true;
-      for (const dd of idx.tiles[tile].pages[this.pageLocal[q]].deps) {
-        const g = base + dd;
+      for (const g of this.pageDeps[q]) {
         if (this.state[g] !== 2) ready = false;
         need(g, pri, depth + 1);
       }
@@ -618,9 +639,8 @@ export class LabEngine {
   }
 
   private request(global: number): void {
-    const idx = this.index!, tile = this.pageTile[global], local = this.pageLocal[global];
-    const t = idx.tiles[tile], page = t.pages[local];
-    const file = page.file ?? t.file;
+    const grp = this.groups[this.pageTile[global]], page = grp.pages[this.pageLocal[global]];
+    const file = page.file ?? grp.file;
     this.state[global] = 1;
     this.inFlight++;
     void this.run({ url: this.opts.urlOf(file), key: this.opts.cacheKeyOf?.(file) ?? `${this.opts.key}/${file}`, start: page.off, end: page.off + page.len - 1 }).then((res) => {
@@ -664,6 +684,7 @@ export class LabEngine {
     this.raf = requestAnimationFrame(this.loop);
     const dt = (now - this.lastLoop) / 1000;
     this.lastLoop = now;
+    for (const l of this.beforeFrame) if (l(dt)) this.dirty = true;
     const moved = this.controls.update(Math.min(dt, 0.1));
     if (moved) { this.dirty = true; if (dt < 1) { this.moved.frames++; this.moved.ms += dt * 1000; } }
     this.ensureTargets();
@@ -705,7 +726,7 @@ export class LabEngine {
     fv.set([cam.position.x, cam.position.y, cam.position.z, pxPerUnit], 16);
     fv.set([this.tau, near, t.w, t.h], 20);
     planes.forEach((p, i) => fv.set(p, 24 + i * 4));
-    uv[44] = this.clusterAlloc.high; uv[45] = this.visibleHalf; uv[46] = this.debugFlags;
+    uv[44] = this.clusterAlloc.high; uv[45] = this.visibleHalf; uv[46] = this.debugFlags; uv[47] = this.vtxTile ? 1 : 0;
     // 단면: 카메라 기준으로 옮긴 평면(배정밀도로 계산해 float32 로)
     this.clip.forEach((c, i) => fv.set([c.n[0], c.n[1], c.n[2], c.d + c.n[0] * cam.position.x + c.n[1] * cam.position.y + c.n[2] * cam.position.z], 48 + i * 4));
     uv[72] = this.clip.length;
@@ -910,12 +931,13 @@ export class LabEngine {
     for (let s = 0; s < this.clusterAlloc.high; s++) {
       const o = s * CLUSTER_WORDS, info = cl[o + 17];
       if (info === 0xffffffff) continue;
-      const tile = info & 0x7ff, tc = (info >>> 19) & 0xff, t = idx.tiles[tile];
+      const tile = info & 0x7ff, tc = (info >>> 19) & 0xff, t0 = idx.tiles[tile];
       let worst = 0;
       for (let q = 0; q < tc; q++) {
         const pk = tr[cl[o + 16] + q];
         for (let j = 0; j < 3; j++) {
           const v = (cl[o + 15] + ((pk >>> (8 * j)) & 255)) * 5, a = vx[v], b = vx[v + 1];
+          const t = this.vtxTile ? idx.tiles[b >>> 16] : t0;
           const X = t.t[0] + t.s[0] * Math.max(((a << 16) >> 16) / 32767, -1), Y = t.t[1] + t.s[1] * Math.max((a >> 16) / 32767, -1), Z = t.t[2] + t.s[2] * Math.max(((b << 16) >> 16) / 32767, -1);
           const d = Math.hypot(X - f[o], -Z - f[o + 1], Y - f[o + 2]) - f[o + 3];
           if (d > worst) worst = d;
@@ -1003,6 +1025,7 @@ export class LabEngine {
   frameBox(box: ArrayLike<number>, animate = true): void {
     const c = new Vector3((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2);
     const r = Math.max(Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2 * 1.1, 1);
+    this.jumped();
     this.centreTarget();
     void this.controls.fitToSphere(new Sphere(c, r), animate);
     this.dirty = true;
@@ -1013,6 +1036,7 @@ export class LabEngine {
 
   /** 카메라를 타일셋 좌표의 눈·목표로(비교 시점). */
   lookAt(eye: [number, number, number], target: [number, number, number]): void {
+    this.jumped();
     this.centreTarget();
     void this.controls.setLookAt(eye[0], eye[1], eye[2], target[0], target[1], target[2], false);
     this.dirty = true;
@@ -1030,6 +1054,41 @@ export class LabEngine {
   onFrame(listener: () => void): () => void {
     this.frameListeners.add(listener);
     return () => { this.frameListeners.delete(listener); };
+  }
+
+  /** 시점을 다른 곳으로 옮기기 직전(전체 맞춤·확대·관측점·두 번 클릭) — 보행이 그 자리에서 끝나게(기존 화면과 같게). */
+  onJump(listener: () => void): () => void {
+    this.jumpListeners.add(listener);
+    return () => { this.jumpListeners.delete(listener); };
+  }
+  private jumped(): void { for (const l of [...this.jumpListeners]) l(); }
+
+  /** 매 프레임 카메라 갱신 전에 불림(보행) — true 면 다시 그림. */
+  onBeforeFrame(listener: (dt: number) => boolean | void): () => void {
+    this.beforeFrame.add(listener);
+    return () => { this.beforeFrame.delete(listener); };
+  }
+
+  /**
+   * 보행 충돌용: 지금 그려진 덩어리 중 center(타일셋) 둘레 radius m 안의 삼각형(타일셋 좌표 9개씩)과 부재 번호. 숨긴 부재는 뺀다(통과).
+   */
+  async trianglesNear(center: Vector3, radius: number, sliceMs = 0): Promise<{ tri: Float64Array; ids: Uint32Array; count: number }> {
+    const slots = this.drawnNear((cx, cy, cz, r) => Math.hypot(cx - center.x, cy - center.y, cz - center.z) <= r + radius, 30000);
+    let out = new Float64Array(9 * 65536), ids = new Uint32Array(65536), n = 0;
+    const st = this.objState, R = radius;
+    await this.eachDrawnTriangle(slots, (a, b, c, id) => {
+      if (id < st.length && (st[id] & 1)) return;
+      // 단면에 다 잘려 나간 삼각형은 통과(보이는 것에만 막힘)
+      if (this.clip.length && !this.kept(a[0], a[1], a[2]) && !this.kept(b[0], b[1], b[2]) && !this.kept(c[0], c[1], c[2])) return;
+      if (Math.min(a[0], b[0], c[0]) > center.x + R || Math.max(a[0], b[0], c[0]) < center.x - R
+        || Math.min(a[1], b[1], c[1]) > center.y + R || Math.max(a[1], b[1], c[1]) < center.y - R
+        || Math.min(a[2], b[2], c[2]) > center.z + R || Math.max(a[2], b[2], c[2]) < center.z - R) return;
+      if (n === ids.length) { const o2 = new Float64Array(out.length * 2), i2 = new Uint32Array(ids.length * 2); o2.set(out); i2.set(ids); out = o2; ids = i2; }
+      const o = n * 9;
+      out[o] = a[0]; out[o + 1] = a[1]; out[o + 2] = a[2]; out[o + 3] = b[0]; out[o + 4] = b[1]; out[o + 5] = b[2]; out[o + 6] = c[0]; out[o + 7] = c[1]; out[o + 8] = c[2];
+      ids[n++] = id;
+    }, sliceMs);
+    return { tri: out, ids, count: n };
   }
 
   /** 다시 그리기(겹친 그림이 바뀌었을 때). */
@@ -1092,10 +1151,19 @@ export class LabEngine {
 
   /** 카메라를 눈·목표(타일셋 좌표)로. */
   lookAtV(eye: Vector3, target: Vector3, animate = true): void {
+    this.jumped();
     this.centreTarget();
     void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, animate);
     this.dirty = true;
   }
+
+  /** 보행: 매 프레임 카메라를 눈·목표로(감속·회전 중심 정리 없이 — 프레임마다 부름). */
+  lookAtRaw(eye: Vector3, target: Vector3): void {
+    // 누른 곳 회전이 남긴 초점 이동은 없앤다(남아 있으면 눈이 옆으로 비껴 선다)
+    if (this.controls.getFocalOffset(this.tmpFocal, false).lengthSq() > 0) void this.controls.setFocalOffset(0, 0, 0, false);
+    void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
+  }
+  private readonly tmpFocal = new Vector3();
 
   /** 클라이언트 좌표의 표면 점(타일셋 좌표) — 다음 그림의 깊이에서(빈 하늘이면 null). */
   probePoint(clientX: number, clientY: number): Promise<Vector3 | null> {
@@ -1183,12 +1251,14 @@ export class LabEngine {
     for (let s = 0, high = this.clusterAlloc.high; s < high && out.length < max; s++) {
       const b = s * CLUSTER_WORDS, info = M[b + 17];
       if (info === 0xffffffff || ((info >>> 19) & 0xff) === 0) continue;
+      // 가까운가를 먼저(싸다) — 대부분 여기서 걸러진다
+      const cx = f[b], cy = f[b + 1], cz = f[b + 2], r = f[b + 3];
+      if (!near(cx, cy, cz, r)) continue;
       if (this.projErr(f[b + 9], f[b + 10], f[b + 11], f[b + 12], f[b + 13], pxPerUnit) <= tau) continue;
       const rp = M[b + 14];
       if (rp !== NO_PAGE && this.projErr(f[b + 4], f[b + 5], f[b + 6], f[b + 7], f[b + 8], pxPerUnit) > tau && ((bits[rp >>> 5] >>> (rp & 31)) & 1)) continue;
-      const cx = f[b], cy = f[b + 1], cz = f[b + 2], r = f[b + 3];
       if (this.clip.some((c) => c.n[0] * cx + c.n[1] * cy + c.n[2] * cz + c.d < -r)) continue;
-      if (near(cx, cy, cz, r)) out.push(s);
+      out.push(s);
     }
     return out;
   }
@@ -1196,7 +1266,7 @@ export class LabEngine {
   /**
    * 고른 덩어리들의 삼각형(타일셋 좌표, m)을 GPU 에서 읽어 훑는다 — 화면에 그려진 형상 그대로(기존 화면의 스냅과 같은 기준).
    */
-  private async eachDrawnTriangle(slots: number[], visit: (a: Float64Array, b: Float64Array, c: Float64Array, id: number) => void): Promise<void> {
+  private async eachDrawnTriangle(slots: number[], visit: (a: Float64Array, b: Float64Array, c: Float64Array, id: number) => void, sliceMs = 0): Promise<void> {
     const idx = this.index, M = this.mirror;
     if (!idx || !slots.length || this.disposed) return;
     const parts: { tile: number; vOff: number; vc: number; tOff: number; tc: number }[] = [];
@@ -1204,7 +1274,7 @@ export class LabEngine {
     for (const s of slots) {
       const b = s * CLUSTER_WORDS, info = M[b + 17];
       const vc = (info >>> 11) & 0xff, tc = (info >>> 19) & 0xff;
-      parts.push({ tile: info & 0x7ff, vOff: size, vc, tOff: size + vc * 20, tc });
+      parts.push({ tile: info & 0x7ff, vOff: size, vc, tOff: size + vc * 20, tc });  // v2: 꼭짓점마다 타일(아래)
       size += vc * 20 + tc * 4;
     }
     const d = this.device, buf = d.createBuffer({ size: Math.max(4, size), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -1220,15 +1290,18 @@ export class LabEngine {
       const all = new Uint32Array(buf.getMappedRange().slice(0));
       buf.unmap();
       const A = new Float64Array(3), B = new Float64Array(3), C = new Float64Array(3);
+      let slice = performance.now();
       for (const p of parts) {
-        const tile = idx.tiles[p.tile];
-        if (!tile) continue;
-        const [tx, ty, tz] = tile.t, [sx, sy, sz] = tile.s, v0 = p.vOff / 4;
+        // sliceMs > 0: 그만큼 쓰면 한 번 쉬어 화면이 멈칫하지 않게(보행 충돌 색인)
+        if (sliceMs > 0 && performance.now() - slice > sliceMs) { await new Promise((r) => setTimeout(r, 0)); slice = performance.now(); if (this.disposed) return; }
+        const clusterTile = idx.tiles[p.tile], v0 = p.vOff / 4;
+        if (!clusterTile && !this.vtxTile) continue;
         const put = (out: Float64Array, v: number) => {
           const w0 = all[v0 + v * 5], w1 = all[v0 + v * 5 + 1];
+          const tile = this.vtxTile ? idx.tiles[w1 >>> 16] : clusterTile;
           const x = Math.max(((w0 << 16) >> 16) / 32767, -1), y = Math.max((w0 >> 16) / 32767, -1), z = Math.max(((w1 << 16) >> 16) / 32767, -1);
           // glTF 노드 (X, Y, Z) = t + s·q → 타일셋 (X, −Z, Y)
-          out[0] = tx + sx * x; out[1] = -(tz + sz * z); out[2] = ty + sy * y;
+          out[0] = tile.t[0] + tile.s[0] * x; out[1] = -(tile.t[2] + tile.s[2] * z); out[2] = tile.t[1] + tile.s[1] * y;
         };
         const ex = this.explode;
         for (let q = 0; q < p.tc; q++) {
@@ -1348,7 +1421,7 @@ export class LabEngine {
     this.targets?.color.destroy(); this.targets?.colorR.destroy(); this.targets?.id.destroy(); this.targets?.idR.destroy(); this.targets?.depth.destroy();
     this.offTex?.destroy();
     for (const b of [this.probeBuf, this.probeOut, this.probeRead, this.flagsBuf]) b?.destroy();
-    this.viewListeners.clear(); this.frameListeners.clear();
+    this.viewListeners.clear(); this.frameListeners.clear(); this.beforeFrame.clear(); this.jumpListeners.clear();
     for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf, this.centreBuf]) b?.destroy();
     this.device?.destroy();
   }

@@ -12,7 +12,7 @@ struct Frame {
   camPos: vec4f,      // 절대 위치(타일셋, m) · w = 화소/m 환산(높이/2 ÷ tan(시야/2))
   params: vec4f,      // x = 허용 화면 오차(px) · y = 가까운 면(m) · z, w = 화면 크기(px)
   planes: array<vec4f, 5>,
-  counts: vec4u,      // x = 덩어리 칸 수 · y = 보이는 목록 한쪽 크기 · z = 점검 스위치(1 화면 밖 제외 끔, 2 단계 고르기 끔)
+  counts: vec4u,      // x = 덩어리 칸 수 · y = 보이는 목록 한쪽 크기 · z = 점검 스위치(1 화면 밖 제외 끔, 2 단계 고르기 끔) · w = 1 이면 꼭짓점마다 타일(v2)
   clip: array<vec4f, 6>, // 단면 평면(카메라 기준): dot(xyz, rel) + w >= 0 인 쪽만 남는다
   clipInfo: vec4u,    // x = 단면 평면 수 · y = 1 이면 외곽선 끔
   explode: vec4f,     // 분해: xyz = 중심(타일셋, m) · w = 배율(0 이면 끔) — 부재를 상자 중심 방향으로 벌린다
@@ -129,7 +129,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
   let nx = max(f32(i32(w0 << 16u) >> 16u) / 32767.0, -1.0);
   let ny = max(f32(i32(w0) >> 16u) / 32767.0, -1.0);
   let nz = max(f32(i32(w1 << 16u) >> 16u) / 32767.0, -1.0);
-  let tile = info & 0x7FFu;
+  // v1: 덩어리의 타일 · v2(공간 블록): 꼭짓점마다 원본 타일(위치 넷째 칸) — 원본 좌표 그대로
+  let tile = select(info & 0x7FFu, w1 >> 16u, frame.counts.w == 1u);
   let a = tiles[tile * 2u];
   let s = tiles[tile * 2u + 1u];
   var rel = a.xyz + s.xyz * vec3f(nx, nz, ny);
