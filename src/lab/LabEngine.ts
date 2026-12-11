@@ -249,7 +249,8 @@ export class LabEngine {
     ] });
     const V = GPUShaderStage.VERTEX;
     const drawLayout = d.createBindGroupLayout({ entries: [
-      B(0, V, 'uniform'), B(1, V, 'read-only-storage'), B(2, V, 'read-only-storage'), B(3, V, 'read-only-storage'),
+      // 0(그림 공통 값)은 조각 단계도 읽는다(단면 버림).
+      B(0, V | GPUShaderStage.FRAGMENT, 'uniform'), B(1, V, 'read-only-storage'), B(2, V, 'read-only-storage'), B(3, V, 'read-only-storage'),
       B(4, V, 'read-only-storage'), B(5, V, 'read-only-storage'), B(6, V, 'read-only-storage'),
     ] });
     this.compositeLayout = d.createBindGroupLayout({ entries: [
