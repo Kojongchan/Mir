@@ -15,6 +15,7 @@ struct Frame {
   counts: vec4u,      // x = 덩어리 칸 수 · y = 보이는 목록 한쪽 크기 · z = 점검 스위치(1 화면 밖 제외 끔, 2 단계 고르기 끔)
   clip: array<vec4f, 6>, // 단면 평면(카메라 기준): dot(xyz, rel) + w >= 0 인 쪽만 남는다
   clipInfo: vec4u,    // x = 단면 평면 수 · y = 1 이면 외곽선 끔
+  explode: vec4f,     // 분해: xyz = 중심(타일셋, m) · w = 배율(0 이면 끔) — 부재를 상자 중심 방향으로 벌린다
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -93,6 +94,7 @@ ${FRAME_WGSL}
 @group(0) @binding(4) var<storage, read> tiles: array<vec4f>;
 @group(0) @binding(5) var<storage, read> visible: array<u32>;
 @group(0) @binding(6) var<storage, read> objects: array<u32>;
+@group(0) @binding(7) var<storage, read> centres: array<vec4f>;   // 부재 상자 중심(분해용, 없으면 길이 1)
 
 const W = 18u;
 const SKIN_PUSH = 0.3;
@@ -134,6 +136,10 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
   let id = vertices[v + 3u];
   let st = state(id);
   if ((st & 1u) != 0u) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; } // 숨김
+  if (frame.explode.w != 0.0 && id < arrayLength(&centres)) {
+    let c = centres[id];
+    if (c.w > 0.0) { rel = rel + (c.xyz - frame.explode.xyz) * frame.explode.w; }
+  }
   // 감싸는 부재 안쪽 면: 감싸는 부재가 보이는 동안 시선 방향으로 조금 뒤에(지금 엔진과 같은 규칙).
   let holder = vertices[v + 4u];
   if (holder != 0u && (state(holder) & 1u) == 0u) {

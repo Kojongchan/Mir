@@ -1,8 +1,9 @@
 import { Box3, Vector3 } from 'three';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
+import { MirIssueForm, MirIssuePins, MirIssuePopup, type MirViewState } from '../components/model/MirIssueLayer';
 import { ModelTreePanel } from '../components/model/ModelTreePanel';
 import { PropertyPanel } from '../components/model/PropertyPanel';
 import {
@@ -15,6 +16,9 @@ import { reportNoWebgpu, trackLabPerf } from '../lab/labPerf';
 import { LabSection, type GizmoMode } from '../lab/section';
 import { LabViewHost, modelOf, sceneOf } from '../lab/viewHost';
 import { errMessage } from '../lib/errors';
+import { listIssueCategories, type IssueCategory } from '../lib/issueCategories';
+import { addIssueViewpoint } from '../lib/issueViewpoints';
+import { createIssue, listIssues, logIssueEvent, type Issue } from '../lib/issues';
 import { dialogOpen } from '../lib/useEscapeKey';
 import { supabase } from '../lib/supabase';
 import { COLOR_MODES, paintFor, type ColorMode } from '../viewer2/colorModes';
@@ -24,7 +28,7 @@ import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
  * 3D 시험(신엔진) — 결정 D41. 통합모델(3D)과 같은 모델(가벼운 타일의 원본 단계 + 같은 지형)을 새 그리기 엔진
  * (WebGPU · 덩어리 단계 · 화면 크기 기준 1px)으로 띄워 내장 그래픽 PC 에서 나란히 비교한다.
  * 기존 통합모델(3D)과 엔진·상태·화면 데이터가 따로다(src/lab/*, /api/lab-model, R2 <model>/lab-clusters/). 메뉴(모델 트리·속성·시점·
- * 측정·단면·마크업·영역 줌·층 필터·미니맵·색 구분)는 기존 화면의 창을 그대로 쓰고, 상태는 이 화면 안에만 둔다. 관측점은 같은 모델이라
+ * 측정·단면·마크업·영역 줌·분해·층 필터·미니맵·색 구분·이슈 핀)는 기존 화면의 창을 그대로 쓰고, 상태는 이 화면 안에만 둔다. 관측점은 같은 모델이라
  * 통합모델(3D)과 같은 목록을 쓴다(같은 시점을 두 메뉴에서 열어 비교) — 홈뷰(통합모델이 처음 여는 시점)는 여기서 바꾸지 않는다.
  */
 type Phase = 'starting' | 'loading' | 'ready' | 'nogpu' | 'error';
@@ -54,6 +58,9 @@ function choose(prev: readonly number[], id: number | null, additive: boolean): 
 
 export function LabModel() {
   const { projectId = '' } = useParams();
+  const [params] = useSearchParams();
+  // 협업·이슈 「위치 보기」 링크(?focusGlobalId=)도 기존 화면처럼
+  const focusGlobalId = params.get('focusGlobalId') ?? '';
   const { canEdit } = useProjectRole(projectId);
   const { profile } = useAuth();
   const authorName = profile?.full_name ?? profile?.username ?? null;
@@ -114,6 +121,8 @@ export function LabModel() {
   const [zoomRect, setZoomRect] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [minimap, setMinimap] = useState<{ boxes: Float32Array } | null>(null);
+  const [explode, setExplode] = useState<number | null>(null);
+  const explodeCentre = useRef<[number, number, number] | null>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const toolsRef = useRef<HTMLDetailsElement>(null);
 
@@ -281,6 +290,103 @@ export function LabModel() {
     const ids = await index.levelObjects(value);
     if (tree && ids.length) changeHidden(() => new Set(tree.hideAllBut(ids)));
   }, [index, tree, changeHidden]);
+
+  // 분해: 켤 때의 회전 중심에서 부재를 상자 중심 방향으로 벌린다(0~100 → 0~2배, 기존 화면과 같게).
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (explode === null) { engine.setExplode(null, null, 0); explodeCentre.current = null; return; }
+    const loading = loadBoxes();
+    if (!loading) return;
+    if (!explodeCentre.current) { const t = engine.viewFocus().point; explodeCentre.current = [t.x, t.y, t.z]; }
+    const centre = explodeCentre.current;
+    void loading.then((boxes) => engine.setExplode(boxes, centre, explode / 50)).catch(() => {});
+  }, [explode, loadBoxes]);
+
+  // ── 이슈(통합모델(3D)과 같은 이슈 데이터): 핀·선택 객체에 이슈 만들기·위치 보기·뷰포인트 ──
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [issueCats, setIssueCats] = useState<IssueCategory[]>([]);
+  const [anchors, setAnchors] = useState<ReadonlyMap<string, number>>(new Map());
+  const [pinBoxes, setPinBoxes] = useState<Float32Array | null>(null);
+  const [pinsOn, setPinsOn] = useState(true);
+  const [popIssue, setPopIssue] = useState<Issue | null>(null);
+  const [issueFormOpen, setIssueFormOpen] = useState(false);
+  const reloadIssues = useCallback(() => { listIssues(projectId).then(setIssues).catch(() => {}); }, [projectId]);
+  useEffect(() => {
+    if (!projectId) return;
+    reloadIssues();
+    listIssueCategories(projectId).then(setIssueCats).catch(() => setIssueCats([]));
+  }, [projectId, reloadIssues]);
+  const settled = !!stats && stats.settledMs !== null;
+  const wantedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const it of issues) { if (it.global_id) ids.add(it.global_id); if (it.global_id_b) ids.add(it.global_id_b); }
+    if (focusGlobalId) ids.add(focusGlobalId);
+    return [...ids].sort();
+  }, [issues, focusGlobalId]);
+  const { findExternal } = index;
+  useEffect(() => {
+    if (!tree || !settled) return;
+    const missing = wantedIds.filter((x) => !anchors.has(x));
+    if (!missing.length) return;
+    let cancelled = false;
+    void findExternal(missing, (id) => !tree.isExcluded(id)).then((found) => {
+      if (cancelled || !found.size) return;
+      setAnchors((prev) => { const next = new Map(prev); for (const [x, id] of found) next.set(x, id); return next; });
+    }).catch(() => {});
+    void loadBoxes()?.then((b) => { if (!cancelled) setPinBoxes(b); }).catch(() => {});
+    return () => { cancelled = true; };
+    // anchors 는 여기서 늘기만 한다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree, settled, wantedIds, findExternal, loadBoxes]);
+  /** 위치 보기: 그 이슈의 객체(간섭 이슈면 둘)를 선택해 화면에. */
+  const focusIssue = useCallback((issue: Issue) => {
+    const ids = [issue.global_id, issue.global_id_b].map((x) => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
+    if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
+    setSelection(ids); setRevealDb(ids[ids.length - 1]);
+    void zoomTo(ids);
+  }, [anchors, zoomTo]);
+  const focusedLink = useRef('');
+  useEffect(() => {
+    if (!focusGlobalId || focusedLink.current === focusGlobalId) return;
+    const id = anchors.get(focusGlobalId);
+    if (id === undefined) return;
+    focusedLink.current = focusGlobalId;
+    setSelection([id]); setRevealDb(id);
+    void zoomTo([id]);
+  }, [focusGlobalId, anchors, zoomTo]);
+  /** 지금 화면(카메라 + 그림)을 이슈 뷰포인트로 — 통합모델(3D)에서도 같은 자리로 열린다(장면 좌표). */
+  const saveViewFor = useCallback(async (issueId: string, title: string | null): Promise<boolean> => {
+    if (!host) return false;
+    try {
+      const blob = await host.snapshot(640);
+      const snapshot = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+      const cameraState: MirViewState = { engine: 'mir', ...host.getView() };
+      await addIssueViewpoint({ issueId, projectId, title, cameraState, snapshot, authorName });
+      await logIssueEvent(issueId, projectId, 'viewpoint_add', title, authorName);
+      return true;
+    } catch { return false; }
+  }, [host, projectId, authorName]);
+  const submitIssue = useCallback(async (form: { title: string; category_id: string; type: Issue['type'] }) => {
+    const dbId = selection.length === 1 ? selection[0] : null;
+    if (dbId === null) return;
+    try {
+      const ext = await index.externalOf(dbId);
+      if (!ext) { setStatus('이 객체의 고유 ID(GlobalId)를 찾지 못해 이슈를 묶을 수 없습니다.'); setIssueFormOpen(false); return; }
+      const issueId = await createIssue(projectId, { title: form.title, type: form.type, category_id: form.category_id || null, priority: 'normal', global_id: ext }, authorName);
+      setAnchors((prev) => new Map(prev).set(ext, dbId));
+      void loadBoxes()?.then(setPinBoxes).catch(() => {});
+      const saved = await saveViewFor(issueId, form.title);
+      reloadIssues();
+      setIssueFormOpen(false);
+      setStatus(saved ? `이슈를 만들었습니다: ${form.title} (현재 뷰 저장)` : `이슈를 만들었습니다: ${form.title}`);
+    } catch (e) { setStatus(`이슈 생성 실패: ${errMessage(e)}`); }
+  }, [selection, index, projectId, authorName, loadBoxes, saveViewFor, reloadIssues]);
 
   /** 클릭으로 점을 찍는 도구(측정·영역 줌)는 한 번에 하나. 단면은 상태라 어느 도구와도 함께 쓴다. */
   const takeClicks = (who: 'measure' | 'zoom') => {
@@ -540,6 +646,12 @@ export function LabModel() {
             </details>
             <button className={`btn btn--sm${treeOpen ? ' btn--primary' : ''}`} disabled={!tree} onClick={() => setTreeOpen((o) => !o)}>모델 트리</button>
             <button className={`btn btn--sm${propsOpen ? ' btn--primary' : ''}`} disabled={!tree} onClick={() => setPropsOpen((o) => !o)}>속성</button>
+            <button className={`btn btn--sm${pinsOn ? ' btn--primary' : ''}`} aria-pressed={pinsOn} disabled={!tree} onClick={() => setPinsOn((v) => !v)}
+              title="이슈 핀 표시/숨김 (객체에 묶인 이슈 — 빨강 미해결·초록 해결, 통합모델(3D)과 같은 이슈)">이슈 핀</button>
+            {canEdit && (
+              <button className="btn btn--sm" disabled={!tree || selection.length !== 1} onClick={() => setIssueFormOpen(true)}
+                title={selection.length === 1 ? '선택한 객체 위치에 이슈 만들기 (지금 화면이 뷰포인트로 저장됨)' : '객체 하나를 선택하면 그 위치에 이슈를 만들 수 있습니다'}>＋ 이슈</button>
+            )}
             <button className={`btn btn--sm${vpOpen ? ' btn--primary' : ''}`} aria-pressed={vpOpen} disabled={!host} onClick={() => setVpOpen((v) => !v)}
               title="관측점(이름 붙인 시점) 저장·이동 — 통합모델(3D)과 같은 목록">시점</button>
             <button className={`btn btn--sm${measuring ? ' btn--primary' : ''}`} aria-pressed={measuring} disabled={!ready}
@@ -550,10 +662,12 @@ export function LabModel() {
               title="단면: 평면이나 상자로 잘라 안쪽 보기 — 손잡이로 이동·회전·크기 조절">단면</button>
             <button className="btn btn--sm" disabled={!ready} onClick={() => void openMarkup()} title="마크업: 지금 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
             <details className="threed-test2__settings" ref={toolsRef}>
-              <summary className="btn btn--sm" title="영역 줌·층 필터·미니맵">도구</summary>
+              <summary className="btn btn--sm" title="영역 줌·분해·층 필터·미니맵">도구</summary>
               <div className="threed-test2__settings-pop">
                 <button type="button" className={`btn btn--sm${zoomBox ? ' btn--primary' : ''}`} disabled={!ready}
                   onClick={() => { if (!zoomBox) takeClicks('zoom'); setZoomBox((v) => !v); closeTools(); }} title="끌어서 그린 사각형 부분으로 확대">영역 줌</button>
+                <button type="button" className={`btn btn--sm${explode !== null ? ' btn--primary' : ''}`} disabled={!ready}
+                  onClick={() => { setExplode((v) => (v === null ? 30 : null)); closeTools(); }} title="지금 회전 중심에서 객체를 벌려 보기">분해</button>
                 <button type="button" className={`btn btn--sm${levelsOpen ? ' btn--primary' : ''}`} disabled={!tree}
                   onClick={() => { setLevelsOpen((v) => !v); closeTools(); }} title="층(레벨) 속성별로 그 층만 보기">층 필터</button>
                 <button type="button" className={`btn btn--sm${minimap ? ' btn--primary' : ''}`} disabled={!ready}
@@ -611,6 +725,19 @@ export function LabModel() {
           {host && (measures.length > 0 || measurePts.length > 0 || (measuring && measureHover)) && (
             <MirMeasureLayer viewer={host} measures={measures} pending={measurePts.map((x) => x.p)} kind={measureKind} hover={measuring ? measureHover : null} />
           )}
+          {(() => {
+            const popup = popIssue && (
+              <MirIssuePopup issue={popIssue} projectId={projectId} canEdit={canEdit} onClose={() => setPopIssue(null)} onFocus={focusIssue}
+                onSaveView={(it) => void saveViewFor(it.id, it.title).then((ok) => setStatus(ok ? '현재 뷰를 이슈 뷰포인트로 저장했습니다.' : '뷰포인트를 저장하지 못했습니다.'))} />
+            );
+            // 핀이 보이면 요약 창은 그 핀 옆에, 아니면 아래쪽 가운데.
+            if (pinsOn && pinBoxes && anchors.size > 0 && host) {
+              return <MirIssuePins viewer={host} issues={issues} anchors={anchors} boxes={pinBoxes} onPinClick={setPopIssue}
+                openId={popIssue?.id ?? null} popup={popup} />;
+            }
+            return popup;
+          })()}
+          {issueFormOpen && <MirIssueForm categories={issueCats} onSubmit={submitIssue} onClose={() => setIssueFormOpen(false)} />}
           {host && vpOpen && (
             <MirViewpointPanel viewer={host} projectId={projectId} scope="model" canEdit={canEdit} canSetHome={false} authorName={authorName}
               onClose={() => setVpOpen(false)} onStatus={setStatus} />
@@ -654,6 +781,14 @@ export function LabModel() {
                 {measureKind === 'area' && measurePts.length >= 3 && <button type="button" className="btn btn--sm btn--primary" onClick={closeArea}>닫기</button>}
                 {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>모두 지우기</button>}
                 <button type="button" className="btn btn--sm" onClick={() => { setMeasuring(false); setMeasurePts([]); setMeasureHover(null); }}>끝내기</button>
+              </div>
+            )}
+            {explode !== null && (
+              <div className="threed-test2__selbar" role="toolbar" aria-label="분해">
+                <strong>분해</strong>
+                <input type="range" min={0} max={100} value={explode} aria-label="분해 정도" onChange={(e) => setExplode(Number(e.target.value))} />
+                <span className="muted">{explode}%</span>
+                <button type="button" className="btn btn--sm" onClick={() => setExplode(null)}>끄기</button>
               </div>
             )}
             {section && (

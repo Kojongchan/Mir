@@ -145,6 +145,7 @@ export class LabEngine {
   private compositePipe!: GPURenderPipeline;
   private cullGroup!: GPUBindGroup;
   private drawGroups!: [GPUBindGroup, GPUBindGroup];
+  private makeDrawGroups: () => void = () => {};
   private compositeLayout!: GPUBindGroupLayout;
   /** 누른 곳의 깊이 읽기(회전 중심 = 누른 곳, 기존 화면과 같은 느낌). */
   private probePipe!: GPUComputePipeline;
@@ -162,6 +163,9 @@ export class LabEngine {
   /** 색 구분(부재별 rgba, a = 255 칠함) — 상태(숨김·선택·강조) 아래에 깔린다. */
   private paint: Uint8Array | null = null;
   private objWords = new Uint32Array(1 << 20);
+  /** 분해: 부재 상자 중심(GPU · CPU — 측정 스냅도 벌어진 자리로) · 중심 · 배율. */
+  private centreBuf!: GPUBuffer;
+  private explode: { centres: Float32Array; at: [number, number, number]; factor: number } | null = null;
   private viewListeners = new Set<() => void>();
   private frameListeners = new Set<() => void>();
   /** 화면 저장 요청: 다음 그림을 따로 받아 둔다(rgba). */
@@ -251,7 +255,7 @@ export class LabEngine {
     const drawLayout = d.createBindGroupLayout({ entries: [
       // 0(그림 공통 값)은 조각 단계도 읽는다(단면 버림).
       B(0, V | GPUShaderStage.FRAGMENT, 'uniform'), B(1, V, 'read-only-storage'), B(2, V, 'read-only-storage'), B(3, V, 'read-only-storage'),
-      B(4, V, 'read-only-storage'), B(5, V, 'read-only-storage'), B(6, V, 'read-only-storage'),
+      B(4, V, 'read-only-storage'), B(5, V, 'read-only-storage'), B(6, V, 'read-only-storage'), B(7, V, 'read-only-storage'),
     ] });
     this.compositeLayout = d.createBindGroupLayout({ entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
@@ -341,6 +345,7 @@ export class LabEngine {
     this.argsBuf = d.createBuffer({ size: 64, usage: S | C | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC });
     this.argsRead = d.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | C });
     this.objectBuf = d.createBuffer({ size: 4 * 1_048_576, usage: S | C });
+    this.centreBuf = d.createBuffer({ size: 16, usage: S | C });
     // 빈 칸 표시(모든 단어 0xFF)
     const blank = new Uint32Array(Math.min(slotCap * CLUSTER_WORDS, 4_194_304)).fill(0xffffffff);
     for (let at = 0; at < slotCap * CLUSTER_WORDS; at += blank.length) {
@@ -356,14 +361,18 @@ export class LabEngine {
       { binding: 2, resource: { buffer: this.residentBuf } }, { binding: 3, resource: { buffer: this.visibleBuf } },
       { binding: 4, resource: { buffer: this.argsBuf } },
     ] });
-    const drawGroup = (offset: number) => d.createBindGroup({ layout: drawLayout, entries: [
-      { binding: 0, resource: { buffer: this.frameBuf } }, { binding: 1, resource: { buffer: this.clusterBuf } },
-      { binding: 2, resource: { buffer: this.vertexBuf } }, { binding: 3, resource: { buffer: this.triangleBuf } },
-      { binding: 4, resource: { buffer: this.tileBuf } },
-      { binding: 5, resource: { buffer: this.visibleBuf, offset: offset * 4, size: slotCap * 4 } },
-      { binding: 6, resource: { buffer: this.objectBuf } },
-    ] });
-    this.drawGroups = [drawGroup(0), drawGroup(slotCap)];
+    this.makeDrawGroups = () => {
+      const drawGroup = (offset: number) => d.createBindGroup({ layout: drawLayout, entries: [
+        { binding: 0, resource: { buffer: this.frameBuf } }, { binding: 1, resource: { buffer: this.clusterBuf } },
+        { binding: 2, resource: { buffer: this.vertexBuf } }, { binding: 3, resource: { buffer: this.triangleBuf } },
+        { binding: 4, resource: { buffer: this.tileBuf } },
+        { binding: 5, resource: { buffer: this.visibleBuf, offset: offset * 4, size: slotCap * 4 } },
+        { binding: 6, resource: { buffer: this.objectBuf } },
+        { binding: 7, resource: { buffer: this.centreBuf } },
+      ] });
+      this.drawGroups = [drawGroup(0), drawGroup(slotCap)];
+    };
+    this.makeDrawGroups();
     // 작업자
     const n = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
     for (let i = 0; i < n; i++) {
@@ -697,6 +706,7 @@ export class LabEngine {
     // 단면: 카메라 기준으로 옮긴 평면(배정밀도로 계산해 float32 로)
     this.clip.forEach((c, i) => fv.set([c.n[0], c.n[1], c.n[2], c.d + c.n[0] * cam.position.x + c.n[1] * cam.position.y + c.n[2] * cam.position.z], 48 + i * 4));
     uv[72] = this.clip.length;
+    if (this.explode) fv.set([...this.explode.at, this.explode.factor], 76);
     d.queue.writeBuffer(this.frameBuf, 0, buf);
     d.queue.writeBuffer(this.flagsBuf, 0, new Uint32Array([this.outlines ? 0 : 1, 0, 0, 0]));
     // 타일 → 카메라 기준 이동(배정밀도로 빼서 float32 로)
@@ -1039,6 +1049,28 @@ export class LabEngine {
 
   setOutlines(on: boolean): void { this.outlines = on; this.dirty = true; }
 
+  /**
+   * 분해(기존 화면과 같은 규칙): 부재를 `at`(타일셋 좌표)에서 상자 중심 방향으로 (중심 − at) × factor 만큼 벌린다. boxes = objects.bin
+   * (부재마다 [최소 xyz, 최대 xyz]). null 이면 끔.
+   */
+  setExplode(boxes: Float32Array | null, at: [number, number, number] | null, factor: number): void {
+    if (!boxes || !at || !(factor > 0)) { if (this.explode) { this.explode = null; this.dirty = true; } return; }
+    if (this.explode?.centres.length !== (boxes.length / 6) * 4) {
+      const n = Math.floor(boxes.length / 6), c = new Float32Array(n * 4);
+      for (let id = 0; id < n; id++) {
+        const o = id * 6;
+        if (Number.isNaN(boxes[o])) continue;
+        c[id * 4] = (boxes[o] + boxes[o + 3]) / 2; c[id * 4 + 1] = (boxes[o + 1] + boxes[o + 4]) / 2; c[id * 4 + 2] = (boxes[o + 2] + boxes[o + 5]) / 2; c[id * 4 + 3] = 1;
+      }
+      this.centreBuf.destroy();
+      this.centreBuf = this.device.createBuffer({ size: Math.max(16, c.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(this.centreBuf, 0, c);
+      this.makeDrawGroups();
+      this.explode = { centres: c, at, factor };
+    } else this.explode = { centres: this.explode.centres, at, factor };
+    this.dirty = true;
+  }
+
   /** 저장용 시점: 눈과 시선 축 위의 목표(초점 이동이 있어도 같은 화면으로 돌아오게). */
   viewNow(): { eye: Vector3; target: Vector3 } {
     this.controls.update(0);
@@ -1193,12 +1225,18 @@ export class LabEngine {
           // glTF 노드 (X, Y, Z) = t + s·q → 타일셋 (X, −Z, Y)
           out[0] = tx + sx * x; out[1] = -(tz + sz * z); out[2] = ty + sy * y;
         };
+        const ex = this.explode;
         for (let q = 0; q < p.tc; q++) {
           const packed = all[p.tOff / 4 + q];
           const i0 = packed & 0xff, i1 = (packed >>> 8) & 0xff, i2 = (packed >>> 16) & 0xff;
           if (i0 >= p.vc || i1 >= p.vc || i2 >= p.vc) continue;
           put(A, i0); put(B, i1); put(C, i2);
-          visit(A, B, C, all[v0 + i0 * 5 + 3]);
+          const id = all[v0 + i0 * 5 + 3];
+          if (ex && id * 4 + 3 < ex.centres.length && ex.centres[id * 4 + 3] > 0) {
+            // 분해 중이면 그려진 자리(벌어진 자리)로
+            for (let a = 0; a < 3; a++) { const dd = (ex.centres[id * 4 + a] - ex.at[a]) * ex.factor; A[a] += dd; B[a] += dd; C[a] += dd; }
+          }
+          visit(A, B, C, id);
         }
       }
     } catch { /* 장치가 바쁘거나 끊김 — 스냅 없이 */ } finally { buf.destroy(); }
@@ -1306,7 +1344,7 @@ export class LabEngine {
     this.offTex?.destroy();
     for (const b of [this.probeBuf, this.probeOut, this.probeRead, this.flagsBuf]) b?.destroy();
     this.viewListeners.clear(); this.frameListeners.clear();
-    for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf]) b?.destroy();
+    for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf, this.centreBuf]) b?.destroy();
     this.device?.destroy();
   }
 }
