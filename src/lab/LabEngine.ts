@@ -141,6 +141,8 @@ export class LabEngine {
   private blockedPri = 0;
   private cullPipe!: GPUComputePipeline;
   private opaquePipe!: GPURenderPipeline;
+  /** 투명 부재: 뒷면 먼저, 앞면 나중(기존 화면 three 의 양면 투명과 같은 순서) — 한 번에 섞으면 안쪽 면이 위에 덮여 비어 보였다. */
+  private glassBackPipe!: GPURenderPipeline;
   private glassPipe!: GPURenderPipeline;
   private compositePipe!: GPURenderPipeline;
   private cullGroup!: GPUBindGroup;
@@ -268,7 +270,7 @@ export class LabEngine {
       compute: { module: d.createShaderModule({ code: CULL_WGSL }), entryPoint: 'cull' },
     });
     const drawModule = d.createShaderModule({ code: DRAW_WGSL });
-    const drawPipe = (glass: boolean) => d.createRenderPipeline({
+    const drawPipe = (glass: boolean, cullMode: GPUCullMode = 'none') => d.createRenderPipeline({
       layout: d.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
       vertex: { module: drawModule, entryPoint: 'vs' },
       fragment: {
@@ -278,12 +280,13 @@ export class LabEngine {
           { format: 'rgba8unorm' },
         ],
       },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: !glass, depthCompare: 'greater' },
       multisample: { count: SAMPLES },
     });
     this.opaquePipe = drawPipe(false);
-    this.glassPipe = drawPipe(true);
+    this.glassBackPipe = drawPipe(true, 'front');
+    this.glassPipe = drawPipe(true, 'back');
     const comp = d.createShaderModule({ code: COMPOSITE_WGSL });
     this.compositePipe = d.createRenderPipeline({
       layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeLayout] }),
@@ -740,8 +743,10 @@ export class LabEngine {
     rp.drawIndirect(this.argsBuf, 0);
     // 지형은 불투명 구조물 뒤에(구조물에 가린 화소는 깊이로 먼저 걸러진다).
     this.terrain?.draw(rp, cam.position, planes, pxPerUnit, this.tau, near, () => { this.dirty = true; });
-    rp.setPipeline(this.glassPipe);
     rp.setBindGroup(0, this.drawGroups[1]);
+    rp.setPipeline(this.glassBackPipe);
+    rp.drawIndirect(this.argsBuf, 16);
+    rp.setPipeline(this.glassPipe);
     rp.drawIndirect(this.argsBuf, 16);
     rp.end();
     const target = this.offTex ? this.offTex.createView() : this.context.getCurrentTexture().createView();
