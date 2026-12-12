@@ -241,7 +241,9 @@ function processWindow(own, halo, level, tiles, cfg, final, eligible = null) {
     for (let i = 0; i < NK; i++) if (owner[i] >= 0) { if (i >= NL) { stats.cpUsed = (stats.cpUsed ?? 0) + 1; if (shared[i]) stats.cpLocked = (stats.cpLocked ?? 0) + 1; } else { stats.npUsed = (stats.npUsed ?? 0) + 1; if (shared[i]) stats.npLocked = (stats.npLocked ?? 0) + 1; } }
     // 단순화 위상(LAB_TOPO): 부재 이음 점은 두 부재 꼭짓점을 한 꼭짓점으로 → 이음이 안쪽 변처럼 자유롭게 줄고(봉합선·복잡 꼭짓점으로 굳지 않음)
     // 두 부재가 같은 점을 쓰므로 틈이 없다. 결과 삼각형은 자기 부재 꼭짓점으로 되돌린다.
-    const topo = process.env.LAB_TOPO !== '0';
+    // 기본 끔: 한 꼭짓점으로 합치면 단순화가 두 부재 경계를 넘나들어 결과 삼각형의 부재가 띠 모양으로 섞였다(사면 1276·1281번
+    // 줄무늬 — 선택·숨기기가 엉뚱한 띠까지). 봉합선(두 부재 꼭짓점을 따로, 이음을 따라서만 함께 줄임)이 부재 경계를 지킨다.
+    const topo = process.env.LAB_TOPO === '1';
     const topoOf = new Int32Array(NV), topoRep = [], atCanon = new Map(), tplOf = new Map(), idsAt = new Map();
     const isCoupledT0 = (t) => joined[topoRep[t]] === 1;
     let topoPos = null, topoLock = null;
