@@ -746,6 +746,8 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   if (!inDir || !outDir) { console.error('usage: --in <dir> --out <dir>'); process.exit(2); }
   const started = Date.now();
   const sec = () => Math.round((Date.now() - started) / 1000);
+  // 메모리(프로세스 전체 — 작업자 스레드 포함). GitHub 빌드 컴퓨터(16 GB)가 메모리 부족으로 끊긴 적이 있어 단계마다 남긴다.
+  const mem = () => { const m = process.memoryUsage(); return `메모리 ${(m.rss / 1e9).toFixed(1)} GB(주 힙 ${(m.heapUsed / 1e9).toFixed(1)})`; };
   const cfg = DEFAULT_CONFIG;
   const tileset = JSON.parse(fs.readFileSync(path.join(inDir, 'tileset.json'), 'utf8'));
   const uris = structureLeaves(tileset);
@@ -808,7 +810,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
       else { e[0] += v[0]; for (let a = 0; a < 3; a++) { e[1 + a] = Math.min(e[1 + a], v[1 + a]); e[4 + a] = Math.max(e[4 + a], v[4 + a]); } }
     }
   });
-  console.log(`세기 끝 · 4 m 칸 ${fine.size.toLocaleString()} · ${sec()} s`);
+  console.log(`세기 끝 · 4 m 칸 ${fine.size.toLocaleString()} · ${mem()} · ${sec()} s`);
   // 2) 잎(0단계 창): 칸마다 수 → 위에서부터 LEAF 넘는 칸만 나눔
   const levelCount = Array.from({ length: D + 1 }, () => new Map());
   for (const [key] of fine) {
@@ -839,7 +841,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   await runPool({ phase: 'split', frame, leafKeys: [...leafMap], ext, tiles }, listQueue(uris.map((uri, k) => ({ kind: 'split', k, uri }))), (m) => {
     for (const [leaf, off, len] of m.index) chunkIndex[leaf].push({ file: m.k, off, len });
   });
-  console.log(`나누기 끝 · ${sec()} s`);
+  console.log(`나누기 끝 · ${mem()} · ${sec()} s`);
 
   // 4) 단계들. 0단계: 잎마다(같은 점·원본 덩어리·한 단계). 그 뒤: 창(엇갈림)마다 한 단계.
   const groupsMeta = []; // { level, file, off, len, s, n, v, t, refs, gid }
@@ -855,7 +857,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
   let original = 0, collapsed = 0, tjSplits = 0;
   await runPool({ phase: 'dag', tiles, cfg }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; tjSplits += m.tjSplits; });
-  console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · T자 나눈 변 ${tjSplits} · ${sec()} s`);
+  console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · T자 나눈 변 ${tjSplits} · ${mem()} · ${sec()} s`);
   // 모델 정육면체(모턴용)
   const cube = { o: frame.o, s: Math.max(span, 1) };
   let level = 0;
@@ -889,7 +891,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const vol = Math.max(1, hi3[0] - lo3[0]) * Math.max(1, hi3[1] - lo3[1]) * Math.max(1, hi3[2] - lo3[2]);
     const G = Math.max(1, Math.cbrt(vol / Math.max(1, list.length)) * 2);
     const grid = new Map(), big = [];
-    const gk = (a, b, d) => `${a},${b},${d}`;
+    const gk = (a, b, d) => ((a + 32768) * 65536 + (b + 32768)) * 65536 + (d + 32768); // 칸 번호 ±32768 안(좌표/칸 — 모델 수십 km 까지)
     list.forEach((c, i) => {
       if (c.m[3] > G) { big.push(i); return; }
       const k = gk(Math.floor(c.m[0] / G), Math.floor(c.m[1] / G), Math.floor(c.m[2] / G)), l = grid.get(k);
@@ -914,7 +916,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const before = { ...stat };
     await runPool({ phase: 'dag', tiles, cfg }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
-    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${sec()} s`);
+    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
     fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true });
     if (final || !current.length) break;
     level++;

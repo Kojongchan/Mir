@@ -130,8 +130,12 @@ if (dag) {
   const win = Number(arg('window', '') || request.window || 8192);
   if (Number.isFinite(win) && win >= 512) buildArgs.push('--window', String(Math.round(win)));
   // 주 스레드는 전체 덩어리 요약을 들고 있어 큰 힙, 작업자는 2 GB(작게 두어야 자주 비운다 — 4 GB 에선 16 GB 기계가 메모리 부족)
-  buildArgs.unshift('--max-old-space-size=6144');
+  // GitHub 빌드 컴퓨터(4코어·16 GB)에서 주 6 GB + 작업자 4 × 2 GB 로 메모리가 바닥나 빌드 컴퓨터 연결이 끊겼다(12-11) →
+  // 주 4 GB + 작업자 3 × 2 GB(최대 약 10 GB).
+  buildArgs.unshift('--max-old-space-size=4096');
   process.env.LAB_WORKER_MB = process.env.LAB_WORKER_MB || '2048';
+  const j = buildArgs.indexOf('--jobs');
+  if (j > 0 && Number(buildArgs[j + 1]) > 3) buildArgs[j + 1] = '3';
 }
 console.log(`빌더: ${dag ? 'v3 전역 단계 그래프(dag.mjs)' : blocks ? 'v2 공간 블록(blocks.mjs)' : 'v1 타일마다(build.mjs)'}`);
 const r = spawnSync(process.execPath, buildArgs, { stdio: 'inherit' });
