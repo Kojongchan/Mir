@@ -9796,11 +9796,6 @@ textarea.input {
 .board-form__body textarea { width: 100%; resize: vertical; font: inherit; }
 .board-form__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-/* 하도급: 지급 이력·계약서 */
-.sub-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-.sub-detail__pay { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.sub-detail__pay input { min-width: 0; flex: 1 1 110px; }
-
 /* 4D/5D 물량 탭(모델 물량) */
 .sim-qty { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
 .sim-qty__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

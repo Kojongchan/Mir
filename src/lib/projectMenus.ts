@@ -35,7 +35,6 @@ export const PROJECT_MENUS: readonly ProjectMenu[] = [
   { key: 'logs', path: 'logs', label: '공사일보', short: '일보', icon: 'daily-report' },
   { key: 'issues', path: 'issues', label: '협업 · 이슈', short: '이슈', icon: 'issue' },
   { key: 'billing', path: 'billing', label: '기성내역', short: '기성', icon: 'billing' },
-  { key: 'subcontracts', path: 'subcontracts', label: '하도급내역', short: '하도급', icon: 'subcontract' },
   { key: 'board', path: 'board', label: '게시판', short: '게시판', icon: 'board' },
   { key: 'docs', path: 'docs', label: '자료 관리', short: '자료', icon: 'files' },
   { key: 'members', path: 'members', label: '구성원·권한', short: '구성원', icon: 'members', manageOnly: true },
@@ -78,7 +77,7 @@ export function firstMenuPath(enabled: EnabledMenus, canManage: boolean): string
 // 모바일 하단 탭: 지금까지의 5개(사업개요·공정·3D·일보·이슈)를 먼저, 꺼진 자리는 다음 순서로 채운다.
 const BOTTOM_ORDER = [
   'dashboard', 'schedule', 'model', 'logs', 'issues',
-  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'subcontracts', 'members',
+  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'members',
 ];
 
 export function bottomTabs(enabled: EnabledMenus, canManage: boolean, max = 5): ProjectMenu[] {

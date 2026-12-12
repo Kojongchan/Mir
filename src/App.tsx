@@ -20,7 +20,6 @@ const Schedule = lazy(() => named(import('./pages/Schedule'), 'Schedule'));
 const DailyLogs = lazy(() => named(import('./pages/DailyLogs'), 'DailyLogs'));
 const Issues = lazy(() => named(import('./pages/Issues'), 'Issues'));
 const Billing = lazy(() => named(import('./pages/Billing'), 'Billing'));
-const Subcontracts = lazy(() => named(import('./pages/Subcontracts'), 'Subcontracts'));
 const Board = lazy(() => named(import('./pages/Board'), 'Board'));
 const ProjectMembers = lazy(() => named(import('./pages/ProjectMembers'), 'ProjectMembers'));
 const DocumentManager = lazy(() => named(import('./pages/DocumentManager'), 'DocumentManager'));
@@ -96,7 +95,6 @@ export default function App() {
             <Route path="logs" element={<DailyLogs />} />
             <Route path="issues" element={<Issues />} />
             <Route path="billing" element={<Billing />} />
-            <Route path="subcontracts" element={<Subcontracts />} />
             <Route path="board" element={<Board />} />
             {/* Modules with their own sub-tree — rendered inside the shell so the
                 left module rail stays put and only the right side changes. */}
