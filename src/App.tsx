@@ -109,6 +109,8 @@ export default function App() {
             <Route path="model" element={<ModelRoute key="model" />} />
             {/* 예전 공정관리(4D) 주소 → 공정·공사비(4D/5D)(D40). */}
             <Route path="viewer" element={<Navigate to="../4d5d" replace />} />
+            {/* 예전 하도급내역 주소(D42 로 메뉴·기능 삭제) → 사업개요. */}
+            <Route path="subcontracts" element={<Navigate to=".." replace />} />
             {/* 간섭검토 = APS(ACC) 모델 위 간섭(S49). */}
             {/* 간섭검토: 현장별 뷰어(0043) — 자체 엔진(간섭 모델 acc_clash), 'aps' 현장·타일 없는 모델은 기존 뷰어. */}
             <Route path="clash" element={<ModelRoute key="clash" purpose="clash" />} />
