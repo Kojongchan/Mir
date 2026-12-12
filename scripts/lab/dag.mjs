@@ -742,6 +742,8 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const inDir = arg('in'), outDir = arg('out'), jobs = Number(arg('jobs', Math.max(1, os.cpus().length)));
   const work = path.resolve(arg('work', path.join(os.tmpdir(), 'mir-lab-dag')));
   const LEAF = Number(arg('leaf', 100000)), WIN = Number(arg('window', 2048));
+  // 다시 돌리기(--resume): 원본 덩어리 준비까지 끝낸 작업 폴더(prep.v8)가 있으면 세기·나누기·준비를 건너뛴다(전체 모델 준비 약 40분).
+  const resume = process.argv.includes('--resume') && fs.existsSync(path.join(work, 'prep.v8'));
   const region = arg('region') ? arg('region').split(',').map(Number) : null;
   if (!inDir || !outDir) { console.error('usage: --in <dir> --out <dir>'); process.exit(2); }
   const started = Date.now();
@@ -751,7 +753,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const cfg = DEFAULT_CONFIG;
   const tileset = JSON.parse(fs.readFileSync(path.join(inDir, 'tileset.json'), 'utf8'));
   const uris = structureLeaves(tileset);
-  fs.rmSync(work, { recursive: true, force: true });
+  if (!resume) fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(path.join(work, 'chunks'), { recursive: true });
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
@@ -799,9 +801,24 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   });
   const listQueue = (tasks) => { let i = 0; return { next: () => (i < tasks.length ? tasks[i++] : null), done: () => i >= tasks.length }; };
 
+  // 단계 그래프 기록(주 스레드): 묶음 요약·번호, 지금 단계 덩어리 요약
+  const groupsMeta = []; // { level, file, off, len, s, n, v, t, refs, gid }
+  const groupId = new Map(); // `${level},${win},${g}` → gid
+  let current = []; // 지금 단계 덩어리 요약: { file, off, len, m: [cx, cy, cz, r, e, tris, verts, cls] }
+  const collect = (level, win, res) => {
+    res.groups.forEach((g, gi) => { groupId.set(`${level},${win},${gi}`, groupsMeta.length); groupsMeta.push({ level, ...g }); });
+    for (const c of res.next) current.push(c);
+  };
+  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0 };
+  const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
+  let tiles = new Array(uris.length), original = 0, collapsed = 0, tjSplits = 0;
+  if (resume) {
+    const st = v8.deserialize(fs.readFileSync(path.join(work, 'prep.v8')));
+    ({ tiles, current, original, collapsed, tjSplits } = st);
+    console.log(`다시 돌리기: 원본 덩어리 ${current.length.toLocaleString()} · ${(original / 1e6).toFixed(2)}M 삼각형(세기·나누기·준비 건너뜀) · ${mem()}`);
+  } else {
   // 1) 세기
   const fine = new Map();
-  const tiles = new Array(uris.length);
   await runPool({ phase: 'count', frame }, listQueue(uris.map((uri, k) => ({ kind: 'count', k, uri }))), (m) => {
     tiles[m.k] = m.ts;
     for (let i = 0; i < m.keys.length; i++) {
@@ -843,21 +860,13 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   });
   console.log(`나누기 끝 · ${mem()} · ${sec()} s`);
 
-  // 4) 단계들. 0단계: 잎마다(같은 점·원본 덩어리·한 단계). 그 뒤: 창(엇갈림)마다 한 단계.
-  const groupsMeta = []; // { level, file, off, len, s, n, v, t, refs, gid }
-  const groupId = new Map(); // `${level},${win},${g}` → gid
-  let current = []; // 지금 단계 덩어리 요약: { file, off, len, m: [cx, cy, cz, r, e, tris, verts, cls] }
-  const collect = (level, win, res) => {
-    res.groups.forEach((g, gi) => { groupId.set(`${level},${win},${gi}`, groupsMeta.length); groupsMeta.push({ level, ...g }); });
-    for (const c of res.next) current.push(c);
-  };
-  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0 };
-  const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
+  // 4) 원본 덩어리(잎마다: 같은 점·T자 이음·덩어리 나누기)
   fs.mkdirSync(path.join(work, 'L0'), { recursive: true });
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
-  let original = 0, collapsed = 0, tjSplits = 0;
   await runPool({ phase: 'dag', tiles, cfg }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; tjSplits += m.tjSplits; });
   console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · T자 나눈 변 ${tjSplits} · ${mem()} · ${sec()} s`);
+  fs.writeFileSync(path.join(work, 'prep.v8'), v8.serialize({ tiles, current, original, collapsed, tjSplits }));
+  }
   // 모델 정육면체(모턴용)
   const cube = { o: frame.o, s: Math.max(span, 1) };
   let level = 0;
@@ -883,7 +892,9 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
       idx = order(shiftBy);
       windows = cut(idx);
     }
-    // 테두리: 다른 창 덩어리 중 이 창 상자에 닿는 것(공유 점을 찾으려고). 중심으로 격자에 넣고, 큰 덩어리는 따로.
+    // 테두리: 다른 창 덩어리 중 이 창의 어떤 덩어리와 실제로 겹치는 것(같은 점을 쓰는 두 덩어리는 구가 반드시 겹친다).
+    // 예전엔 「창 바깥 상자에 닿는 것 전부」였는데, 긴 노선에서 공간 순서 창은 띄엄띄엄 이어져 상자가 수 km → 테두리 수십만 개를
+    // 작업자가 다 읽어 전체 모델에서 메모리 13.8 GB(강제 종료, 12-12).
     const winOf = new Int32Array(list.length);
     windows.forEach((w, wi) => { for (const i of w) winOf[i] = wi; });
     const lo3 = [Infinity, Infinity, Infinity], hi3 = [-Infinity, -Infinity, -Infinity];
@@ -892,23 +903,27 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const G = Math.max(1, Math.cbrt(vol / Math.max(1, list.length)) * 2);
     const grid = new Map(), big = [];
     const gk = (a, b, d) => ((a + 32768) * 65536 + (b + 32768)) * 65536 + (d + 32768); // 칸 번호 ±32768 안(좌표/칸 — 모델 수십 km 까지)
-    list.forEach((c, i) => {
-      if (c.m[3] > G) { big.push(i); return; }
-      const k = gk(Math.floor(c.m[0] / G), Math.floor(c.m[1] / G), Math.floor(c.m[2] / G)), l = grid.get(k);
-      if (l) l.push(i); else grid.set(k, [i]);
-    });
-    const touches = (i, box) => { const [x, y, z, r] = list[i].m; return x + r >= box[0] && x - r <= box[3] && y + r >= box[1] && y - r <= box[4] && z + r >= box[2] && z - r <= box[5]; };
+    const cellsOf = (m, visit) => {
+      const a0 = Math.floor((m[0] - m[3]) / G), a1 = Math.floor((m[0] + m[3]) / G), b0 = Math.floor((m[1] - m[3]) / G), b1 = Math.floor((m[1] + m[3]) / G);
+      const d0 = Math.floor((m[2] - m[3]) / G), d1 = Math.floor((m[2] + m[3]) / G);
+      if ((a1 - a0 + 1) * (b1 - b0 + 1) * (d1 - d0 + 1) > 64) return false;
+      for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) for (let d = d0; d <= d1; d++) visit(gk(a, b, d));
+      return true;
+    };
+    list.forEach((c, i) => { if (!cellsOf(c.m, (k) => { const l = grid.get(k); if (l) l.push(i); else grid.set(k, [i]); })) big.push(i); });
+    const near = (A, B) => { const dx = A[0] - B[0], dy = A[1] - B[1], dz = A[2] - B[2], rr = A[3] + B[3]; return dx * dx + dy * dy + dz * dz <= rr * rr; };
+    let haloTotal = 0;
     const tasks = windows.map((w, wi) => {
-      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-      for (const i of w) { const [x, y, z, r] = list[i].m; box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.min(box[2], z - r); box[3] = Math.max(box[3], x + r); box[4] = Math.max(box[4], y + r); box[5] = Math.max(box[5], z + r); }
       const halo = new Set();
       if (!final) {
-        for (let a = Math.floor((box[0] - G) / G); a <= Math.floor((box[3] + G) / G); a++) for (let b = Math.floor((box[1] - G) / G); b <= Math.floor((box[4] + G) / G); b++) for (let d = Math.floor((box[2] - G) / G); d <= Math.floor((box[5] + G) / G); d++) {
-          const l = grid.get(gk(a, b, d));
-          if (l) for (const i of l) if (winOf[i] !== wi && touches(i, box)) halo.add(i);
+        for (const i of w) {
+          const A = list[i].m;
+          const ok = cellsOf(A, (k) => { const l = grid.get(k); if (l) for (const j of l) if (winOf[j] !== wi && !halo.has(j) && near(A, list[j].m)) halo.add(j); });
+          if (!ok) for (let j = 0; j < list.length; j++) if (winOf[j] !== wi && !halo.has(j) && near(A, list[j].m)) halo.add(j); // 아주 큰 덩어리(드묾)
         }
-        for (const i of big) if (winOf[i] !== wi && touches(i, box)) halo.add(i);
+        for (const j of big) if (winOf[j] !== wi && !halo.has(j)) for (const i of w) if (near(list[i].m, list[j].m)) { halo.add(j); break; }
       }
+      haloTotal += halo.size;
       const ref = (i) => ({ file: list[i].file, off: list[i].off, len: list[i].len });
       return { kind: 'level', level, win: wi, final, own: w.map(ref), halo: [...halo].map(ref), tri: w.reduce((a, i) => a + list[i].m[5], 0) };
     }).sort((a, b) => b.tri - a.tri);
@@ -916,8 +931,8 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const before = { ...stat };
     await runPool({ phase: 'dag', tiles, cfg }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
-    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
-    fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true });
+    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 테두리 덩어리 ${haloTotal} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
+    if (level > 0) fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true }); // L0(원본 덩어리)은 다시 돌리기용으로 끝까지 둔다
     if (final || !current.length) break;
     level++;
   }
