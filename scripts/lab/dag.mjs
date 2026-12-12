@@ -49,7 +49,7 @@ function keyPos(tiles, khi, klo, out, o) {
  * 창(덩어리 목록 own, 이웃 창 덩어리 halo)을 한 단계 처리.
  * 반환: groups(끝난 묶음: 단순화된 구 + 구성원 덩어리), next(다음 단계 덩어리: 단순화 결과 + 못 줄여 넘긴 것), stats.
  */
-function processWindow(own, halo, level, tiles, cfg, final) {
+function processWindow(own, halo, level, tiles, cfg, final, eligible = null) {
   const limit = cfg.baseError * 2 ** level;
   // 창 꼭짓점 공간(메모리 아끼게 형식 배열 + 정렬로): 같은 (같은 점 열쇠, 부재, 감싸는 부재, 색) = 한 꼭짓점.
   // 그리는 위치(타일·int16)는 열쇠에서 나오므로(prepLeaf) 열쇠가 같으면 위치도 같다.
@@ -160,6 +160,7 @@ function processWindow(own, halo, level, tiles, cfg, final) {
     for (const [key, e] of edges) {
       if (e[0] !== 2 || e[2] === -1) continue;
       if (K > 0 && (!big.has(e[1]) || !big.has(e[2]))) continue;
+      if (eligible && (!eligible.has(e[1]) || !eligible.has(e[2]))) continue; // 이음 처리 대상 부재끼리만
       const a = Math.floor(key / 67108864), b = key % 67108864;
       coupled[a] = 1; coupled[b] = 1;
       addSeam(a, e[1]); addSeam(a, e[2]); addSeam(b, e[1]); addSeam(b, e[2]);
@@ -583,7 +584,7 @@ function prepLeaf(task, ctx) {
   if (process.env.LAB_TJOIN !== '0') {
     const cpPos = new Float64Array(cpKhi.length * 3);
     for (let c = 0; c < cpKhi.length; c++) keyPos(ctx.tiles, cpKhi[c], cpKlo[c], cpPos, c * 3);
-    const r = joinTContacts(nt, nv, triV, triFlag, vId, cpOf, cpPos);
+    const r = joinTContacts(nt, nv, triV, triFlag, vId, cpOf, cpPos, WELD, ctx.eligible);
     ownTris = r.tris; ownCls = r.cls; extra = r.newVerts; tjSplits = r.splitEdges;
   }
   // 꼭짓점 표(원본 + T자 나누기로 생긴 것): 새 꼭짓점은 상대 부재 꼭짓점(src)의 색·번호 + 그 점의 대표 위치
@@ -812,22 +813,30 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0 };
   const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
   let tiles = new Array(uris.length), original = 0, collapsed = 0, tjSplits = 0;
+  // 이음 처리 대상 부재: 평균 삼각형 넓이가 기준(LAB_TJAREA, m²) 이상 — 사면·토공처럼 큰 삼각형으로 된 면.
+  // 촘촘한 부재(교량 거더 등, 평균 0.001~0.009 m²)는 조각이 많아 이어 붙이면 단순화가 멈춘다(같은 구역 오차 1.28 m 에서 0.46만 → 20.8만).
+  const objStat = new Map();
+  let eligible = [];
   if (resume) {
     const st = v8.deserialize(fs.readFileSync(path.join(work, 'prep.v8')));
     ({ tiles, current, original, collapsed, tjSplits } = st);
+    eligible = st.eligible ?? [];
     console.log(`다시 돌리기: 원본 덩어리 ${current.length.toLocaleString()} · ${(original / 1e6).toFixed(2)}M 삼각형(세기·나누기·준비 건너뜀) · ${mem()}`);
   } else {
   // 1) 세기
   const fine = new Map();
   await runPool({ phase: 'count', frame }, listQueue(uris.map((uri, k) => ({ kind: 'count', k, uri }))), (m) => {
     tiles[m.k] = m.ts;
+    for (let i = 0; i < m.objIds.length; i++) { const id = m.objIds[i], o = objStat.get(id); if (o) { o[0] += m.objVals[i * 2]; o[1] += m.objVals[i * 2 + 1]; } else objStat.set(id, [m.objVals[i * 2], m.objVals[i * 2 + 1]]); }
     for (let i = 0; i < m.keys.length; i++) {
       const key = m.keys[i], e = fine.get(key), v = m.vals.subarray(i * 7, i * 7 + 7);
       if (!e) fine.set(key, Float64Array.from(v));
       else { e[0] += v[0]; for (let a = 0; a < 3; a++) { e[1 + a] = Math.min(e[1 + a], v[1 + a]); e[4 + a] = Math.max(e[4 + a], v[4 + a]); } }
     }
   });
-  console.log(`세기 끝 · 4 m 칸 ${fine.size.toLocaleString()} · ${mem()} · ${sec()} s`);
+  const minArea = Number(process.env.LAB_TJAREA ?? 0.02);
+  for (const [id, [n, a]] of objStat) if (n > 0 && a / n >= minArea) eligible.push(id);
+  console.log(`세기 끝 · 4 m 칸 ${fine.size.toLocaleString()} · 부재 ${objStat.size.toLocaleString()} 중 이음 처리 대상 ${eligible.length.toLocaleString()}(평균 삼각형 ≥ ${minArea} m²) · ${mem()} · ${sec()} s`);
   // 2) 잎(0단계 창): 칸마다 수 → 위에서부터 LEAF 넘는 칸만 나눔
   const levelCount = Array.from({ length: D + 1 }, () => new Map());
   for (const [key] of fine) {
@@ -863,9 +872,9 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   // 4) 원본 덩어리(잎마다: 같은 점·T자 이음·덩어리 나누기)
   fs.mkdirSync(path.join(work, 'L0'), { recursive: true });
   const leafTasks = leaves.map((lf, l) => ({ kind: 'prep', win: l, chunks: chunkIndex[l], tri: lf.tri })).filter((t) => t.chunks.length).sort((a, b) => b.tri - a.tri);
-  await runPool({ phase: 'dag', tiles, cfg }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; tjSplits += m.tjSplits; });
+  await runPool({ phase: 'dag', tiles, cfg, eligible }, listQueue(leafTasks), (m) => { for (const c of m.next) current.push(c); original += m.original; collapsed += m.collapsed; tjSplits += m.tjSplits; });
   console.log(`원본 덩어리 · ${(original / 1e6).toFixed(2)}M 삼각형 · 덩어리 ${current.length} · 이어 붙여 없어진 삼각형 ${collapsed} · T자 나눈 변 ${tjSplits} · ${mem()} · ${sec()} s`);
-  fs.writeFileSync(path.join(work, 'prep.v8'), v8.serialize({ tiles, current, original, collapsed, tjSplits }));
+  fs.writeFileSync(path.join(work, 'prep.v8'), v8.serialize({ tiles, current, original, collapsed, tjSplits, eligible }));
   }
   // 모델 정육면체(모턴용)
   const cube = { o: frame.o, s: Math.max(span, 1) };
@@ -929,7 +938,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     }).sort((a, b) => b.tri - a.tri);
     fs.mkdirSync(path.join(work, `L${level + 1}`), { recursive: true }); fs.mkdirSync(path.join(work, `G${level}`), { recursive: true });
     const before = { ...stat };
-    await runPool({ phase: 'dag', tiles, cfg }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
+    await runPool({ phase: 'dag', tiles, cfg, eligible }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
     console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 테두리 덩어리 ${haloTotal} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
     if (level > 0) fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true }); // L0(원본 덩어리)은 다시 돌리기용으로 끝까지 둔다
@@ -1010,7 +1019,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
   console.log(JSON.stringify(totals));
 } else if (!isMainThread) {
   await ready();
-  const ctx = { work: workerData.work, tiles: workerData.tiles, cfg: workerData.cfg };
+  const ctx = { work: workerData.work, tiles: workerData.tiles, cfg: workerData.cfg, eligible: workerData.eligible ? new Set(workerData.eligible) : null };
   let leafOf = null, haloOf = null;
   if (workerData.phase === 'split') {
     leafOf = makeLeafOf(workerData.frame, new Map(workerData.leafKeys));
@@ -1020,7 +1029,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     try {
       if (task.kind === 'count') {
         const r = await countTile(fs.readFileSync(path.join(workerData.inDir, task.uri)), workerData.frame);
-        parentPort.postMessage({ k: task.k, ...r }, [r.keys.buffer, r.vals.buffer]);
+        parentPort.postMessage({ k: task.k, ...r }, [r.keys.buffer, r.vals.buffer, r.objIds.buffer, r.objVals.buffer]);
       } else if (task.kind === 'split') {
         const index = await splitTile(fs.readFileSync(path.join(workerData.inDir, task.uri)), task.k, workerData.frame, leafOf, haloOf, path.join(ctx.work, 'chunks', `t${task.k}.bin`));
         parentPort.postMessage({ k: task.k, index });
@@ -1044,7 +1053,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
         for (let i = 0; i < n; i++) o[i] = i;
         o.sort((a, b) => (hk[a] - hk[b]) || (hl[a] - hl[b]) || (hd[a] - hd[b]));
         const halo = { n, khi: Uint32Array.from(o, (i) => hk[i]), klo: Uint32Array.from(o, (i) => hl[i]), id: Uint32Array.from(o, (i) => hd[i]) };
-        const r = processWindow(own, halo, task.level, ctx.tiles, ctx.cfg, task.final);
+        const r = processWindow(own, halo, task.level, ctx.tiles, ctx.cfg, task.final, ctx.eligible);
         parentPort.postMessage({ win: task.win, ...writeResult(ctx, task.level, task.win, r) });
       }
     } catch (e) {

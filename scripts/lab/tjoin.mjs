@@ -19,11 +19,12 @@ const CELL = 1; // 열린 변 격자(m)
  * @returns {{ tris: number[], cls: number[], newVerts: { src: number, cp: number }[], splitEdges: number, splitPoints: number }}
  *   tris/cls = 자기 삼각형(나눈 뒤, 잎 꼭짓점 번호 — 새 꼭짓점은 nv + k), newVerts[k] = 새 꼭짓점(색·번호는 src 꼭짓점, 위치는 같은 점 cp)
  */
-export function joinTContacts(nt, nv, triV, triFlag, vObj, cpOf, cpPos, tol = WELD) {
+export function joinTContacts(nt, nv, triV, triFlag, vObj, cpOf, cpPos, tol = WELD, eligible = null) {
   // 1) 부재마다 변 세기(같은 점 번호로) → 열린 변(그 부재 삼각형 하나만 쓰는 변)
   const edges = new Map(); // `${obj}|${lo}|${hi}` → { n, obj, a, b }
   for (let t = 0; t < nt; t++) {
     const obj = vObj[triV[t * 3]];
+    if (eligible && !eligible.has(obj)) continue; // 이음 처리 대상 부재만(큰 삼각형으로 된 면 — dag.mjs)
     for (let j = 0; j < 3; j++) {
       const a = cpOf[triV[t * 3 + j]], b = cpOf[triV[t * 3 + ((j + 1) % 3)]];
       if (a === b) continue;

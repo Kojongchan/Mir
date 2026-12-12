@@ -92,17 +92,22 @@ export function forCellsNear(x, y, z, tol, cell, visit) {
 
 // ───────────────────────── 1) 세기 ─────────────────────────
 
-/** 타일 하나 → 4 m 칸별 [수, 바깥 상자 6] + 타일 이동·배율. */
+/** 타일 하나 → 4 m 칸별 [수, 바깥 상자 6] + 타일 이동·배율 + 부재별 [삼각형 수, 넓이 합](objIds·objVals). */
 export async function countTile(buf, frame) {
   const tile = await readTile(buf);
   const ts = { t: tile.translation, s: tile.scale };
-  const cells = new Map();
+  const cells = new Map(), objs = new Map();
   const P = new Float64Array(9);
   for (const prim of tile.prims) {
     const pos = prim.pos, idx = prim.index;
     for (let t = 0; t < idx.length; t += 3) {
       for (let k = 0; k < 3; k++) { const v = idx[t + k]; absOf(ts, pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], P, k * 3); }
       const cx = (P[0] + P[3] + P[6]) / 3, cy = (P[1] + P[4] + P[7]) / 3, cz = (P[2] + P[5] + P[8]) / 3;
+      {
+        const ax = P[3] - P[0], ay = P[4] - P[1], az = P[5] - P[2], bx = P[6] - P[0], by = P[7] - P[1], bz = P[8] - P[2];
+        const id = prim.id[idx[t]], o = objs.get(id), a = 0.5 * Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+        if (o) { o[0]++; o[1] += a; } else objs.set(id, [1, a]);
+      }
       const ix = Math.floor((cx - frame.o[0]) / FINE), iy = Math.floor((cy - frame.o[1]) / FINE), iz = Math.floor((cz - frame.o[2]) / FINE);
       if (frame.region && (cx < frame.region[0] || cy < frame.region[1] || cx > frame.region[2] || cy > frame.region[3])) continue;
       const key = nodeKey(frame.D, ix, iy, iz);
@@ -118,7 +123,10 @@ export async function countTile(buf, frame) {
   const keys = new Float64Array(cells.size), vals = new Float64Array(cells.size * 7);
   let i = 0;
   for (const [k, e] of cells) { keys[i] = k; vals.set(e, i * 7); i++; }
-  return { ts, keys, vals };
+  const objIds = new Float64Array(objs.size), objVals = new Float64Array(objs.size * 2);
+  i = 0;
+  for (const [id, e] of objs) { objIds[i] = id; objVals[i * 2] = e[0]; objVals[i * 2 + 1] = e[1]; i++; }
+  return { ts, keys, vals, objIds, objVals };
 }
 
 // ───────────────────────── 3) 나누기 ─────────────────────────
