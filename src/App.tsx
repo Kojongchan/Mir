@@ -20,7 +20,6 @@ const Schedule = lazy(() => named(import('./pages/Schedule'), 'Schedule'));
 const DailyLogs = lazy(() => named(import('./pages/DailyLogs'), 'DailyLogs'));
 const Issues = lazy(() => named(import('./pages/Issues'), 'Issues'));
 const Billing = lazy(() => named(import('./pages/Billing'), 'Billing'));
-const Subcontracts = lazy(() => named(import('./pages/Subcontracts'), 'Subcontracts'));
 const Board = lazy(() => named(import('./pages/Board'), 'Board'));
 const ProjectMembers = lazy(() => named(import('./pages/ProjectMembers'), 'ProjectMembers'));
 const DocumentManager = lazy(() => named(import('./pages/DocumentManager'), 'DocumentManager'));
@@ -35,6 +34,8 @@ const ThreeDTest = lazy(() => named(import('./pages/ThreeDTest'), 'ThreeDTest'))
 const ThreeDTest2 = lazy(() => named(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
 const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'));
 const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
+// 신엔진 시험(D41): 시험 메뉴를 켠 현장에만(메뉴 설정 'lab'). 기존 통합모델(3D)과 코드·상태·데이터가 따로.
+const LabModel = lazy(() => named(import('./pages/LabModel'), 'LabModel'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();
@@ -94,7 +95,6 @@ export default function App() {
             <Route path="logs" element={<DailyLogs />} />
             <Route path="issues" element={<Issues />} />
             <Route path="billing" element={<Billing />} />
-            <Route path="subcontracts" element={<Subcontracts />} />
             <Route path="board" element={<Board />} />
             {/* Modules with their own sub-tree — rendered inside the shell so the
                 left module rail stays put and only the right side changes. */}
@@ -109,6 +109,8 @@ export default function App() {
             <Route path="model" element={<ModelRoute key="model" />} />
             {/* 예전 공정관리(4D) 주소 → 공정·공사비(4D/5D)(D40). */}
             <Route path="viewer" element={<Navigate to="../4d5d" replace />} />
+            {/* 예전 하도급내역 주소(D42 로 메뉴·기능 삭제) → 사업개요. */}
+            <Route path="subcontracts" element={<Navigate to=".." replace />} />
             {/* 간섭검토 = APS(ACC) 모델 위 간섭(S49). */}
             {/* 간섭검토: 현장별 뷰어(0043) — 자체 엔진(간섭 모델 acc_clash), 'aps' 현장·타일 없는 모델은 기존 뷰어. */}
             <Route path="clash" element={<ModelRoute key="clash" purpose="clash" />} />
@@ -120,6 +122,7 @@ export default function App() {
             {/* 공정·공사비(4D/5D): 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md */}
             {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
             <Route path="4d5d" element={<FourDFiveDRoute />} />
+            <Route path="lab" element={<LabModel />} />
             {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}
             <Route path="quantities" element={<Quantities />} />
             <Route path="drawings" element={<Drawings />} />

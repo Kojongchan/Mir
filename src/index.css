@@ -9796,11 +9796,6 @@ textarea.input {
 .board-form__body textarea { width: 100%; resize: vertical; font: inherit; }
 .board-form__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-/* 하도급: 지급 이력·계약서 */
-.sub-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-.sub-detail__pay { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.sub-detail__pay input { min-width: 0; flex: 1 1 110px; }
-
 /* 4D/5D 물량 탭(모델 물량) */
 .sim-qty { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
 .sim-qty__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -9842,3 +9837,38 @@ textarea.input {
 .draw-calib__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .draw-calib__row input { width: 90px; }
 .draw-calib__row .muted { font-size: 12px; }
+
+/* 3D 시험(신엔진, D41) — 기존 3D 화면 틀을 그대로 쓰고 몇 가지만 */
+.lab-model__title {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.lab-model__empty {
+  pointer-events: auto;
+  padding: 24px;
+  max-width: 640px;
+  margin: 0 auto;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+.lab-model__warning {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(180, 83, 9, 0.92);
+  color: #fff;
+  font-size: 12px;
+  z-index: 20;
+}
+/* 단면 윤곽·손잡이를 같은 카메라로 겹쳐 그리는 투명 캔버스(누르기는 아래 3D 캔버스로) */
+.lab-model__overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

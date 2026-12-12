@@ -19,6 +19,8 @@ export interface ProjectMenu {
   icon: IconName;
   /** 멤버·역할 관리 권한이 있을 때만 보임. */
   manageOnly?: boolean;
+  /** 시험 메뉴: 시스템 관리자가 그 현장 메뉴 설정에서 직접 켠 현장에만 보인다(「전체 메뉴」(null)에도 안 보임). */
+  optIn?: boolean;
 }
 
 export const PROJECT_MENUS: readonly ProjectMenu[] = [
@@ -33,17 +35,26 @@ export const PROJECT_MENUS: readonly ProjectMenu[] = [
   { key: 'logs', path: 'logs', label: '공사일보', short: '일보', icon: 'daily-report' },
   { key: 'issues', path: 'issues', label: '협업 · 이슈', short: '이슈', icon: 'issue' },
   { key: 'billing', path: 'billing', label: '기성내역', short: '기성', icon: 'billing' },
-  { key: 'subcontracts', path: 'subcontracts', label: '하도급내역', short: '하도급', icon: 'subcontract' },
   { key: 'board', path: 'board', label: '게시판', short: '게시판', icon: 'board' },
   { key: 'docs', path: 'docs', label: '자료 관리', short: '자료', icon: 'files' },
   { key: 'members', path: 'members', label: '구성원·권한', short: '구성원', icon: 'members', manageOnly: true },
+  // 신엔진 시험(D41): 같은 통합모델을 새 그리기 엔진(WebGPU·덩어리 단계)으로 — 기존 통합모델(3D)과 코드·상태·데이터가 따로.
+  { key: 'lab', path: 'lab', label: '3D 시험 (신엔진)', short: '3D 시험', icon: 'model-3d', optIn: true },
 ];
+
+const OPT_IN = new Set(PROJECT_MENUS.filter((m) => m.optIn).map((m) => m.key));
 
 /** null = 전체 메뉴(설정 전 기본값). */
 export type EnabledMenus = readonly string[] | null;
 
 export function isMenuOn(enabled: EnabledMenus, key: string): boolean {
+  if (OPT_IN.has(key)) return !!enabled && enabled.includes(key);
   return !enabled || enabled.includes(key);
+}
+
+/** 「전체 메뉴」(null)일 때 켜진 것으로 보는 메뉴(시험 메뉴 제외). */
+export function defaultMenuKeys(): string[] {
+  return PROJECT_MENUS.filter((m) => !m.optIn).map((m) => m.key);
 }
 
 /** 이 사용자에게 보일 메뉴(카탈로그 순서). */
@@ -66,7 +77,7 @@ export function firstMenuPath(enabled: EnabledMenus, canManage: boolean): string
 // 모바일 하단 탭: 지금까지의 5개(사업개요·공정·3D·일보·이슈)를 먼저, 꺼진 자리는 다음 순서로 채운다.
 const BOTTOM_ORDER = [
   'dashboard', 'schedule', 'model', 'logs', 'issues',
-  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'subcontracts', 'members',
+  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'members',
 ];
 
 export function bottomTabs(enabled: EnabledMenus, canManage: boolean, max = 5): ProjectMenu[] {
@@ -78,7 +89,9 @@ export function bottomTabs(enabled: EnabledMenus, canManage: boolean, max = 5): 
 export function normalizeMenus(keys: readonly string[]): string[] | null {
   const set = new Set(keys);
   const out = PROJECT_MENUS.filter((m) => set.has(m.key)).map((m) => m.key);
-  return out.length === PROJECT_MENUS.length ? null : out;
+  // 기본 메뉴가 모두 켜지고 시험 메뉴가 하나도 없을 때만 null(전체) — 시험 메뉴를 켠 현장은 목록 그대로 저장.
+  const std = defaultMenuKeys();
+  return std.every((k) => set.has(k)) && !out.some((k) => OPT_IN.has(k)) ? null : out;
 }
 
 /** 현장의 메뉴 설정. 0042 미적용(컬럼 없음)·빈 배열은 전체 메뉴로 본다. */

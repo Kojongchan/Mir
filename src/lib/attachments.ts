@@ -8,7 +8,7 @@ import { extensionOf } from './files';
 
 const BUCKET = 'docs';
 
-export type AttachTarget = 'daily_log' | 'post' | 'issue' | 'subcontract';
+export type AttachTarget = 'daily_log' | 'post' | 'issue';
 
 export interface Attachment {
   id: string;

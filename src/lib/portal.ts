@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 
 // =====================================================================
-// 포털 모듈 확장 데이터층 (Phase 13 / S23): 게시판 · 하도급 · 기성(도급액).
+// 포털 모듈 확장 데이터층 (Phase 13 / S23): 게시판 · 기성(도급액). (하도급은 D42 로 삭제)
 // 기성 월별 데이터는 lib/dashboard.ts 의 monthly_records 를 재사용한다.
 // =====================================================================
 
@@ -103,89 +103,6 @@ export async function markPostRead(projectId: string, postId: string): Promise<v
   const userId = sess.session?.user.id;
   if (!userId) return;
   const { error } = await supabase.from('post_reads').upsert({ project_id: projectId, post_id: postId, user_id: userId }, { onConflict: 'post_id,user_id', ignoreDuplicates: true });
-  if (error) throw error;
-}
-
-// ---------- 하도급(협력사) -------------------------------------------
-
-export type SubStatus = 'active' | 'done' | 'terminated';
-export const SUB_STATUS_LABEL: Record<SubStatus, string> = {
-  active: '진행중',
-  done: '완료',
-  terminated: '해지',
-};
-
-export interface Subcontract {
-  id: string;
-  project_id: string;
-  company: string;
-  trade: string | null;
-  contract_amount: number;
-  paid_amount: number;
-  start_date: string | null;
-  end_date: string | null;
-  status: SubStatus;
-  note: string | null;
-}
-
-export async function listSubcontracts(projectId: string): Promise<Subcontract[]> {
-  const { data, error } = await supabase
-    .from('subcontracts')
-    .select('id, project_id, company, trade, contract_amount, paid_amount, start_date, end_date, status, note')
-    .eq('project_id', projectId)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as Subcontract[];
-}
-
-export async function createSubcontract(
-  projectId: string,
-  input: Omit<Subcontract, 'id' | 'project_id'>,
-): Promise<void> {
-  const { error } = await supabase.from('subcontracts').insert({ project_id: projectId, ...input });
-  if (error) throw error;
-}
-
-export async function updateSubcontract(id: string, input: Omit<Subcontract, 'id' | 'project_id'>): Promise<void> {
-  const { error } = await supabase.from('subcontracts').update(input).eq('id', id);
-  if (error) throw error;
-}
-
-// ---------- 하도급 지급 이력(0046) — 지급액 합계를 subcontracts.paid_amount 에 맞춘다 ----------
-
-export interface SubPayment { id: string; subcontract_id: string; paid_on: string; amount: number; note: string | null }
-
-export async function listSubPayments(projectId: string): Promise<SubPayment[]> {
-  const { data, error } = await supabase.from('subcontract_payments')
-    .select('id, subcontract_id, paid_on, amount, note').eq('project_id', projectId).order('paid_on');
-  if (error) throw error;
-  return (data ?? []).map((r) => ({ ...r, amount: Number(r.amount) })) as SubPayment[];
-}
-
-async function syncPaid(subcontractId: string): Promise<number> {
-  const { data, error } = await supabase.from('subcontract_payments').select('amount').eq('subcontract_id', subcontractId);
-  if (error) throw error;
-  const total = (data ?? []).reduce((t, r) => t + Number(r.amount), 0);
-  const up = await supabase.from('subcontracts').update({ paid_amount: total }).eq('id', subcontractId);
-  if (up.error) throw up.error;
-  return total;
-}
-
-/** 지급 한 건 추가 → 기지급액 = 지급 이력 합계. */
-export async function addSubPayment(projectId: string, subcontractId: string, p: { paid_on: string; amount: number; note?: string | null }): Promise<number> {
-  const { error } = await supabase.from('subcontract_payments').insert({ project_id: projectId, subcontract_id: subcontractId, paid_on: p.paid_on, amount: p.amount, note: p.note ?? null });
-  if (error) throw error;
-  return syncPaid(subcontractId);
-}
-
-export async function deleteSubPayment(p: SubPayment): Promise<number> {
-  const { error } = await supabase.from('subcontract_payments').delete().eq('id', p.id);
-  if (error) throw error;
-  return syncPaid(p.subcontract_id);
-}
-
-export async function deleteSubcontract(id: string): Promise<void> {
-  const { error } = await supabase.from('subcontracts').delete().eq('id', id);
   if (error) throw error;
 }
 

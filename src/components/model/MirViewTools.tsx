@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TilesViewer } from '../../viewer2/TilesViewer';
+import type { MirViewHost } from './viewHost';
 import { MarkupOverlay, type MarkupTool } from '../MarkupOverlay';
 import {
   REDLINE_COLORS, addMirViewpoint, bakeMarkup, deleteViewpoint, getMirHome, listMirViewpoints, renameMirViewpoint, setMirHome,
@@ -26,7 +26,7 @@ export async function loadHomeView(projectId: string, scope: MirViewScope): Prom
   return shared ?? read<MirView | null>(HOME_KEY(`${projectId}:${scope}`), null);
 }
 
-async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
+async function thumbnailOf(viewer: MirViewHost): Promise<string | null> {
   try {
     const blob = await viewer.snapshot(240);
     return await new Promise(resolve => { const r = new FileReader(); r.onload = () => resolve(typeof r.result === 'string' ? r.result : null); r.onerror = () => resolve(null); r.readAsDataURL(blob); });
@@ -34,8 +34,10 @@ async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
 }
 
 /** 홈뷰(이 화면을 열면 처음 보이는 시점)와 관측점(이름 붙인 시점) 창 — 현장 공유. */
-export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorName, onClose, onStatus }: {
-  viewer: TilesViewer; projectId: string; scope: MirViewScope; canEdit: boolean; authorName: string | null;
+export function MirViewpointPanel({ viewer, projectId, scope, canEdit, canSetHome = canEdit, authorName, onClose, onStatus }: {
+  viewer: MirViewHost; projectId: string; scope: MirViewScope; canEdit: boolean; authorName: string | null;
+  /** 홈뷰 지정·초기화(기본 = canEdit). 3D 시험(신엔진)은 같은 관측점을 쓰되 통합모델의 시작 시점은 바꾸지 않는다. */
+  canSetHome?: boolean;
   onClose: () => void; onStatus: (text: string) => void;
 }) {
   const localKey = `${projectId}:${scope}`;
@@ -112,8 +114,8 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
       <div className="mir-vp__body">
         <div className="mir-vp__home">
           <button type="button" className="btn btn--sm" onClick={() => { if (home) viewer.setView(home); else viewer.frameAll(); }}>홈뷰로</button>
-          {canEdit && <button type="button" className="btn btn--sm" onClick={() => void saveHome(viewer.getView())}>지금 시점을 홈뷰로</button>}
-          {canEdit && home && <button type="button" className="btn btn--sm" onClick={() => void saveHome(null)}>홈뷰 초기화</button>}
+          {canSetHome && <button type="button" className="btn btn--sm" onClick={() => void saveHome(viewer.getView())}>지금 시점을 홈뷰로</button>}
+          {canSetHome && home && <button type="button" className="btn btn--sm" onClick={() => void saveHome(null)}>홈뷰 초기화</button>}
         </div>
         {canEdit ? (
           <div className="mir-vp__add">
@@ -194,7 +196,7 @@ export function measureLabel(m: Measure): string {
 
 /** 측정선·결과 표시(카메라를 따라 다시 그린다). `pending`: 그리는 중인 점들. */
 export function MirMeasureLayer({ viewer, measures, pending, kind, hover }: {
-  viewer: TilesViewer; measures: Measure[]; pending: P3[]; kind: MeasureKind;
+  viewer: MirViewHost; measures: Measure[]; pending: P3[]; kind: MeasureKind;
   /** 마우스 아래 스냅 미리보기: 점(□ 꼭짓점 · ◇ 모서리 · ○ 면). 그리는 중이면 마지막 점에서 고무줄 선. */
   hover?: { p: P3; kind: 'vertex' | 'edge' | 'face' } | null;
 }) {
@@ -287,7 +289,7 @@ export function MirMarkupEditor({ image, fileName, onClose }: { image: string; f
  * 가로로 돌려 그리고, 누르면 그곳으로 시점을 옮긴다. 화면 밖 카메라는 테두리에 화살표로.
  */
 export function MirMinimap({ viewer, boxes, onClose }: {
-  viewer: TilesViewer; boxes: Float32Array; onClose: () => void;
+  viewer: MirViewHost; boxes: Float32Array; onClose: () => void;
 }) {
   const W = 300, H = 150, PAD = 10;
   const canvasRef = useRef<HTMLCanvasElement>(null);
