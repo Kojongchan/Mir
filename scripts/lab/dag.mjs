@@ -324,6 +324,7 @@ function processWindow(own, halo, level, tiles, cfg, final, eligible = null) {
         const r = simplifyGroup(mt, topoPos, topoLock, Math.floor((merged.length / 3) * ratio) * 3, Math.max(limit, bounds.e), cfg);
         s = { indices: backToWindow(r.indices), error: r.error };
       } else if (process.env.LAB_SIMPL === 'split') s = simplifyByObject(merged, positions, locks, ratio, Math.max(limit, bounds.e), cfg, V.id);
+      else if (process.env.LAB_THIN !== '0') s = simplifyThinAware(merged, positions, simpPos, locks, ratio, Math.max(limit, bounds.e), cfg, stats);
       else s = simplifyGroup(merged, simpPos, locks, Math.floor((merged.length / 3) * ratio) * 3, Math.max(limit, bounds.e), cfg);
       if (s.indices.length > merged.length * cfg.simplifyThreshold) {
         if (limit < cfg.maxError) { stats.carried++; for (const c of group) next.push(c.src); stats.triOut += total / 3; continue; }
@@ -467,6 +468,76 @@ function simplifyByObject(merged, positions, locks, ratio, limit, cfg, ids) {
     const r = simplifyGroup(idx, positions, locks, Math.floor((idx.length / 3) * ratio) * 3, limit, cfg);
     for (let i = 0; i < r.indices.length; i++) out.push(r.indices[i]);
     if (r.error > error) error = r.error;
+  }
+  return { indices: Uint32Array.from(out), error };
+}
+
+/**
+ * 가는 부재 지키기(LAB_THIN, 기본 켬). 굵기가 화면 1화소보다 가늘어도 길게 이어진 부재(막대·전선·기둥·까치발)는 선으로 보인다.
+ * 오차 한도만 보고 줄이면 단면이 납작하게 눌려 통째로 안 보이게 됐다(봉합선 빌드 중간 시점 — 고운 단계엔 있는 전철주 쪽 막대
+ * 11286·16502번이 단면 0.12~0.24 m 에서 49·20 삼각형 조각으로 남아 화면에서 빠짐). 주성분으로 「막대형」을 고르는 방법은
+ * ㄱ자처럼 꺾여 한 덩이인 부재를 놓쳤다(16502번).
+ * 그래서 모양을 미리 가리지 않고 「줄인 뒤 검사」한다: 묶음을 한 번에 줄이고, 연결 덩이마다 겉넓이가 L 넘게 줄었으면(눌려 사라짐 —
+ * 곡면을 거칠게 줄여도 몇 % 뿐, 납작해지면 50 % 이상) 그 덩이만 따로 오차 상한을 낮춰(실효 굵기 × B → ÷4 …) 다시 줄인다.
+ * 덩이 전체가 한도보다 작거나(지워도 1화소 안) 실효 굵기(넓이 ÷ 2π·크기)가 한도 / C 보다 가늘면(1/4화소 미만 — 원본에서도
+ * 거의 안 보임) 검사하지 않는다. 구역 시험(C·L): 16·0.15 중간 +32 %·사면 +32 %, 4·0.15 +17 %·+35 %, 4·0.3 +5 %·+25 %(기본) — 막대는 모두 원본과 같음.
+ */
+function simplifyThinAware(merged, positions, simpPos, locks, ratio, limit, cfg, stats) {
+  const L = Number(process.env.LAB_THINL || 0.3), B = Number(process.env.LAB_THINB || 0.25), C = Number(process.env.LAB_THINC || 4);
+  const first = simplifyGroup(merged, simpPos, locks, Math.floor((merged.length / 3) * ratio) * 3, limit, cfg);
+  if (limit <= 0 || first.indices.length === merged.length) return first;
+  const loc = new Map(), verts = [];
+  for (let i = 0; i < merged.length; i++) { const v = merged[i]; if (!loc.has(v)) { loc.set(v, verts.length); verts.push(v); } }
+  const n = verts.length, par = new Int32Array(n);
+  for (let i = 0; i < n; i++) par[i] = i;
+  const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  const unite = (a, b) => { a = find(a); b = find(b); if (a !== b) par[b] = a; };
+  for (let t = 0; t < merged.length; t += 3) { const a = loc.get(merged[t]); unite(a, loc.get(merged[t + 1])); unite(a, loc.get(merged[t + 2])); }
+  const area = (idx, t) => {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  };
+  const before = new Map(), after = new Map();
+  for (let t = 0; t < merged.length; t += 3) { const r = find(loc.get(merged[t])); before.set(r, (before.get(r) ?? 0) + area(merged, t)); }
+  for (let t = 0; t < first.indices.length; t += 3) { const r = find(loc.get(first.indices[t])); after.set(r, (after.get(r) ?? 0) + area(first.indices, t)); }
+  // 넓이가 크게 준 덩이만 크기·굵기 재기
+  const lost = new Map();
+  for (const [r, a0] of before) if (a0 > 0 && (after.get(r) ?? 0) < (1 - L) * a0) lost.set(r, { a0, cx: 0, cy: 0, cz: 0, k: 0, ext: 0 });
+  if (!lost.size) return first;
+  for (let i = 0; i < n; i++) { const q = lost.get(find(i)); if (!q) continue; const v = verts[i]; q.cx += positions[v * 3]; q.cy += positions[v * 3 + 1]; q.cz += positions[v * 3 + 2]; q.k++; }
+  for (const q of lost.values()) { q.cx /= q.k; q.cy /= q.k; q.cz /= q.k; }
+  for (let i = 0; i < n; i++) {
+    const q = lost.get(find(i)); if (!q) continue;
+    const v = verts[i], d = Math.hypot(positions[v * 3] - q.cx, positions[v * 3 + 1] - q.cy, positions[v * 3 + 2] - q.cz);
+    if (d > q.ext) q.ext = d;
+  }
+  for (const [r, q] of lost) { q.w = q.a0 / (2 * Math.PI * Math.max(q.ext, 1e-6)); if (q.ext <= limit || q.w * C < limit) lost.delete(r); }
+  if (!lost.size) return first;
+  const out = [];
+  for (let t = 0; t < first.indices.length; t += 3) if (!lost.has(find(loc.get(first.indices[t])))) out.push(first.indices[t], first.indices[t + 1], first.indices[t + 2]);
+  const byComp = new Map();
+  for (let t = 0; t < merged.length; t += 3) {
+    const r = find(loc.get(merged[t])); if (!lost.has(r)) continue;
+    let a = byComp.get(r); if (!a) { a = []; byComp.set(r, a); } a.push(merged[t], merged[t + 1], merged[t + 2]);
+  }
+  let error = first.error;
+  for (const [r, tris] of byComp) {
+    const q = lost.get(r), idx = Uint32Array.from(tris);
+    let cap = Math.min(limit / 2, q.w * B), kept = null, last = null;
+    for (let tries = 0; tries < 3 && !kept; tries++, cap /= 4) {
+      const s = simplifyGroup(idx, simpPos, locks, Math.floor((idx.length / 3) * ratio) * 3, cap, cfg);
+      let a1 = 0;
+      for (let t = 0; t < s.indices.length; t += 3) a1 += area(s.indices, t);
+      if (a1 >= (1 - L) * q.a0) kept = s;
+      last = s;
+    }
+    // 아주 작은 상한에서도 넓이가 줄면 그건 눌림이 아니라 겹친 면·속 면이 빠진 것 — 그 결과를 쓴다(LAB_THINKEEP=1 이면 원래 그대로)
+    const res = kept ? kept.indices : process.env.LAB_THINKEEP === '1' ? idx : last.indices;
+    for (let i = 0; i < res.length; i++) out.push(res[i]);
+    stats.thinComps = (stats.thinComps ?? 0) + 1; stats.thinIn = (stats.thinIn ?? 0) + idx.length / 3; stats.thinOut = (stats.thinOut ?? 0) + res.length / 3;
+    if (!kept) stats.thinKept = (stats.thinKept ?? 0) + 1;
   }
   return { indices: Uint32Array.from(out), error };
 }
@@ -812,7 +883,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     res.groups.forEach((g, gi) => { groupId.set(`${level},${win},${gi}`, groupsMeta.length); groupsMeta.push({ level, ...g }); });
     for (const c of res.next) current.push(c);
   };
-  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0 };
+  const stat = { groups: 0, carried: 0, stuck: 0, reduced: 0, triIn: 0, triOut: 0, points: 0, outside: 0, sharedPts: 0, coupled: 0, nmEdges: 0, nmEdgesCoupled: 0, nmVerts: 0, topoVerts: 0, topoEdges: 0, added: 0, cpUsed: 0, cpLocked: 0, npUsed: 0, npLocked: 0, thinComps: 0, thinIn: 0, thinOut: 0, thinKept: 0 };
   const addStat = (s) => { for (const k of Object.keys(stat)) stat[k] += s[k] ?? 0; };
   let tiles = new Array(uris.length), original = 0, collapsed = 0, tjSplits = 0;
   // 이음 처리 대상 부재: 평균 삼각형 넓이가 기준(LAB_TJAREA, m²) 이상 — 사면·토공처럼 큰 삼각형으로 된 면.
@@ -942,7 +1013,7 @@ if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === path.r
     const before = { ...stat };
     await runPool({ phase: 'dag', tiles, cfg, eligible }, listQueue(tasks), (m) => { collect(level, m.win, m); addStat(m.stats); });
     const d = (k) => stat[k] - before[k];
-    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 테두리 덩어리 ${haloTotal} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
+    console.log(`단계 ${level} (한도 ${(cfg.baseError * 2 ** level).toPrecision(3)} m) · 덩어리 ${list.length} (${(tris / 1e6).toFixed(2)}M) · 창 ${windows.length} · 줄인 묶음 ${d('reduced')} · 넘김 ${d('carried')} · 점 ${d('points')} 중 창 밖 잠금 ${(100 * d('outside') / Math.max(1, d('points'))).toFixed(1)}% · 묶음 경계 잠금 ${(100 * d('sharedPts') / Math.max(1, d('points'))).toFixed(1)}% · 부재 이음 ${(100 * d('coupled') / Math.max(1, d('points'))).toFixed(1)}%${d('topoVerts') ? ` · 비다양체 변 ${d('nmEdges')}(이음 ${d('nmEdgesCoupled')}) 꼭짓점 ${(100 * d('nmVerts') / d('topoVerts')).toFixed(1)}%` : ''}${d('added') ? ` · 새 꼭짓점 ${d('added')}` : ''}${d('thinComps') ? ` · 가는 덩이 ${d('thinComps')}(${(d('thinIn') / 1e3).toFixed(0)}K→${(d('thinOut') / 1e3).toFixed(0)}K, 그대로 ${d('thinKept')})` : ''}${d('cpUsed') ? ` · 잠김: 이음 점 ${(100 * d('cpLocked') / d('cpUsed')).toFixed(0)}% / 그 밖 ${(100 * d('npLocked') / Math.max(1, d('npUsed'))).toFixed(0)}%` : ''} · 테두리 덩어리 ${haloTotal} · 다음 ${current.length}${final ? ' · 마지막' : ''} · ${mem()} · ${sec()} s`);
     if (level > 0) fs.rmSync(path.join(work, `L${level}`), { recursive: true, force: true }); // L0(원본 덩어리)은 다시 돌리기용으로 끝까지 둔다
     if (final || !current.length) break;
     level++;
