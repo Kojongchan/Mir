@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { getProjectViewer, listProjects, setProjectViewer, type Project, type ViewerEngine } from '../lib/api';
-import { PROJECT_MENUS, getProjectMenus, setProjectMenus } from '../lib/projectMenus';
+import { PROJECT_MENUS, defaultMenuKeys, getProjectMenus, setProjectMenus } from '../lib/projectMenus';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { BrandLogo } from '../components/BrandLogo';
 import { ROLE_LABEL } from '../auth/useProjectRole';
@@ -241,7 +241,7 @@ function ProjectMenuEditor({
   useEffect(() => {
     let alive = true;
     void getProjectMenus(project.id).then((enabled) => {
-      if (alive) setOn(new Set(enabled ?? PROJECT_MENUS.map((m) => m.key)));
+      if (alive) setOn(new Set(enabled ?? defaultMenuKeys()));
     });
     void getProjectViewer(project.id).then((engine) => {
       if (alive) setViewer({ saved: engine, picked: engine });
@@ -285,7 +285,7 @@ function ProjectMenuEditor({
         {PROJECT_MENUS.map((m) => (
           <label key={m.key} className="admin-menu-check">
             <input type="checkbox" checked={on.has(m.key)} onChange={() => toggle(m.key)} />
-            {m.label}
+            {m.label}{m.optIn ? ' · 시험' : ''}
           </label>
         ))}
       </div>
@@ -303,7 +303,7 @@ function ProjectMenuEditor({
         </label>
       </div>
       <div className="admin-form-row">
-        <button onClick={() => setOn(new Set(PROJECT_MENUS.map((m) => m.key)))} disabled={busy}>전체 켜기</button>
+        <button onClick={() => setOn((prev) => new Set([...defaultMenuKeys(), ...PROJECT_MENUS.filter((m) => m.optIn && prev?.has(m.key)).map((m) => m.key)]))} disabled={busy}>전체 켜기</button>
         <div className="spacer" />
         <button onClick={onClose} disabled={busy}>취소</button>
         <button className="btn--primary" onClick={save} disabled={busy || on.size === 0}>저장</button>

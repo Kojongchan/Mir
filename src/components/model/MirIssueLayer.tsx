@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { TilesViewer } from '../../viewer2/TilesViewer';
+import type { MirViewHost } from './viewHost';
 import { STATUS_LABEL, type Issue } from '../../lib/issues';
 import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
 import type { IssueCategory } from '../../lib/issueCategories';
@@ -25,7 +25,7 @@ const POP_W = 300; // 요약 창 폭(px)
  * `popup`: 연 이슈(`openId`)의 요약 창 — 그 핀 옆에 붙어 화면을 돌려도 따라간다(핀이 화면 밖이면 아래쪽 가운데).
  */
 export function MirIssuePins({ viewer, issues, anchors, boxes, onPinClick, openId, popup }: {
-  viewer: TilesViewer;
+  viewer: MirViewHost;
   issues: Issue[];
   /** global_id → 이 모델의 객체 번호(dbId). */
   anchors: ReadonlyMap<string, number>;

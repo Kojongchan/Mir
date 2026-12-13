@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { deleteAttachmentsOf } from './attachments';
 import { notify } from './notifications';
 import type { IssueType } from './issueTypes';
 
@@ -311,6 +312,7 @@ export async function assignIssue(
 }
 
 export async function deleteIssue(id: string): Promise<void> {
+  await deleteAttachmentsOf('issue', id); // 첨부는 외래키가 없어 따로(예전에는 남았다)
   const { error } = await supabase.from('issues').delete().eq('id', id);
   if (error) throw error;
 }

@@ -164,7 +164,7 @@ export function Board() {
                 </span>
                 <span className="muted board-meta">
                   {r && r.total > 0 && <span className="board-reads" title={r.unread.length ? `안 읽음: ${r.unread.map((m) => m.name).join(', ')}` : '모두 읽음'}>읽음 {r.n}/{r.total} · </span>}
-                  {p.author_name || '—'} · {formatDate(p.created_at.slice(0, 10))}{p.updated_at ? ' (수정됨)' : ''}
+                  {p.author_name || '—'} · {formatDate(p.created_at)}{p.updated_at ? ' (수정됨)' : ''}
                 </span>
               </button>
               {open === p.id && (

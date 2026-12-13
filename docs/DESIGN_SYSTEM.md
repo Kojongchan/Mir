@@ -88,7 +88,7 @@
 - **커스텀 도메인 아이콘 12종**(generic Lucide/emoji 제거): **Solid Geometric + 브랜드 레드닷(#EF4444)**,
   `stroke="currentColor"`(텍스트색 따라감), 채움 `fill-opacity 0.12~0.18`. 각 SVG는 **PDF §5.2에 실동작 코드**.
   목록: 사업개요(dashboard)·공정현황(schedule)·통합모델(model-3d)·공정관리(schedule-4d)·간섭검토(clash)·
-  물량산출(qto)·도면(drawing)·공사일보(daily-report)·기상이력(weather)·하도급(subcontract)·게시판(board)(+1).
+  물량산출(qto)·도면(drawing)·공사일보(daily-report)·기상이력(weather)·게시판(board)(+1). (하도급(subcontract) 아이콘은 D42 로 삭제)
 - **React 컴포넌트로 wrap**(`src/components/icons/`, size·color props). generic UI 아이콘(chevron/x/plus)은 **SVG sprite**.
 
 ## 5. 다크모드 · 접근성

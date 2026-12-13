@@ -40,7 +40,6 @@ const DOMAIN_ICONS: { name: IconName; label: string }[] = [
   { name: 'drawing', label: '도면' },
   { name: 'daily-report', label: '공사일보' },
   { name: 'weather', label: '기상이력' },
-  { name: 'subcontract', label: '하도급' },
   { name: 'board', label: '게시판' },
   { name: 'files', label: '자료관리' },
   { name: 'issue', label: '협업·이슈' },

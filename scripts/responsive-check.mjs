@@ -53,7 +53,7 @@ const rows = {
   schedules: [{ id: 's1', project_id: P, name: '전체 공정표', created_at: iso(-30) }],
   schedule_tasks: [0, 1, 2, 3, 4].map(k => ({ id: `t${k}`, schedule_id: 's1', project_id: P, name: ['토공', '교량 하부', '교량 상부', '터널 굴착', '궤도'][k],
     start_date: iso(k * 30 - 60).slice(0, 10), end_date: iso(k * 30 + 20).slice(0, 10), progress: [100, 70, 20, 45, 0][k], sort_order: k })),
-  billing_items: [], subcontracts: [], monthly_records: ['2025-06', '2025-12', '2026-03', '2026-06'].map((ym, k) => ({ id: `r${k}`, project_id: P, ym, planned_pct: [20, 40, 52, 65][k], actual_pct: [15, 35, 50, 60][k],
+  billing_items: [], monthly_records: ['2025-06', '2025-12', '2026-03', '2026-06'].map((ym, k) => ({ id: `r${k}`, project_id: P, ym, planned_pct: [20, 40, 52, 65][k], actual_pct: [15, 35, 50, 60][k],
     billing_amount: [890000000, 98880000, 2470000000, 12740000000][k] })), folders: [], files: [], drawings: [], models: [],
 };
 
@@ -102,7 +102,7 @@ const VIEWPORTS = {
   'tablet-landscape': { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: IPAD },
   desktop: { viewport: { width: 1440, height: 900 } },
 };
-const PAGES = ['', 'schedule', 'logs', 'issues', 'billing', 'subcontracts', 'board', 'model', 'viewer', 'clash', 'model-test', 'model-test-2',
+const PAGES = ['', 'schedule', 'logs', 'issues', 'billing', 'board', 'model', 'viewer', 'clash', 'model-test', 'model-test-2',
   'quantities', 'drawings', 'docs', 'members'];
 const only = (env.RC_ONLY || 'phone,small-phone,tablet,tablet-landscape').split(',');
 const pages = env.RC_PAGES ? env.RC_PAGES.split(',') : PAGES;

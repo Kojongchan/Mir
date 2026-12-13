@@ -25,7 +25,9 @@ import { buildXer, readSchedule, type P6Schedule } from '../../lib/p6/schedule';
 import { decodeXer, parseXer } from '../../lib/p6/xer';
 import { fetchModelObjects, type ModelObject } from '../../lib/sim45d/modelObjects';
 import { compareWithModel } from '../../lib/sim45d/qtyCompare';
-import { actualsFromModel } from '../../lib/sim45d/modelActuals';
+import { actualsFromModel, type ModelActuals } from '../../lib/sim45d/modelActuals';
+import { dailyActuals, dailyToActuals, mergeActuals } from '../../lib/sim45d/today';
+import { listDailyProgress } from '../../lib/sim45d/todayData';
 import { wbsScope } from '../../lib/sim45d/wbsScope';
 import { splitActivities, splitQuantities } from '../../lib/sim45d/qtySplit';
 
@@ -205,18 +207,33 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
    * 작업에 잇는다. 실패해도 공정표는 그대로 쓴다.
    */
   const loadActuals = async (d: SetupData, s: P6Schedule) => {
+    const codes = new Set(s.activities.map(a => a.code));
+    // 메뉴 연계 ③: 공사일보에 적은 공정 실적(진행·완료) — 처음 적힌 날이 실적 시작, 「완료」로 적힌 날이 실적 완료.
+    const setupId = rec?.id;
+    let daily: ModelActuals | null = null;
+    if (setupId) {
+      try { daily = dailyToActuals(dailyActuals(await listDailyProgress(projectId), setupId), codes); } catch { daily = null; }
+    }
+    const dailyNote = daily ? ` · 공사일보 실적 ${daily.byCode.size}개 작업에 반영` : '';
+    sim.setDailyInfo(daily ? { acts: daily.byCode.size, done: [...daily.byCode.values()].filter(a => a.finish).length, latest: daily.latest } : null);
     const models = (d.files.model ?? []).filter(m => m.urn);
-    if (!models.length) return;
+    if (!models.length) {
+      setModelActuals(daily);
+      if (dailyNote) setStatus(st => `${st}${dailyNote}`);
+      return;
+    }
     try {
       const objects = (await Promise.all(models.map(m => fetchModelObjects(m.urn!, () => {})))).flat();
       setModelObjects(objects);
       const top = s.wbs.find(w => !w.parentId);
       const rule = confirmedSource(d)?.kind === 'draft' && top ? wbsScope(s).under(top.id) : undefined;
-      const m = actualsFromModel(objects, new Set(s.activities.map(a => a.code)), { links: (d.links ?? []).flatMap(l => l.links), rule });
-      setModelActuals(m.byCode.size ? m : null);
+      const m = actualsFromModel(objects, codes, { links: (d.links ?? []).flatMap(l => l.links), rule });
+      setModelActuals(mergeActuals(m.byCode.size ? m : null, daily));
       if (m.byCode.size) setStatus(st => `${st} · 모델 실적(A5 실시) ${m.byCode.size}개 작업에 반영(객체 ${m.linked}/${m.dated})`);
+      if (dailyNote) setStatus(st => `${st}${dailyNote}`);
     } catch (e) {
-      setStatus(st => `${st} · 모델 실적은 읽지 못함(${errMessage(e)})`);
+      setModelActuals(daily);
+      setStatus(st => `${st} · 모델 실적은 읽지 못함(${errMessage(e)})${dailyNote}`);
     }
   };
 

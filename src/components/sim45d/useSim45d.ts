@@ -53,6 +53,9 @@ export interface Sim45d {
   /** 모델의 현장 실적(A5)을 공정표에 넣었으면 그 요약. */
   actualsInfo: { filled: number; dated: number; linked: number } | null;
   setModelActuals: (m: ModelActuals | null) => void;
+  /** 메뉴 연계 ③: 공사일보 공정 실적으로 실적을 넣은 작업(시작·완료)과 가장 늦은 일보 날짜. */
+  dailyInfo: { acts: number; done: number; latest: string | null } | null;
+  setDailyInfo: (v: { acts: number; done: number; latest: string | null } | null) => void;
   /** 작업 → 공사비(계약 기준) — 수량분개(lib/sim45d/qtySplit.ts)가 채운다. */
   cost: ReadonlyMap<string, number>;
   boq: BoqLine[];
@@ -88,6 +91,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     prev.length === next.length && prev.every((f, i) => f.accItemId === next[i].accItemId && f.urn === next[i].urn) ? prev : next), []);
   const [viewing, setViewing] = useState(false);
   const [modelActuals, setModelActuals] = useState<ModelActuals | null>(null);
+  const [dailyInfo, setDailyInfo] = useState<{ acts: number; done: number; latest: string | null } | null>(null);
   // 공사비·5D 내역은 수량분개(단계 시트가 계산해 넣음), 물량 대사는 모델 수량과 비교한 것.
   const [split, setSplit] = useState<SplitResult | null>(null);
   const [qty, setQty] = useState<QtyRow[]>([]);
@@ -122,6 +126,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     setError('');
     setSelected(new Set());
     setModelActuals(null); // 이 공정표용 실적은 단계 시트가 다시 넣는다
+    setDailyInfo(null);
     setTimeState(defaultTime(s));
   }, []);
 
@@ -204,7 +209,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   return {
     schedule, fileName, sourceEncoding, error, acts, actsByCode, range, time, setTime, playing, setPlaying, speed, setSpeed,
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
-    actualsInfo, setModelActuals,
+    actualsInfo, setModelActuals, dailyInfo, setDailyInfo,
     cost, boq, qty, split, setSplit, setQty, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
   };
 }

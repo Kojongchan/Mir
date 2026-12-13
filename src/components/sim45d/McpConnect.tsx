@@ -7,7 +7,7 @@ import { requestMcpUrl } from '../../lib/mcpConnect';
  * AI 연결(MCP): 내 Claude·ChatGPT 에 이 플랫폼을 커넥터로 등록하는 개인 주소를 받는다(D32, 시험 구성).
  * AI 사용료는 각자의 구독 — 플랫폼은 자료를 내주고 결과를 검사·저장만 한다.
  */
-export function McpConnect({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function McpConnect({ projectId, onClose, example = '"연제교 상선 설계현황 채워줘"' }: { projectId: string; onClose: () => void; /** 안내 문장의 예시 요청 */ example?: string }) {
   const [got, setGot] = useState<{ url: string; expiresAt: string; role: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -31,7 +31,7 @@ export function McpConnect({ projectId, onClose }: { projectId: string; onClose:
           <button onClick={onClose} aria-label="닫기">✕</button>
         </div>
         <p className="muted">
-          개인 연결 주소를 내 AI 앱에 커넥터로 한 번 등록하면, 대화창에서 "연제교 상선 설계현황 채워줘" 처럼 시켜 플랫폼 자료를 읽고 결과를 저장하게 할 수 있습니다.
+          개인 연결 주소를 내 AI 앱에 커넥터로 한 번 등록하면, 대화창에서 {example} 처럼 시켜 플랫폼 자료를 읽고 결과를 저장하게 할 수 있습니다.
           AI 사용료는 각자의 구독이고, 공기·금액은 플랫폼이 계산합니다. <strong>시험 구성입니다.</strong>
         </p>
         {!got ? (
@@ -50,7 +50,8 @@ export function McpConnect({ projectId, onClose }: { projectId: string; onClose:
           <summary>등록 방법</summary>
           <ul className="sim-list">
             <li>등록할 주소는 브라우저 주소창의 화면 주소가 아니라 <strong>위에서 만든 연결 주소</strong>(<code>…/api/mcp/…</code>)입니다.</li>
-            <li><strong>Claude</strong>(Pro·Max·Team): 설정 → 커넥터 → 사용자 지정 커넥터 추가 → 이름 "MIR 4D/5D", 주소 붙여넣기. 대화창의 + 메뉴에서 연결을 켜고, 프롬프트(한 바퀴·설계현황·단위공기·개략 IPS·P6 검토·BIM 연결)를 골라 시작.</li>
+            <li><strong>Claude</strong>(무료·Pro·Max·Team — 무료는 사용자 지정 커넥터 1개): 설정 → 커넥터 → 사용자 지정 커넥터 추가 → 이름 "MIR", 주소 붙여넣기. 대화창의 + 메뉴에서 연결을 켜고, 프롬프트(한 바퀴·설계현황·단위공기·개략 IPS·P6 검토·BIM 연결·TBM 번역)를 골라 시작.</li>
+            <li>연결 주소는 <strong>프로젝트마다</strong> 다릅니다(지금 프로젝트 전용). 다른 현장에서 쓰려면 그 현장 화면에서 새로 만들어 커넥터 주소를 바꾸세요.</li>
             <li><strong>ChatGPT</strong>(Plus·Pro·Business, 웹): 설정 → 앱·커넥터 → 고급 → 개발자 모드 켜기 → 만들기 → 주소 붙여넣기(인증 없음). 저장 동작은 매번 확인을 묻습니다.</li>
             <li>연결이 안 되면: Vercel 미리보기 주소는 <strong>배포 보호(Vercel 로그인)</strong>가 켜져 있으면 Claude·ChatGPT 서버가 들어오지 못합니다 —
               시험 동안 Vercel → Settings → Deployment Protection 에서 Vercel Authentication 을 끄거나 운영 주소로 시험하세요.</li>

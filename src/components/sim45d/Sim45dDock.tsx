@@ -267,6 +267,9 @@ function LinksTab({ sim, objectCount }: { sim: Sim45d; objectCount: number }) {
         <div className="kpi-card"><span className="kpi-card__label">모델 실적 반영</span>
           <span className="kpi-card__value tabular">{actuals ? actuals.filled.toLocaleString() : '—'}</span>
           <span className="kpi-card__meta tabular">{actuals ? `작업 · 실적 날짜 객체 ${actuals.dated.toLocaleString()} 중 ${actuals.linked.toLocaleString()} 이음` : '모델에 A5 실시 날짜가 없거나 아직 안 읽음'}</span></div>
+        <div className="kpi-card"><span className="kpi-card__label">공사일보 실적 반영</span>
+          <span className="kpi-card__value tabular">{sim.dailyInfo ? sim.dailyInfo.acts.toLocaleString() : '—'}</span>
+          <span className="kpi-card__meta tabular">{sim.dailyInfo ? `작업 · 완료 ${sim.dailyInfo.done} · 마지막 일보 ${sim.dailyInfo.latest ?? '—'}` : '공사일보 「공정 실적 (4D)」에 적은 작업이 없음'}</span></div>
         <div className="kpi-card"><span className="kpi-card__label">내역 ↔ 객체</span><span className="kpi-card__value tabular">{pct(linkedBoq, sim.boq.length)}</span>
           <span className="kpi-card__meta tabular">{linkedBoq} / {sim.boq.length} 항목</span></div>
         <div className="kpi-card"><span className="kpi-card__label">3D 선택</span><span className="kpi-card__value tabular">{objectCount.toLocaleString()}</span>

@@ -17,6 +17,8 @@ import { EmptyState } from '../components/EmptyState';
 import { TOOLTIP_ITEM, TOOLTIP_LABEL, TOOLTIP_STYLE } from '../components/TrendChart';
 import { Icon } from '../components/icons/Icon';
 import { countOpenIssues } from '../lib/issues';
+import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
+import { TodaySite } from '../components/TodaySite';
 import {
   addMilestone,
   daysSince,
@@ -64,6 +66,9 @@ export function Dashboard() {
   // 쓰기 정책(is_editor)과 일치 — 기존 시스템관리자(is_admin) 한정은 실무자·프로젝트관리자를
   // 부당하게 막던 회귀(B1)라 canEdit 으로 정정.
   const { canEdit } = useProjectRole(projectId);
+  // 메뉴 연계 ⑦(안전·TBM 시험 메뉴가 켜진 현장만): 오늘 공정·TBM·일보 한눈에.
+  const { enabled: menus } = useProjectMenus(projectId);
+  const tbmOn = isMenuOn(menus, 'tbm');
 
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
@@ -192,6 +197,8 @@ export function Dashboard() {
           </button>
         )}
       </div>
+
+      {tbmOn && <TodaySite projectId={projectId} date={todayISO()} logs={logs} />}
 
       {/* ---- Bento 대시보드 (U2) ---- */}
       <section className="bento-grid">

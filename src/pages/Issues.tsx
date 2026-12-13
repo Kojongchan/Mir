@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { BimViewCard } from '../components/model/BimViewCard';
+import { openBimView, type BimView } from '../lib/bimView';
+import { getTbmAreaImage } from '../lib/tbm/data';
 import { linkedClashOf } from '../lib/clashApi';
 import { CLASH_STATUS_LABEL, type ClashStatus } from '../lib/clash';
 import { EmptyState } from '../components/EmptyState';
@@ -1287,7 +1290,7 @@ function IssueDetail({
             <p className="muted" style={{ margin: 0 }}>내용 없음</p>
           )}
           <p className="muted issue-meta" style={{ margin: '8px 0 0' }}>
-            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at.slice(0, 10))}
+            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at)}
             {site && (
               <> · <UiIcon name="pin" size={11} /> GPS {site.lat.toFixed(6)}, {site.lng.toFixed(6)} ({new Date(site.taken_at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })})</>
             )}
@@ -1347,6 +1350,9 @@ function IssueDetail({
           )}
         </div>
       </section>
+
+      {/* TBM 근로자 제보에서 만든 이슈 — 그 TBM 의 작업 위치(BIM 화면)·위험 표시(메뉴 연계 ⑤, D44) */}
+      <TbmSourceCard issue={issue} />
 
       {/* 3D 뷰포인트/마크업 — 협의 근거 화면(카메라 state + 도형)을 이슈에 잔존 */}
       <section className="issue-block">
@@ -1898,5 +1904,33 @@ function LinkedClashNote({ issueId, status }: { issueId: string; status: IssueSt
     <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 바꾸면 간섭 결과의 상태도 함께 바뀝니다(완료 = 해결, 종료 = 승인)">
       간섭 결과 「{info.testName}」 · 간섭 상태 <b>{CLASH_STATUS_LABEL[info.status]}</b>
     </span>
+  );
+}
+
+/** TBM 제보에서 만든 이슈: 작업 위치(BIM) 카드 + TBM 링크. 사진은 TBM 에 있는 것을 보여 준다(두 번 저장하지 않음). */
+function TbmSourceCard({ issue }: { issue: Issue }) {
+  const navigate = useNavigate();
+  const tbm = issue.meta?.tbm as { id?: string; title?: string; date?: string; worker?: string } | undefined;
+  const bim = issue.meta?.bim as BimView | undefined;
+  const [img, setImg] = useState<string | null>(null);
+  useEffect(() => {
+    setImg(null);
+    if (!tbm?.id || !bim) return;
+    let live = true;
+    void getTbmAreaImage(tbm.id).then((v) => { if (live) setImg(v); }).catch(() => {});
+    return () => { live = false; };
+  }, [tbm?.id, bim]);
+  if (!tbm?.id) return null;
+  return (
+    <section className="issue-block issue-tbm">
+      <div className="issue-block__h">TBM 제보 — {tbm.date} 「{tbm.title}」{tbm.worker ? ` · ${tbm.worker}` : ''}</div>
+      <div className="issue-block__b">
+        {bim ? (
+          <BimViewCard title="작업 위치 (BIM)" purpose="작업 위치" view={bim} image={img} canEdit={false}
+            onPick={() => {}} onClear={() => {}} onShow={() => openBimView(navigate, issue.project_id, bim)} />
+        ) : <p className="muted" style={{ margin: 0 }}>이 TBM 에는 작업 위치(3D)가 없습니다.</p>}
+        <p style={{ margin: '8px 0 0' }}><Link to={`/project/${issue.project_id}/tbm?open=${tbm.id}`}>TBM 열기 →</Link></p>
+      </div>
+    </section>
   );
 }

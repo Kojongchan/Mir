@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Vector3, type Box3 } from 'three';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
@@ -7,6 +7,10 @@ import { listIssueCategories, type IssueCategory } from '../lib/issueCategories'
 import { addIssueViewpoint } from '../lib/issueViewpoints';
 import { MirIssueForm, MirIssuePins, MirIssuePopup, isMirView, type MirViewState } from '../components/model/MirIssueLayer';
 import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashPanel';
+import { BimPickBar } from '../components/model/BimPickBar';
+import { restoreBimView, useBimLocate } from '../components/model/useBimLocate';
+import type { BimMark } from '../lib/bimView';
+import type { BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
 import { AccFilePicker, type PickedAccFile } from '../components/AccFilePicker';
@@ -136,6 +140,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 간섭 결과 보기: A 초록·B 빨강, ghost = 나머지 반투명(아니면 그대로 표시).
   const [clashView, setClashView] = useState<{ a: number; b: number; mode: ClashViewMode } | null>(null);
   const linkedView = project ? (location.state as { applyApsState?: unknown } | null)?.applyApsState : undefined;
+  // BIM 연계(D44): 다른 메뉴가 화면을 붙이려고 넘어옴(state.bimPick — 아래 막대) · 「3D에서 보기」의 부재(state.bimShow — 열리면 선택)
+  const bimPick = project ? (location.state as { bimPick?: BimPick } | null)?.bimPick ?? null : null;
+  const bimShow = project ? (location.state as { bimShow?: { objects?: string[]; clip?: number[]; terrain?: boolean; marks?: BimMark[]; place?: string } } | null)?.bimShow ?? null : null;
+  const bimShowIds = bimShow?.objects ?? null;
   const linkedViewRef = useRef<MirViewState | null>(isMirView(linkedView) ? linkedView : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<TilesViewer | null>(null);
@@ -312,7 +320,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!viewer) return;
     const update = () => {
       const sheet = narrowScreen() ? document.querySelector<HTMLElement>('.threed-test--v2 .threed-test__panel') : null;
-      viewer.setBottomInset(sheet ? sheet.offsetHeight + 8 : 0);
+      // 넓은 화면의 BIM 지정 막대(화면 아래)도 가리지 않게.
+      const bar = !sheet && !narrowScreen() ? document.querySelector<HTMLElement>('.bim-pick') : null;
+      viewer.setBottomInset(sheet ? sheet.offsetHeight + 8 : bar ? bar.offsetHeight + 24 : 0);
     };
     update();
     window.addEventListener('resize', update);
@@ -759,6 +769,59 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     // anchors only grows here; a model change clears it (above)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, tree, settled, wantedIds, index, loadBoxes]);
+
+  // BIM 화면 지정 중에는 속성 창을 접어 화면을 넓힌다(모델 트리는 부재 고르기에 쓰므로 그대로)
+  const bimPicking = !!bimPick;
+  const bimLocating = !!bimPick?.locate;
+  useEffect(() => { if (bimPicking) setPropsOpen(false); }, [bimPicking]);
+  // 글에서 위치를 찾을 때는 모델 트리도 접어 그 구간을 넓게 본다(트리는 「모델 트리」로 다시 연다).
+  // 이슈 핀(번호 붙은 빨간 핀)도 끈다 — 위험 번호(①②)와 헷갈리지 않게(「이슈 핀」으로 다시 켠다).
+  useEffect(() => { if (bimLocating) { setTreeOpen(false); setPinsOn(false); } }, [bimLocating]);
+  // 단면 상자(장면 좌표)를 켜고 단면 버튼도 켠 상태로 · 지형 켜고 끄기 — 위치 찾기·「3D에서 보기」가 쓴다.
+  const showClip = useCallback((box: Box3) => {
+    viewerRef.current?.sectionBox(box);
+    setSection({ mode: 'box', axis: 2, gizmo: null });
+  }, []);
+  const setTerrain = useCallback((on: boolean) => { setTerrainOn(on); viewerRef.current?.setTerrainVisible(on); }, []);
+  // 글에 적힌 작업 위치(state.bimPick.locate): 속성으로 그 구간을 찾아 고르고, 옆에서 맞추고, 위험 표시를 그린다(D44).
+  const bimLocate = useBimLocate({
+    locate: bimPick?.locate ?? null,
+    ready: !!project && !!tree && settled && viewerReady,
+    getViewer: () => viewerRef.current,
+    loadColumns: (onProgress) => loadQuantities(onProgress),
+    loadBoxes, expand,
+    isExcluded: (id) => !!tree?.isExcluded(id),
+    select: (ids) => setSelection(ids),
+    setStatus, showClip, setTerrain,
+    // 4D 작업 연결 부재(중복 파일 쪽은 뺀다)
+    lookup: async (entries) => {
+      const found = await lookupValues(entries);
+      return tree?.excludedCount ? Object.fromEntries(Object.entries(found).map(([k, ids]) => [k, ids.filter((id) => !tree.isExcluded(id))])) : found;
+    },
+  });
+  // 지정 막대(화면 아래)에 그 구간이 가리지 않게 막대 위쪽 가운데에 맞춘다(넓은 화면 — 좁은 화면은 아래 판 처리를 따른다).
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !bimPicking || narrowScreen()) return;
+    const bar = document.querySelector<HTMLElement>('.bim-pick');
+    viewer.setBottomInset(bar ? bar.offsetHeight + 24 : 0);
+  }, [bimPicking, viewerReady, bimLocate.located, bimLocate.busy]);
+  // 「3D에서 보기」: 저장된 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤) + 단면·지형·위험 표시
+  const bimShown = useRef(false);
+  useEffect(() => {
+    if (!project || !tree || !settled || !bimShow || bimShown.current) return;
+    bimShown.current = true;
+    const viewer = viewerRef.current;
+    if (viewer) restoreBimView(viewer, bimShow, showClip, setTerrain);
+    if (!bimShowIds?.length) return;
+    void findExternalKept(bimShowIds).then(found => {
+      const ids = [...found.values()];
+      if (ids.length) {
+        setSelection(ids);
+        setStatus(bimShow.place ? `작업 위치: ${bimShow.place} — 부재 ${ids.length}개${bimShow.marks?.length ? ` · 위험 표시 ${bimShow.marks.length}개` : ''}` : `연결된 부재 ${ids.length}개를 선택했습니다.`);
+      }
+    }).catch(() => {});
+  }, [project, tree, settled, bimShow, bimShowIds, findExternalKept, showClip, setTerrain]);
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const focusIssue = useCallback((issue: Issue) => {
@@ -1211,6 +1274,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </div>
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
           <canvas ref={canvasRef} className="threed-test__canvas" />
+          {bimPick && (
+            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={selection}
+              externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''}
+              located={bimLocate.located} locating={bimLocate.busy} missed={bimLocate.missed} onAlt={bimLocate.chooseAlt} />
+          )}
           {missing && (
             <div className="threed-test__empty">
               <UiIcon name="cube" size={40} />

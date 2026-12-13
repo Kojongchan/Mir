@@ -1,0 +1,149 @@
+{
+  "base": "https://mir-rmtgqqybm-kojongchans-projects.vercel.app",
+  "results": [
+    {
+      "name": "로그인",
+      "ok": true,
+      "skipped": false,
+      "detail": "",
+      "secs": "1.3",
+      "shot": "01.png"
+    },
+    {
+      "name": "프로젝트 찾기(TEST 프로젝트)",
+      "ok": true,
+      "skipped": false,
+      "detail": "찾음",
+      "secs": "0.3",
+      "shot": "02.png"
+    },
+    {
+      "name": "이슈 목록·상태 필터",
+      "ok": true,
+      "skipped": false,
+      "detail": "선택지 8개",
+      "secs": "1.9",
+      "shot": "03.png"
+    },
+    {
+      "name": "간섭 이슈 상태 선택지(6단계)",
+      "ok": true,
+      "skipped": false,
+      "detail": "신규/검토중/검토완료/수정중/완료/보류",
+      "secs": "0.1",
+      "shot": "04.png"
+    },
+    {
+      "name": "간섭 이슈 상세: 연결된 간섭 결과 표시",
+      "ok": true,
+      "skipped": false,
+      "detail": "간섭 결과 「간섭 2026. 12. 8. 오전 11:18:32」 · 간섭 상태 신규",
+      "secs": "1.0",
+      "shot": "05.png"
+    },
+    {
+      "name": "이슈 → 간섭 항목 열기",
+      "ok": true,
+      "skipped": false,
+      "detail": "이슈의 간섭 결과: 「간섭 2026. 12. 8. 오전 11:18:32」 #364",
+      "secs": "26.3",
+      "shot": "06.png"
+    },
+    {
+      "name": "간섭 창: 기본값·도움말",
+      "ok": true,
+      "skipped": false,
+      "detail": "도움말 6개",
+      "secs": "5.4",
+      "shot": "07.png"
+    },
+    {
+      "name": "간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)",
+      "ok": true,
+      "skipped": false,
+      "detail": "최대 1,411건",
+      "secs": "13.7",
+      "shot": "08.png"
+    },
+    {
+      "name": "간섭 창: 지난 결과와 비교(새로 생김·남음·해결됨)",
+      "ok": true,
+      "skipped": false,
+      "detail": "새로 생김 508 · 남음 903(깊어짐 82) · 해결됨 22",
+      "secs": "1.0",
+      "shot": "09.png"
+    },
+    {
+      "name": "간섭 창: 보기 4가지·표시 해제",
+      "ok": true,
+      "skipped": false,
+      "detail": "전체 표시·반투명·투명·간섭 객체만",
+      "secs": "13.9",
+      "shot": "10.png"
+    },
+    {
+      "name": "통합모델 열기(모델 트리)",
+      "ok": true,
+      "skipped": false,
+      "detail": "트리 4.3s · 첫 화면(엔진) 0.2s",
+      "secs": "4.7",
+      "shot": "11.png"
+    },
+    {
+      "name": "숨기기 → 다시 보이기: 되돌리기 줄 닫힘",
+      "ok": true,
+      "skipped": false,
+      "detail": "숨김 → 줄 표시, 다시 켬 → 닫힘",
+      "secs": "2.3",
+      "shot": "12.png"
+    },
+    {
+      "name": "측정: 종류·스냅·방향, 끝내기",
+      "ok": true,
+      "skipped": false,
+      "detail": "거리·각도·면적, 자유·수평·수직, 끝내기",
+      "secs": "3.0",
+      "shot": "13.png"
+    },
+    {
+      "name": "단면: 평면 축·상자·손잡이, 끄기",
+      "ok": true,
+      "skipped": false,
+      "detail": "평면 X·Y·높이, 상자, 끄기",
+      "secs": "3.4",
+      "shot": "14.png"
+    },
+    {
+      "name": "시점 창: 현장 공유 관측점 목록",
+      "ok": true,
+      "skipped": false,
+      "detail": "관측점 0개",
+      "secs": "0.5",
+      "shot": "15.png"
+    },
+    {
+      "name": "4D/5D → 통합모델: 4D 상태가 넘어가지 않음",
+      "ok": true,
+      "skipped": false,
+      "detail": "4D 기준일 중간·미시공 숨김(계획 공정률 57.0%) → 통합모델: 패널·숨김 없음",
+      "secs": "12.1",
+      "shot": "16.png"
+    },
+    {
+      "name": "3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기",
+      "ok": true,
+      "skipped": false,
+      "detail": "WebGPU 없음 안내 표시(헤드리스)",
+      "secs": "1.9",
+      "shot": "17.png"
+    },
+    {
+      "name": "페이지 오류 없음",
+      "ok": true,
+      "skipped": false,
+      "detail": "없음",
+      "secs": "0.0",
+      "shot": "18.png"
+    }
+  ]
+}
