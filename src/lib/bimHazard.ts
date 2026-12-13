@@ -49,6 +49,8 @@ export interface HazardGeometry {
   clusters: Box6[];
   /** 바닥 높이(추정). */
   ground: number;
+  /** 땅속(터널·갱) — 장비·인양 반경 원은 구간 전체를 덮어 뜻이 없어 번호만. */
+  underground?: boolean;
 }
 
 /**
@@ -79,7 +81,7 @@ export function placeHazards(specs: readonly { cat: string; refs: readonly strin
     } else if (cat === 'falling') {
       const m = clamp(height * 0.25, 3, 12);
       marks.push({ ...base, shape: 'zone', polys: [rect(U, ground + 0.3, m)], at: [cx, cy, ground + 0.8] });
-    } else if (st.shape === 'ring') {
+    } else if (st.shape === 'ring' && !(g.underground && cat !== 'fire')) {
       const r = cat === 'fire' ? 11 : cat === 'lift' ? Math.max(half + 5, 12) : Math.max(half + 10, 15);
       const z = cat === 'fire' ? U[5] : ground + 0.3;
       const ang = [Math.PI / 4, (5 * Math.PI) / 4, (3 * Math.PI) / 4, (7 * Math.PI) / 4][ringTurn++ % 4];

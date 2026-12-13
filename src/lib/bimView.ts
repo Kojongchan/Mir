@@ -69,9 +69,10 @@ export interface BimPick {
   returnTo: string;
   /**
    * 글에서 위치 찾기(있으면 통합모델이 열리며 그 구간을 찾아 맞추고 위험 표시를 그린다).
-   * text: 위치를 찾을 글(제목·작업 구역·작업 내용 — 표준 문장은 빼고), hazards: 위험 종류별 항목 id.
+   * text: 위치를 찾을 글(제목·작업 구역·작업 내용 — 표준 문장은 빼고), extra: 위치가 있을 수도 있는 글(직접 쓴 위험·수칙 —
+   * 번호·측점만 쓴다), hazards: 위험 종류별 항목 id.
    */
-  locate?: { text: string; hazards: { cat: string; refs: string[] }[] };
+  locate?: { text: string; extra?: string; hazards: { cat: string; refs: string[] }[] };
 }
 
 export interface BimPicked { pick: BimPick; view: BimView; image: string | null }

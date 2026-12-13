@@ -320,7 +320,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!viewer) return;
     const update = () => {
       const sheet = narrowScreen() ? document.querySelector<HTMLElement>('.threed-test--v2 .threed-test__panel') : null;
-      viewer.setBottomInset(sheet ? sheet.offsetHeight + 8 : 0);
+      // 넓은 화면의 BIM 지정 막대(화면 아래)도 가리지 않게.
+      const bar = !sheet && !narrowScreen() ? document.querySelector<HTMLElement>('.bim-pick') : null;
+      viewer.setBottomInset(sheet ? sheet.offsetHeight + 8 : bar ? bar.offsetHeight + 24 : 0);
     };
     update();
     window.addEventListener('resize', update);
@@ -770,7 +772,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
 
   // BIM 화면 지정 중에는 속성 창을 접어 화면을 넓힌다(모델 트리는 부재 고르기에 쓰므로 그대로)
   const bimPicking = !!bimPick;
+  const bimLocating = !!bimPick?.locate;
   useEffect(() => { if (bimPicking) setPropsOpen(false); }, [bimPicking]);
+  // 글에서 위치를 찾을 때는 모델 트리도 접어 그 구간을 넓게 본다(트리는 「모델 트리」로 다시 연다).
+  useEffect(() => { if (bimLocating) setTreeOpen(false); }, [bimLocating]);
   // 단면 상자(장면 좌표)를 켜고 단면 버튼도 켠 상태로 · 지형 켜고 끄기 — 위치 찾기·「3D에서 보기」가 쓴다.
   const showClip = useCallback((box: Box3) => {
     viewerRef.current?.sectionBox(box);
@@ -780,7 +785,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 글에 적힌 작업 위치(state.bimPick.locate): 속성으로 그 구간을 찾아 고르고, 옆에서 맞추고, 위험 표시를 그린다(D44).
   const bimLocate = useBimLocate({
     locate: bimPick?.locate ?? null,
-    ready: !!project && !!tree && settled && !!viewerRef.current,
+    ready: !!project && !!tree && settled && viewerReady,
     getViewer: () => viewerRef.current,
     loadColumns: (onProgress) => loadQuantities(onProgress),
     loadBoxes, expand,
@@ -788,6 +793,13 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     select: (ids) => setSelection(ids),
     setStatus, showClip, setTerrain,
   });
+  // 지정 막대(화면 아래)에 그 구간이 가리지 않게 막대 위쪽 가운데에 맞춘다(넓은 화면 — 좁은 화면은 아래 판 처리를 따른다).
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !bimPicking || narrowScreen()) return;
+    const bar = document.querySelector<HTMLElement>('.bim-pick');
+    viewer.setBottomInset(bar ? bar.offsetHeight + 24 : 0);
+  }, [bimPicking, viewerReady, bimLocate.located, bimLocate.busy]);
   // 「3D에서 보기」: 저장된 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤) + 단면·지형·위험 표시
   const bimShown = useRef(false);
   useEffect(() => {

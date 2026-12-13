@@ -65,6 +65,14 @@ test('교각 번호 + 상·하선 + 부재 낱말', () => {
   assert.deepEqual(both.alts.map(a => a.label).sort(), ['상선만', '하선만']);
 });
 
+test('위험·수칙 글(extra)은 번호·측점에만 — 「안전난간」이 부재로 잡히지 않는다', () => {
+  const r = L.resolveLocation(index, '가람교 상선 P3~P5 코핑 거푸집 설치', '코핑 단부 안전난간 설치 후 작업');
+  assert.equal(r.ids.length, 3);
+  assert.ok(!r.deck.want);
+  const only = L.resolveLocation(index, '거푸집 조립', 'P4 교각 상부 개구부 덮개 확인');
+  assert.equal(only.ids.length, 6, '수칙에만 적힌 교각 번호도 찾는다(상·하선)');
+});
+
 test('교대 말뚝: 낱말을 모두 가진 묶음 먼저', () => {
   const r = L.resolveLocation(index, '가람교 하선 A1 교대 말뚝 두부 정리');
   assert.equal(r.ids.length, 1);

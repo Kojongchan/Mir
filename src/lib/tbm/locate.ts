@@ -1,6 +1,7 @@
 /**
- * TBM → 통합모델 작업 위치 찾기(D44): 위치를 찾을 글(제목·작업 구역·직접 적은 작업·수칙·전달 사항 — 표준 문장은 빼서
- * 「거더 위에서는…」 같은 일반 문장이 위치로 잡히지 않게)과, 위험·수칙 줄을 위험 종류별로 묶은 것.
+ * TBM → 통합모델 작업 위치 찾기(D44): 위치를 찾을 글(제목·작업 구역·직접 적은 작업·전달 사항 — 표준 문장은 빼서
+ * 「거더 위에서는…」 같은 일반 문장이 위치로 잡히지 않게), 직접 적은 위험·수칙(번호·측점만 — 「안전난간」이 부재로 잡히지
+ * 않게), 위험·수칙 줄을 위험 종류별로 묶은 것.
  */
 import { CATS } from './phrases';
 import type { TbmLine } from './core';
@@ -11,9 +12,10 @@ export function inferCat(text: string): string | null {
   return null;
 }
 
-export function tbmLocate(s: { title: string; area: string | null; lines: readonly TbmLine[] }): { text: string; hazards: { cat: string; refs: string[] }[] } {
+export function tbmLocate(s: { title: string; area: string | null; lines: readonly TbmLine[] }): { text: string; extra: string; hazards: { cat: string; refs: string[] }[] } {
   const own = s.lines.filter((l) => !l.phraseKey);
-  const text = [s.title, s.area ?? '', ...own.map((l) => l.ko)].filter(Boolean).join('\n');
+  const text = [s.title, s.area ?? '', ...own.filter((l) => l.kind !== 'rule').map((l) => l.ko)].filter(Boolean).join('\n');
+  const extra = own.filter((l) => l.kind === 'rule').map((l) => l.ko).join('\n');
   const order: string[] = [];
   const refs = new Map<string, string[]>();
   for (const l of s.lines) {
@@ -22,5 +24,5 @@ export function tbmLocate(s: { title: string; area: string | null; lines: readon
     if (!refs.has(cat)) { order.push(cat); refs.set(cat, []); }
     refs.get(cat)!.push(l.id);
   }
-  return { text, hazards: order.map((cat) => ({ cat, refs: refs.get(cat)! })) };
+  return { text, extra, hazards: order.map((cat) => ({ cat, refs: refs.get(cat)! })) };
 }

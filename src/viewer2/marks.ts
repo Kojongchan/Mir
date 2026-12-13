@@ -72,7 +72,7 @@ export class MarkLayer {
         for (let i = 0; i < 72; i++) { const a = (i / 72) * Math.PI * 2; ring.push(toScene(m.c[0] + Math.cos(a) * m.r, m.c[1] + Math.sin(a) * m.r, m.c[2])); }
         polys.push(ring);
       }
-      const fill = m.shape === 'zone' || m.shape === 'ring';
+      const fill = m.shape === 'zone';
       for (const poly of polys) {
         if (poly.length < 2) continue;
         if (fill && poly.length >= 3) {
@@ -81,7 +81,7 @@ export class MarkLayer {
           const pos: number[] = [];
           for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; pos.push(ctr.x, ctr.y, ctr.z, a.x, a.y, a.z, b.x, b.y, b.z); }
           const geo = new BufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
-          const mesh = new Mesh(geo, new MeshBasicMaterial({ color, transparent: true, opacity: m.shape === 'zone' ? 0.24 : 0.1, side: DoubleSide, depthTest: false, depthWrite: false }));
+          const mesh = new Mesh(geo, new MeshBasicMaterial({ color, transparent: true, opacity: 0.2, side: DoubleSide, depthTest: false, depthWrite: false }));
           mesh.renderOrder = 1;
           this.scene.add(mesh);
         }

@@ -44,8 +44,14 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, loc
       const ids = selection.slice(-300);
       const objects = (await Promise.all(ids.map((id) => externalOf(id).catch(() => null)))).filter((x): x is string => !!x);
       const names = [...new Set(ids.map((id) => nameOf(id)).filter(Boolean))].slice(0, 12);
-      let image = await toDataUrl(await viewer.snapshot(1280));
-      if (image.length > 380_000) image = await toDataUrl(await viewer.snapshot(880));
+      // 사진은 막대 자리 없이 그 구간이 가운데 오게(화면은 막대 위쪽 가운데에 맞춰 둔다).
+      const inset = viewer.bottomInset;
+      if (inset) viewer.setBottomInset(0);
+      let image: string;
+      try {
+        image = await toDataUrl(await viewer.snapshot(1280));
+        if (image.length > 380_000) image = await toDataUrl(await viewer.snapshot(880));
+      } finally { if (inset) viewer.setBottomInset(inset); }
       const view: BimView = {
         engine: 'mir', ...viewer.getView(), objects, names, count: ids.length, at: new Date().toISOString(),
         ...(located ? { place: located.place, marks: located.marks, ...(located.clip ? { clip: located.clip } : {}), ...(located.terrain === false ? { terrain: false } : {}) } : {}),

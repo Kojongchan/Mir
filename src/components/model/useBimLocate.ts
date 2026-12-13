@@ -75,7 +75,7 @@ export function useBimLocate(d: Deps) {
   const [missed, setMissed] = useState(false);
   const [busy, setBusy] = useState(false);
   const indexRef = useRef<LocIndex | null>(null);
-  const textRef = useRef('');
+  const textRef = useRef({ text: '', extra: '' });
   const ran = useRef(false);
   const dRef = useRef(d);
   useEffect(() => { dRef.current = d; });
@@ -130,7 +130,7 @@ export function useBimLocate(d: Deps) {
       if (gs.length) ground = gs[Math.floor(gs.length / 2)];
     } else if (res.underground) ground = workBox[2] + 0.3;
     // 위험 표시(구조물 전체로 넓으면 자리가 의미 없어 그리지 않는다).
-    const marks = res.broad || !locate ? [] : placeHazards(locate.hazards, { clusters: clusters(each), ground });
+    const marks = res.broad || !locate ? [] : placeHazards(locate.hazards, { clusters: clusters(each), ground, underground: res.underground });
     // 화면 맞춤: 작업 부재 + 교각 전체 높이 + 표시.
     const frame = [...workBox] as Box6;
     for (const b of pierBoxes) grow(frame, b);
@@ -152,7 +152,7 @@ export function useBimLocate(d: Deps) {
     return true;
   }, []);
 
-  const run = useCallback(async (text: string) => {
+  const run = useCallback(async (text: string, extra = '') => {
     const { loadColumns, setStatus } = dRef.current;
     setBusy(true); setMissed(false);
     try {
@@ -162,8 +162,8 @@ export function useBimLocate(d: Deps) {
         if (!cols) throw new Error('모델 속성을 읽지 못했습니다.');
         indexRef.current = buildLocIndex(cols);
       }
-      textRef.current = text;
-      const res = resolveLocation(indexRef.current, text);
+      textRef.current = { text, extra };
+      const res = resolveLocation(indexRef.current, text, extra);
       if (!res || !(await apply(res))) {
         setMissed(true); setLocated(null);
         setStatus('글에서 작업 위치를 찾지 못했습니다 — 부재를 직접 고르세요.');
@@ -179,12 +179,12 @@ export function useBimLocate(d: Deps) {
   useEffect(() => {
     if (!d.locate || !d.ready || ran.current) return;
     ran.current = true;
-    void run(d.locate.text);
+    void run(d.locate.text, d.locate.extra ?? '');
   }, [d.locate, d.ready, run]);
 
   /** 다른 후보(상선만·하선만…) — 글에 그 말을 더해 다시 찾는다. */
   const chooseAlt = useCallback((label: string) => {
-    void run(`${textRef.current} ${label.replace(/만$/, '')}`);
+    void run(`${textRef.current.text} ${label.replace(/만$/, '')}`, textRef.current.extra);
   }, [run]);
 
   return { located, missed, busy, chooseAlt };

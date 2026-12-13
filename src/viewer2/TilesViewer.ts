@@ -579,6 +579,9 @@ export class TilesViewer {
     return counted;
   }
 
+  /** The bottom inset in CSS pixels (setBottomInset). */
+  get bottomInset(): number { return this.inset; }
+
   /** Keep the view centred above a panel covering the bottom `px` CSS pixels (0 = none). */
   setBottomInset(px: number): void {
     const inset = Math.max(0, Math.round(px));

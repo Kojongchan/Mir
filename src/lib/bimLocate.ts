@@ -234,10 +234,13 @@ const UNDER = /터널|갱|수직구|환기구|집수정/;
 
 /**
  * 글 → 위치. 번호(P·A·S·#)·측점·n구간이 있으면 그것으로, 없으면 구간·세부 이름 낱말로, 그것도 없으면 구조물 이름만(broad).
- * 아무것도 못 찾으면 null.
+ * `extra`(위험·수칙처럼 위치가 있을 수도 있는 글)는 번호·측점·구간·구조물 이름에만 쓰고, 부재 낱말·좁히기에는 쓰지 않는다
+ * (「코핑 단부 안전난간 설치」의 「난간」이 방호벽 작업으로 잡히지 않게). 아무것도 못 찾으면 null.
  */
-export function resolveLocation(index: LocIndex, text: string): LocResult | null {
-  const q = parseLocation(text);
+export function resolveLocation(index: LocIndex, text: string, extra = ''): LocResult | null {
+  const prim = parseLocation(text);
+  const all = extra.trim() ? parseLocation(`${text}\n${extra}`) : prim;
+  const q: LocQuery = { ...all, members: prim.members, deck: prim.deck };
   const groups = index.groups;
   // 1) 구조물: 이름이 글에 있는 것(연제천처럼 줄기만 있으면 그 줄기의 구조물 모두).
   const bases = [...new Set(groups.map(g => g.base))];
@@ -292,7 +295,7 @@ export function resolveLocation(index: LocIndex, text: string): LocResult | null
 
   // 2) 이름 낱말로 한 번 더(번호·측점으로 고른 것 안에서 「집수정굴착」처럼 더 맞는 묶음이 있으면 그것만).
   if (!broad && pick.length > 1) {
-    const score = (g: LocGroup) => { let sc = 0; for (const t of g.tokens) if (t !== g.base && !g.base.includes(t) && q.text.includes(t)) sc += index.idf.get(t) ?? 1; return sc; };
+    const score = (g: LocGroup) => { let sc = 0; for (const t of g.tokens) if (t !== g.base && !g.base.includes(t) && prim.text.includes(t)) sc += index.idf.get(t) ?? 1; return sc; };
     const sc = pick.map(score), best = Math.max(...sc);
     if (best > 0) pick = pick.filter((_, i) => sc[i] >= best * 0.999);
   }
