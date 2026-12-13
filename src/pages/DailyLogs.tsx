@@ -371,7 +371,7 @@ export function DailyLogs() {
           <textarea rows={4} value={form.content} placeholder={'금일 작업 내용 (줄마다 하나씩)\n예: P12 교각 코핑 철근 조립'} onChange={(e) => setForm({ ...form, content: e.target.value })} />
         </label>
         {tbmOn && (
-          <label className="daily-form__content">내일 작업 예정 <span className="muted">— 다음 날 TBM의 작업 줄로 불러옵니다</span>
+          <label className="daily-form__content"><span>내일 작업 예정 <small className="muted">— 다음 날 TBM의 「오늘 작업」으로 불러옵니다</small></span>
             <textarea rows={2} value={form.tomorrow} placeholder={'줄마다 하나씩\n예: 연제교 상선 P6~P8 코핑 거푸집 설치'} onChange={(e) => setForm({ ...form, tomorrow: e.target.value })} />
           </label>
         )}
