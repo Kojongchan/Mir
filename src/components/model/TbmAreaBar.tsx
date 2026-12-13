@@ -53,7 +53,7 @@ export function TbmAreaBar({ pick, projectId, getViewer, selection, externalOf, 
     <div className="tbm3d-bar" role="region" aria-label="TBM 작업 구역 지정">
       <div className="tbm3d-bar__text">
         <b>TBM 「{pick.title}」 작업 구역 지정</b>
-        <span>오늘 작업할 곳이 잘 보이게 시점을 맞추고, 작업 부재를 고르세요(Ctrl·Shift 로 여러 개). 고른 부재는 강조되어 사진에 남습니다.</span>
+        <span>작업 부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
         {err && <span className="tbm3d-bar__err">{err}</span>}
       </div>
       <span className="tbm3d-bar__count">고른 부재 <b>{selection.length}</b>개</span>

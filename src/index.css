@@ -9961,7 +9961,7 @@ textarea.input {
 .tbm-area__empty.muted { margin: 0; font-size: 13px; }
 
 /* 통합모델 화면 위 「TBM 작업 구역 지정」 막대(TBM 에서 들어왔을 때만) */
-.tbm3d-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; width: min(860px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+.tbm3d-bar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30; width: min(820px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: var(--radius-xl); background: color-mix(in srgb, var(--color-bg-elevated) 94%, transparent); border: 1px solid color-mix(in srgb, var(--color-brand-primary) 40%, var(--color-border-default)); box-shadow: var(--shadow-lg); backdrop-filter: blur(6px); }
 .tbm3d-bar__text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .tbm3d-bar__text b { font-size: 14px; color: var(--color-text-primary); }

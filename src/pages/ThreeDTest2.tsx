@@ -764,6 +764,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, tree, settled, wantedIds, index, loadBoxes]);
 
+  // TBM 작업 구역 지정 중에는 속성 창을 접어 화면을 넓힌다(모델 트리는 부재 고르기에 쓰므로 그대로)
+  const tbmPicking = !!tbmArea;
+  useEffect(() => { if (tbmPicking) setPropsOpen(false); }, [tbmPicking]);
   // TBM 「3D에서 보기」: 저장된 작업 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤)
   const tbmShown = useRef(false);
   useEffect(() => {
