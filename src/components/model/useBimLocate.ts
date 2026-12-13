@@ -119,9 +119,24 @@ export function useBimLocate(d: Deps) {
     const workBox = each.reduce((u, b) => grow(u, b), [...EMPTY] as Box6);
     if (!ok(workBox)) return false;
     if (!axis) axis = principalAxis(each.map(centre));
-    // 바닥: 교각이면 가장 긴 부재(기둥)의 아래(기초 윗면 ≈ 지반), 땅속이면 바닥 조금 위, 아니면 맨 아래.
+    // 바닥: 땅 위 구조물은 작업 부재 둘레에서 아래로 재 본 실제 지면(지형·도로 — 기초·말뚝은 땅속이라 쓰지 않는다).
+    // 못 재면 교각의 가장 긴 부재(기둥) 아래, 땅속이면 바닥 조금 위, 아니면 맨 아래.
     let ground = workBox[2];
-    if (pierKeys.length) {
+    const cl = clusters(each);
+    const probes: number[] = [];
+    if (!res.underground) {
+      for (const b of cl.slice(0, 8)) {
+        const [cx, cy] = centre(b), hx = (b[3] - b[0]) / 2 + 4, hy = (b[4] - b[1]) / 2 + 4;
+        for (const [dx, dy] of [[hx, 0], [-hx, 0], [0, hy], [0, -hy]]) {
+          const z = viewer.groundAt(cx + dx, cy + dy, b[2] + (b[5] - b[2]) * 0.6);
+          if (z !== null && z < b[5] - 0.5) probes.push(z);
+        }
+      }
+    }
+    if (probes.length >= 2) {
+      probes.sort((a, b) => a - b);
+      ground = probes[Math.floor(probes.length / 2)];
+    } else if (pierKeys.length) {
       const gs = pierKeys.map(k => {
         const ms = res.deck!.piers[k].map(id => boxOf([id])).filter(ok);
         const tall = ms.sort((a, b) => (b[5] - b[2]) - (a[5] - a[2]))[0];
@@ -130,10 +145,12 @@ export function useBimLocate(d: Deps) {
       if (gs.length) ground = gs[Math.floor(gs.length / 2)];
     } else if (res.underground) ground = workBox[2] + 0.3;
     // 위험 표시(구조물 전체로 넓으면 자리가 의미 없어 그리지 않는다).
-    const marks = res.broad || !locate ? [] : placeHazards(locate.hazards, { clusters: clusters(each), ground, underground: res.underground });
+    const marks = res.broad || !locate ? [] : placeHazards(locate.hazards, { clusters: cl, ground, underground: res.underground });
     // 화면 맞춤: 작업 부재 + 교각 전체 높이 + 표시.
     const frame = [...workBox] as Box6;
     for (const b of pierBoxes) grow(frame, b);
+    // 땅속 기초·말뚝까지 맞추면 멀고 낮아진다 — 땅 위는 지면 조금 아래까지만.
+    if (!res.underground) frame[2] = Math.max(frame[2], Math.min(ground - 2, workBox[2]));
     const fit = marksBox(frame, marks);
     const twinBox = res.twin.length ? boxOf(res.twin) : null;
     const away: [number, number, number] | null = twinBox && ok(twinBox) ? [...centre(twinBox), (twinBox[2] + twinBox[5]) / 2] : null;

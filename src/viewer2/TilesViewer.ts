@@ -1324,6 +1324,17 @@ export class TilesViewer {
     r.clippingPlanes = planes;
   }
 
+  /**
+   * 모델 좌표 (x, y) 의 바닥 높이 — `zFrom` 에서 아래로 쏜 첫 맞은 곳(지형·구조물). 못 맞으면 null.
+   * 교각 옆에서 재면 기초·말뚝(땅속)이 아니라 실제 지면이 나온다(위험 구역을 땅 위에 놓기).
+   */
+  groundAt(x: number, y: number, zFrom: number, reach = 300): number | null {
+    const o = this.modelToScene(x, y, zFrom);
+    const down = this.modelToScene(x, y, zFrom - 1).sub(o).normalize();
+    const hit = this.castRay(o, down, 0, reach);
+    return hit ? this.sceneToModel(hit.point.x, hit.point.y, hit.point.z)[2] : null;
+  }
+
   /** 위험 표시(모델 좌표)를 그린다 — null 이면 지운다. */
   setMarks(marks: readonly BimMark[] | null): void {
     this.marks.set(marks, (x, y, z) => this.modelToScene(x, y, z));
