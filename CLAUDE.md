@@ -35,6 +35,9 @@ npm run typecheck  # 타입체크 (= 린트 역할, 커밋 전 통과 필수)
 - DB 스키마 변경은 새 마이그레이션 파일로 추가 (기존 파일 수정 X).
 - 커밋·PR 본문에 모델 식별자/내부 정보 넣지 않기.
 - 작업 범위를 벗어나는 대규모 리팩터링은 먼저 사용자에게 확인.
+- Supabase(SQL·마이그레이션)·Vercel(미리보기 배포·조회)은 `.claude/settings.json` 에서 승인 없이 돈다(사용자 12-14 — 밤사이 진행). 그만큼
+  **운영 DB 의 되돌리기 어려운 작업(행 삭제·표/칸 삭제·대량 수정, TEST 프로젝트 자료 제외)은 실행 전에 반드시 사용자에게 먼저 묻는다**.
+  마이그레이션은 추가형만 바로 적용, 삭제형(예: 0050)은 「반영」 뒤에. Vercel 운영 배포·도메인·결제·삭제 도구는 허용 목록에 없다(승인 필요).
 - **모든 기능은 BIM 과 연계(D44)** — 최소한 통합모델 화면(뷰) 하나라도. 공용 부품 `src/lib/bimView.ts`·`BimPickBar`·`BimViewCard` 를 쓰고, 기획 단계에 「BIM 연계」를 적는다(`docs/상세기획안_2026-12.md` 0-5).
 - 배포 화면 자동 점검 `scripts/smoke-check.mjs`(Vercel 배포마다 `.github/workflows/smoke.yml`): 화면·버튼 이름·흐름을 바꾸면 점검도 같이 고친다.
   로컬 실행: `SMOKE_BASE=<주소> MIR_TEST_USERNAME=… MIR_TEST_PASSWORD=… node scripts/smoke-check.mjs`(playwright 필요).
