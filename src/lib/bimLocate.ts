@@ -211,6 +211,8 @@ export interface LocResult {
   underground: boolean;
   /** 같은 번호의 쌍둥이 구조물(상선을 찾았으면 하선 P3~P5) — 앞을 가리지 않게 그 반대쪽에서 본다. */
   twin: number[];
+  /** 'links' = 공정(4D) 작업에 연결된 부재로 찾음(글이 아니라). */
+  via?: 'links';
 }
 
 /** 번호 목록 → 「P3~P5·A1」. */
@@ -399,7 +401,7 @@ export function resolveObjects(index: LocIndex, ids: readonly number[], label = 
     ? index.groups.filter(g => g.side && !sides.has(g.side) && hit.some(h => h.base === g.base && h.codes.some(c => g.codes.includes(c)))).flatMap(g => g.ids)
     : [];
   return {
-    ids: [...want], place: [where, label].filter(Boolean).join(' — ') || label, found: label ? [label] : [],
+    ids: [...want], place: [where, label].filter(Boolean).join(' — ') || label, found: [], via: 'links',
     broad: false, alts: [], deck: null,
     underground: hit.length > 0 && hit.every(g => UNDER.test(`${g.lv5} ${g.lv6} ${g.lv7}`)),
     twin,

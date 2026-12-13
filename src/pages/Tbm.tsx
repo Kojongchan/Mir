@@ -22,7 +22,7 @@ import {
   deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
   photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
   type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations, lastDailyPlan,
-  browserTranslateToKo, tbmReportIssues,
+  browserTranslateToKoQuick, tbmReportIssues,
 } from '../lib/tbm/data';
 import { ContentTab, DeviceSign, phraseLines, RecordTab, RunTab, TranslateTab, type TbmCtl } from '../components/tbm/TbmTabs';
 import { Presenter } from '../components/tbm/Presenter';
@@ -395,10 +395,11 @@ export function Tbm() {
     void tbmReportIssues(projectId, cur.id).then((m) => { if (live) setReportIssues(m); });
     return () => { live = false; };
   }, [projectId, cur?.id]);
+  const [issueBusy, setIssueBusy] = useState<string | null>(null);
   const makeIssue = async (a: TbmAck) => {
-    if (!cur || !a.comment) return;
-    let ko: string | null = a.lang === 'ko' ? a.comment : null;
-    if (!ko) { try { ko = await browserTranslateToKo(a.lang, a.comment); } catch { ko = null; } }
+    if (!cur || !a.comment || issueBusy) return;
+    setIssueBusy(a.id);
+    const ko: string | null = a.lang === 'ko' ? a.comment : await browserTranslateToKoQuick(a.lang, a.comment);
     const langName = a.lang === 'ko' ? '한국어' : LANG_BY_CODE[a.lang as LangCode]?.ko ?? a.lang;
     const head = (ko ?? a.comment).replace(/\s+/g, ' ').trim();
     const place = cur.area_view?.place ?? cur.area ?? '';
@@ -419,8 +420,9 @@ export function Tbm() {
         },
       }, profile?.full_name ?? profile?.username ?? null);
       setReportIssues((m) => ({ ...m, [a.id]: id }));
-      setMsg(`${a.worker_name} 의 제보를 안전 이슈로 만들었습니다${cur.area_view ? ' — 작업 위치(3D)가 함께 붙었습니다' : ''}.`);
+      setMsg(`${a.worker_name} 의 제보를 안전 이슈로 만들었습니다${cur.area_view ? ' — 작업 위치(3D)가 함께 붙었습니다' : ''}${ko || a.lang === 'ko' ? '' : ' (이 브라우저에 번역 모델이 없어 제목은 원문입니다 — 「한국어로」로 번역해 이슈를 고칠 수 있습니다)'}.`);
     } catch (e) { setMsg(`이슈 만들기 실패: ${errMessage(e)}`); }
+    finally { setIssueBusy(null); }
   };
 
   // ---------- 작업 구역(BIM) ----------
@@ -463,7 +465,7 @@ export function Tbm() {
   const ctl: TbmCtl | null = cur ? {
     projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg,
     areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan, acts, notices,
-    reportIssues, onMakeIssue: (a) => void makeIssue(a), onOpenIssue: (id) => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: id } }),
+    reportIssues, issueBusy, onMakeIssue: (a) => void makeIssue(a), onOpenIssue: (id) => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: id } }),
   } : null;
   const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;
   const heat = heatLevel(cur?.weather.feels);

@@ -289,6 +289,19 @@ export async function browserTranslateToKo(source: string, text: string): Promis
   try { return await tr.translate(text); } finally { tr.destroy?.(); }
 }
 
+/**
+ * 기다리지 않는 한국어 번역(이슈 제목 등): 이 브라우저에 그 언어 모델이 이미 있을 때만, `ms` 안에. 아니면 null
+ * (모델을 내려받아야 하면 create 가 오래 걸리거나 멈출 수 있다).
+ */
+export async function browserTranslateToKoQuick(source: string, text: string, ms = 6000): Promise<string | null> {
+  const t = T();
+  if (!t) return null;
+  try {
+    if ((await t.availability({ sourceLanguage: source, targetLanguage: 'ko' })) !== 'available') return null;
+    return await Promise.race([browserTranslateToKo(source, text), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+  } catch { return null; }
+}
+
 /** 여러 문장을 한 언어로 — 사용자 클릭 안에서 불러야 모델 내려받기가 허락된다. */
 export async function browserTranslate(lang: LangCode, texts: string[]): Promise<string[]> {
   const t = T();

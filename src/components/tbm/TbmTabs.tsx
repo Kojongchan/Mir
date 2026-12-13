@@ -43,6 +43,8 @@ export interface TbmCtl {
   notices: Post[];
   /** 메뉴 연계 ⑤: 제보(확인 기록 id) → 만든 이슈 id. */
   reportIssues: Record<string, string>;
+  /** 이슈를 만드는 중인 제보(확인 기록 id). */
+  issueBusy: string | null;
   onMakeIssue: (a: TbmAck) => void;
   onOpenIssue: (issueId: string) => void;
 }
@@ -538,7 +540,7 @@ export function RecordTab({ ctl, acks, onRefreshAcks, photoUrls, onAddPhotos, on
                           {tr[a.id] ? <span className="tbm-roster__tr">→ {tr[a.id]}</span> : a.lang !== 'ko' && <button type="button" className="btn btn--ghost btn--sm" onClick={() => void translate(a)}><TbmIcon name="translate" size={14} />한국어로</button>}
                           {ctl.reportIssues[a.id]
                             ? <button type="button" className="btn btn--sm tbm-roster__issue is-made" onClick={() => ctl.onOpenIssue(ctl.reportIssues[a.id])}><TbmIcon name="check" size={14} />이슈 보기</button>
-                            : canEdit && <button type="button" className="btn btn--sm tbm-roster__issue" title="안전 이슈로 등록 — 작업 위치(3D)가 함께 붙습니다" onClick={() => ctl.onMakeIssue(a)}><TbmIcon name="alert" size={14} />이슈로 만들기</button>}
+                            : canEdit && <button type="button" className="btn btn--sm tbm-roster__issue" title="안전 이슈로 등록 — 작업 위치(3D)가 함께 붙습니다" disabled={!!ctl.issueBusy} onClick={() => ctl.onMakeIssue(a)}><TbmIcon name="alert" size={14} />{ctl.issueBusy === a.id ? '만드는 중…' : '이슈로 만들기'}</button>}
                         </>
                       ) : <span className="muted">-</span>}
                     </td>

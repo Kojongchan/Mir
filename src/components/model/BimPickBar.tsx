@@ -69,7 +69,7 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, loc
           : located ? (
             <>
               <span className="bim-pick__place">
-                <span className="bim-pick__tag">{located.broad ? '구조물 전체' : '찾은 위치'}</span>
+                <span className="bim-pick__tag">{located.broad ? '구조물 전체' : located.via === 'links' ? `4D 연결 부재 ${located.count}개` : '찾은 위치'}</span>
                 <strong>{located.place}</strong>
                 {located.found.length > 0 && <em>글의 「{located.found.join('」 「')}」</em>}
               </span>

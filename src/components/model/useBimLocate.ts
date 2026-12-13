@@ -24,6 +24,8 @@ export interface Located {
   marks: BimMark[];
   clip?: number[];
   terrain?: boolean;
+  /** 'links' = 공정(4D) 작업에 연결된 부재로 찾음. */
+  via?: 'links';
 }
 
 interface Deps {
@@ -168,7 +170,7 @@ export function useBimLocate(d: Deps) {
     select(work);
     viewer.setMarks(marks);
     viewer.frameSide(fit, axis, res.underground ? 55 : 25, away);
-    setLocated({ place: res.place, found: res.found, broad: res.broad, count: work.length, alts: res.alts.map(a => ({ label: a.label })), marks, clip, terrain });
+    setLocated({ place: res.place, found: res.found, broad: res.broad, count: work.length, alts: res.alts.map(a => ({ label: a.label })), marks, clip, terrain, via: res.via });
     return true;
   }, []);
 
