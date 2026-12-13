@@ -10528,3 +10528,4 @@ textarea.input {
 .today-site__note { color: #b45309; }
 .today-site__bim { margin-left: 6px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); background: transparent; font-size: 11px; cursor: pointer; }
 @media (max-width: 760px) { .today-site__cols { grid-template-columns: 1fr; } }
+.today-site__col li.is-done { color: #15803d; }

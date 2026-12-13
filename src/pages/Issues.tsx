@@ -1290,7 +1290,7 @@ function IssueDetail({
             <p className="muted" style={{ margin: 0 }}>내용 없음</p>
           )}
           <p className="muted issue-meta" style={{ margin: '8px 0 0' }}>
-            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at.slice(0, 10))}
+            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at)}
             {site && (
               <> · <UiIcon name="pin" size={11} /> GPS {site.lat.toFixed(6)}, {site.lng.toFixed(6)} ({new Date(site.taken_at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })})</>
             )}

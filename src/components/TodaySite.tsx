@@ -29,16 +29,18 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
   }, [projectId, date]);
 
   const log = logs.find((l) => l.log_date === date) ?? null;
+  // 오늘 일보에 「완료」로 적은 공정(4D) 작업
+  const doneToday = new Set((log?.progress ?? []).filter((p) => p.state === 'done').map((p) => `${p.setup}|${p.code}`));
   if (!day) return <section className="today-site card is-loading" aria-busy="true"><span className="muted">오늘 현장을 불러오는 중…</span></section>;
 
   const bad = day.acks.filter((a) => a.health === 'bad');
   const reports = day.acks.filter((a) => (a.comment ?? '').trim());
   const feels = Math.max(-99, ...day.tbm.map((s) => s.weather?.feels ?? -99));
   const heat = heatLevel(feels > -99 ? feels : null);
-  const late = day.acts.filter((a) => a.late);
+  const late = day.acts.filter((a) => a.late && !doneToday.has(`${a.setup}|${a.code}`));
   // 4D 작업 중 TBM 에 안 걸린 것(오늘 작업으로 불러오지 않은 공정)
   const inTbm = new Set(day.tbm.flatMap((s) => s.lines.filter((l) => l.act).map((l) => `${l.act!.setup}|${l.act!.code}`)));
-  const noTbm = day.acts.filter((a) => !inTbm.has(`${a.setup}|${a.code}`));
+  const noTbm = day.acts.filter((a) => !inTbm.has(`${a.setup}|${a.code}`) && !doneToday.has(`${a.setup}|${a.code}`));
   const tbmOf = (sid: string) => day.tbm.find((s) => s.id === sid);
   const alerts: { tone: 'danger' | 'warn' | 'info'; text: string; to?: () => void }[] = [];
   if (heat.level >= 2) alerts.push({ tone: 'danger', text: heat.text, to: () => navigate(`/project/${projectId}/tbm`) });
@@ -72,7 +74,10 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
           <h3><Link to={`/project/${projectId}/4d5d`}>공정 (4D)</Link></h3>
           <b className="tabular">{day.acts.length}<small>건</small></b>
           {day.acts.length ? (
-            <ul>{day.acts.slice(0, 4).map((a) => <li key={`${a.setup}|${a.code}`} className={a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{a.late ? ' · 늦음' : ''}</li>)}</ul>
+            <ul>{day.acts.slice(0, 4).map((a) => {
+              const done = doneToday.has(`${a.setup}|${a.code}`);
+              return <li key={`${a.setup}|${a.code}`} className={done ? 'is-done' : a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{done ? ' · 오늘 완료' : a.late ? ' · 늦음' : ''}</li>;
+            })}</ul>
           ) : <p className="muted">오늘 계획된 공정 작업이 없습니다.</p>}
           {noTbm.length > 0 && day.tbm.length > 0 && <p className="today-site__note">TBM 에 안 걸린 공정 {noTbm.length}건</p>}
         </div>
