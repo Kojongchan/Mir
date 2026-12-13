@@ -215,6 +215,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
       try { daily = dailyToActuals(dailyActuals(await listDailyProgress(projectId), setupId), codes); } catch { daily = null; }
     }
     const dailyNote = daily ? ` · 공사일보 실적 ${daily.byCode.size}개 작업에 반영` : '';
+    sim.setDailyInfo(daily ? { acts: daily.byCode.size, done: [...daily.byCode.values()].filter(a => a.finish).length, latest: daily.latest } : null);
     const models = (d.files.model ?? []).filter(m => m.urn);
     if (!models.length) {
       setModelActuals(daily);
