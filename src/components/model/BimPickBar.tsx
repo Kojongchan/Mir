@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { putBimPicked, type BimPick, type BimView } from '../../lib/bimView';
+import { putBimPicked, withRo, type BimPick, type BimView } from '../../lib/bimView';
 import { errMessage } from '../../lib/errors';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 
@@ -54,7 +54,7 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf }: {
       </div>
       <span className="bim-pick__count">고른 부재 <b>{selection.length}</b>개</span>
       <button type="button" className="btn btn--sm" disabled={busy} onClick={back}>취소</button>
-      <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${pick.purpose}(으)로`}</button>
+      <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
     </div>
   );
 }

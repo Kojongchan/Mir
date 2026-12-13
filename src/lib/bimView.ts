@@ -43,6 +43,15 @@ const KEY = 'mir.bimPicked';
 /** 같은 탭 안 이동(앱 안 경로)이라 모듈 변수로 넘긴다 — 새로고침에 대비해 sessionStorage 에도. */
 let pending: BimPicked | null = null;
 
+/** 「○○로/으로」 — 마지막 글자 받침으로 조사를 고른다(받침 없음·ㄹ 받침 → 로). 한글이 아니면 「(으)로」. */
+export function withRo(word: string): string {
+  const last = word.trim().slice(-1);
+  const code = last ? last.charCodeAt(0) - 0xac00 : -1;
+  if (code < 0 || code > 11171) return `${word}(으)로`;
+  const jong = code % 28;
+  return `${word}${jong === 0 || jong === 8 ? '로' : '으로'}`;
+}
+
 export function startBimPick(navigate: NavigateFunction, projectId: string, pick: BimPick): void {
   navigate(`/project/${projectId}/model`, { state: { bimPick: pick } });
 }
