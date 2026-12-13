@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { LANG_BY_CODE, ui } from '../../lib/tbm/langs';
 import { CATS } from '../../lib/tbm/phrases';
 import type { TbmAck, TbmSession } from '../../lib/tbm/data';
+import { HazardLegend } from './HazardLegend';
 
 const langLabel = (c: string) => (c === 'ko' ? '한국어' : LANG_BY_CODE[c]?.ko ?? c);
 
@@ -61,7 +62,10 @@ function PrintBody({ mode, session, project, acks, qr, url, photoUrls, areaImage
       {areaImage && (
         <div className="tbm-print__area">
           <img src={areaImage} alt="" />
-          <p>작업 구역(BIM){session.area_view?.names?.length ? ` — ${session.area_view.names.slice(0, 5).join(', ')}${session.area_view.count > 5 ? ` 외 ${session.area_view.count - Math.min(5, session.area_view.names.length)}개` : ''}` : ''}</p>
+          <p>작업 위치(BIM){session.area_view?.place ? ` — ${session.area_view.place}` : session.area_view?.names?.length ? ` — ${session.area_view.names.slice(0, 5).join(', ')}${session.area_view.count > 5 ? ` 외 ${session.area_view.count - Math.min(5, session.area_view.names.length)}개` : ''}` : ''}</p>
+          {session.area_view?.marks?.length ? (
+            <HazardLegend className="tbm-print__legend" items={session.area_view.marks} textOf={(id) => session.lines.find((l) => l.id === id)?.ko ?? null} />
+          ) : null}
         </div>
       )}
       <h2>1. 작업 내용</h2>

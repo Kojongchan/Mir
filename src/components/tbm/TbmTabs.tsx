@@ -149,9 +149,10 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
       </div>
 
       <aside className="tbm-content__side">
-        <BimViewCard title="작업 구역 (BIM)" purpose="작업 구역" view={cur.area_view} image={ctl.areaImage} canEdit={canEdit} ready={ctl.bimReady}
+        <BimViewCard title="작업 위치 (BIM)" purpose="작업 구역" view={cur.area_view} image={ctl.areaImage} canEdit={canEdit} ready={ctl.bimReady}
+          pickLabel="글에서 작업 위치 찾기"
           icon={<TbmIcon name="cat-bridge" size={18} />} onPick={ctl.onPickArea} onShow={ctl.onShowArea} onClear={ctl.onClearArea}
-          hint={<>통합모델에서 오늘 작업할 곳의 시점과 부재를 고르면 <b>진행 모드·근로자 휴대폰·일지</b>에 그 화면이 함께 나옵니다. 장비 운용이 개발되면 같은 화면에 장비 배치도 겹쳐 보입니다.</>} />
+          hint={<>제목·작업 구역·작업 내용에 적힌 위치(<b>연제교 상선 P3~P5</b>, <b>41km600</b>, <b>환기구 #15</b> 등)를 모델 속성에서 찾아 <b>그 구간만</b> 보여 주고, 위험·수칙마다 <b>어디가 어떻게 위험한지</b> 번호로 표시합니다. 진행 모드·근로자 휴대폰·일지에 같은 화면이 나옵니다.</>} />
 
         <section className={`tbm-weather tbm-weather--${heat.level}`}>
           <header><TbmIcon name="thermo" size={18} /><h3>날씨·폭염</h3><span className="tbm-weather__src">{cur.weather.source === 'api' ? '기상청' : '직접 입력'}</span></header>

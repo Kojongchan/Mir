@@ -9960,6 +9960,43 @@ textarea.input {
 .bim-card__btns .btn:not(.btn--primary):not(.btn--ghost) { background: var(--color-bg-surface); border-color: var(--color-border-default); }
 .bim-card__empty p { margin: 0 0 var(--space-3); font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; }
 .bim-card__empty.muted { margin: 0; font-size: 13px; }
+.bim-card__place { margin: 10px 0 0; font-size: 13px; font-weight: 700; color: var(--color-text-primary); line-height: 1.45; }
+.bim-card__legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bim-card__legend li { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--color-text-primary); }
+.bim-card__legend li i, .bim-pick__mark i, .tbm-legend__n { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-style: normal; font-size: 12px; font-weight: 800; transform: translateY(4px); }
+.bim-card__legend li span { font-weight: 400; color: var(--color-text-secondary); }
+.bim-pick__place { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.bim-pick__tag { padding: 1px 8px; border-radius: var(--radius-pill); background: var(--color-brand-primary); color: #fff !important; font-size: 11.5px; font-weight: 700; }
+.bim-pick__place strong { font-size: 14px; color: var(--color-text-primary); }
+.bim-pick__place em { font-style: normal; font-size: 12px; color: var(--color-text-secondary); }
+.bim-pick__legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 2px; }
+.bim-pick__mark { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--color-text-primary) !important; }
+.bim-pick__mark i { transform: translateY(3px); }
+.bim-pick__alts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.bim-pick__alts button { padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--color-border-default); background: var(--color-bg-surface); color: var(--color-text-primary); font-size: 12px; cursor: pointer; }
+.bim-pick__alts button:hover { border-color: var(--color-brand-primary); color: var(--color-brand-primary); }
+/* 위험 번호 범례(TBM 진행 모드·근로자·일지 공용) */
+.tbm-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tbm-legend li { display: flex; gap: 10px; align-items: flex-start; }
+.tbm-legend__n { width: 24px; height: 24px; font-size: 13px; transform: none; margin-top: 1px; }
+.tbm-legend__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tbm-legend__body b { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.tbm-legend__body b small { font-weight: 500; font-size: 12.5px; opacity: .8; }
+.tbm-legend__body span { font-size: 13.5px; line-height: 1.45; }
+.tbm-legend__body span em { display: block; font-style: normal; opacity: .78; }
+.tbmp-area__place { margin: 0; color: #fde68a; font-size: clamp(16px, 1.35vw, 22px); font-weight: 700; }
+.tbmp-area__legend { gap: 10px; }
+.tbmp-area__legend li { padding: 10px 14px; border-radius: 14px; background: var(--p-panel); border: 1px solid var(--p-line); }
+.tbmp-area__legend .tbm-legend__n { width: 32px; height: 32px; font-size: 17px; }
+.tbmp-area__legend .tbm-legend__body b { font-size: clamp(16px, 1.35vw, 22px); }
+.tbmp-area__legend .tbm-legend__body span { font-size: clamp(15px, 1.2vw, 19px); color: #e2e8f0; }
+.tbmp-area__legend .tbm-legend__body span em { color: #cbd5e1; }
+.tbmw-where__legend { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--color-bg-surface); border: 1px solid var(--color-border-default); }
+.tbmw-where__legend .tbm-legend__body span { font-size: 15px; color: var(--color-text-primary); }
+.tbm-print__legend { margin-top: 6px; gap: 3px; }
+.tbm-print__legend .tbm-legend__n { width: 18px; height: 18px; font-size: 11px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.tbm-print__legend .tbm-legend__body b { font-size: 11.5px; }
+.tbm-print__legend .tbm-legend__body span { font-size: 11px; }
 .bim-pick { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30; width: min(820px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: var(--radius-xl); background: color-mix(in srgb, var(--color-bg-elevated) 94%, transparent); border: 1px solid color-mix(in srgb, var(--color-brand-primary) 40%, var(--color-border-default)); box-shadow: var(--shadow-lg); backdrop-filter: blur(6px); }
 .bim-pick__text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }

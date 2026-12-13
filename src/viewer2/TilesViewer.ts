@@ -23,6 +23,8 @@ import {
   standingSpot, stepWalker, type Hit, type Walker,
 } from './walk';
 import { WorkerFigure } from './avatar';
+import { MarkLayer } from './marks';
+import type { BimMark } from '../lib/bimView';
 import { CollisionIndex } from './collision';
 import type { MeshBVH } from 'three-mesh-bvh';
 
@@ -1266,6 +1268,8 @@ export class TilesViewer {
   private gizmo: TransformControls | null = null;
   /** `extent`: the plane's drawn size (m) — around where it was made, not the whole structure (the gizmo stays in view). */
   private section: { mode: 'plane' | 'box'; obj: SceneObject; flip: boolean; extent?: number } | null = null;
+  /** 위험 표시(번호·선·구역·원) — 그림 맨 위, 화면 사진에도(D44). */
+  private readonly marks = new MarkLayer();
   /** True after a pointer-down on the gizmo until the next pointer-up (the page skips its click selection). */
   gizmoHeld = false;
   /** 단면이 바뀔 때(손잡이로 끌 때 포함). */
@@ -1315,6 +1319,52 @@ export class TilesViewer {
     r.render(this.overlay, this.camera);
     r.autoClear = autoClear;
     r.clippingPlanes = planes;
+  }
+
+  /** 위험 표시(모델 좌표)를 그린다 — null 이면 지운다. */
+  setMarks(marks: readonly BimMark[] | null): void {
+    this.marks.set(marks, (x, y, z) => this.modelToScene(x, y, z));
+    this.dirty = true;
+  }
+
+  private drawMarks(): void {
+    if (this.marks.empty) return;
+    this.marks.update(this.camera, this.canvas.clientWidth, this.canvas.clientHeight);
+    const r = this.renderer, planes = r.clippingPlanes, autoClear = r.autoClear;
+    r.clippingPlanes = [];
+    r.autoClear = false;
+    r.setRenderTarget(null);
+    r.render(this.marks.scene, this.camera);
+    r.autoClear = autoClear;
+    r.clippingPlanes = planes;
+  }
+
+  /**
+   * 그 구간을 옆에서: 모델 좌표 상자를 `axis`(모델 좌표 수평 방향 — 교량·터널이 뻗은 쪽)에 수직인 쪽에서 `elevation`° 내려다보며
+   * 화면에 맞춘다. `away`(모델 좌표 점 — 앞을 가리는 쌍둥이 구조물 등)가 있으면 그 반대쪽에서, 없으면 지금 카메라 쪽에서.
+   */
+  frameSide(box: ArrayLike<number>, axis: [number, number] | null, elevation = 28, away: [number, number, number] | null = null, animate = true): void {
+    this.setWalk(false);
+    const c = [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2];
+    let ax = axis ?? ((box[3] - box[0]) >= (box[4] - box[1]) ? [1, 0] : [0, 1]);
+    const len = Math.hypot(ax[0], ax[1]) || 1;
+    ax = [ax[0] / len, ax[1] / len];
+    let side: [number, number] = [-ax[1], ax[0]];
+    if (away) {
+      if ((away[0] - c[0]) * side[0] + (away[1] - c[1]) * side[1] > 0) side = [-side[0], -side[1]];
+    } else {
+      const eye = this.sceneToModel(this.camera.position.x, this.camera.position.y, this.camera.position.z);
+      if ((eye[0] - c[0]) * side[0] + (eye[1] - c[1]) * side[1] < 0) side = [-side[0], -side[1]];
+    }
+    const corners = new Box3();
+    for (const x of [box[0], box[3]]) for (const y of [box[1], box[4]]) for (const z of [box[2], box[5]]) corners.expandByPoint(this.modelToScene(x, y, z));
+    const sphere = corners.getBoundingSphere(new Sphere());
+    const fov = (this.camera.fov * Math.PI) / 180, hfov = 2 * Math.atan(Math.tan(fov / 2) * this.camera.aspect);
+    const dist = Math.max(sphere.radius * 1.08 / Math.sin(Math.min(fov, hfov) / 2), 6);
+    const el = (elevation * Math.PI) / 180;
+    const dir = [side[0] * Math.cos(el), side[1] * Math.cos(el), Math.sin(el)];
+    const eyeModel = [c[0] + dir[0] * dist, c[1] + dir[1] * dist, c[2] + dir[2] * dist];
+    this.lookAt(this.modelToScene(eyeModel[0], eyeModel[1], eyeModel[2]), sphere.center.clone(), animate);
   }
 
   /** Scene direction of a tileset axis (0 x, 1 y, 2 z / 높이). */
@@ -1515,6 +1565,7 @@ export class TilesViewer {
     if (!this.walkState) this.controls.update(0);
     this.camera.updateMatrixWorld();
     this.draw(); // read in this task, before the browser composites (no preserveDrawingBuffer needed)
+    this.drawMarks(); // 위험 표시는 사진에도(단면 손잡이는 빼고)
     const src = this.canvas, scale = Math.min(1, maxWidth / Math.max(1, src.width));
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(src.width * scale)); out.height = Math.max(1, Math.round(src.height * scale));
@@ -1943,6 +1994,7 @@ export class TilesViewer {
     this.dirty = false;
     this.frame = this.draw();
     this.drawOverlay();
+    this.drawMarks();
     this.frames++;
     this.frameTimes.push(now);
     while (this.frameTimes.length > 2 && now - this.frameTimes[0] > 1000) this.frameTimes.shift();

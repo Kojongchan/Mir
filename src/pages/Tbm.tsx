@@ -9,6 +9,7 @@ import { openClaude } from '../lib/claudePopup';
 import { listToolLog, type ToolLogRow } from '../lib/aiActivity';
 import { McpConnect } from '../components/sim45d/McpConnect';
 import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
+import { tbmLocate } from '../lib/tbm/locate';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
   ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
@@ -353,7 +354,8 @@ export function Tbm() {
     let s: TbmSession | null = cur;
     if (dirty) s = await onSave();
     if (!s) return;
-    startBimPick(navigate, projectId, { kind: 'tbm', id: s.id, title: `TBM 「${s.title}」`, purpose: '작업 구역', returnTo: `/project/${projectId}/tbm?open=${s.id}` });
+    // 글(제목·작업 구역·직접 적은 줄)에 적힌 위치를 모델 속성으로 찾아 그 구간을 맞추고, 위험·수칙 줄의 종류마다 번호 표시(D44).
+    startBimPick(navigate, projectId, { kind: 'tbm', id: s.id, title: `TBM 「${s.title}」`, purpose: '작업 구역', returnTo: `/project/${projectId}/tbm?open=${s.id}`, locate: tbmLocate(s) });
   };
   const showArea = () => {
     const v = cur?.area_view;

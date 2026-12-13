@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { putBimPicked, withRo, type BimPick, type BimView } from '../../lib/bimView';
+import { hazardStyle } from '../../lib/bimHazard';
+import type { Located } from './useBimLocate';
 import { errMessage } from '../../lib/errors';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 
@@ -16,8 +18,13 @@ const toDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
  * 지금 시점 + 고른 부재(GlobalId)·이름 + 부재가 강조된 화면 사진을 그 메뉴로 넘기고 돌아간다(저장은 그 메뉴가).
  * 다른 사용 흐름의 통합모델 화면은 그대로다.
  */
-export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf }: {
+export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, located, locating, missed, onAlt }: {
   pick: BimPick;
+  /** 글에서 찾은 위치(useBimLocate) — 있으면 그 위치·위험 표시를 같이 저장한다. */
+  located?: Located | null;
+  locating?: boolean;
+  missed?: boolean;
+  onAlt?: (label: string) => void;
   /** 지금의 3D 화면(뷰어는 화면이 열린 뒤에 생긴다). */
   getViewer: () => TilesViewer | null;
   selection: readonly number[];
@@ -39,7 +46,10 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf }: {
       const names = [...new Set(ids.map((id) => nameOf(id)).filter(Boolean))].slice(0, 12);
       let image = await toDataUrl(await viewer.snapshot(1280));
       if (image.length > 380_000) image = await toDataUrl(await viewer.snapshot(880));
-      const view: BimView = { engine: 'mir', ...viewer.getView(), objects, names, count: ids.length, at: new Date().toISOString() };
+      const view: BimView = {
+        engine: 'mir', ...viewer.getView(), objects, names, count: ids.length, at: new Date().toISOString(),
+        ...(located ? { place: located.place, marks: located.marks, ...(located.clip ? { clip: located.clip } : {}), ...(located.terrain === false ? { terrain: false } : {}) } : {}),
+      };
       putBimPicked({ pick, view, image: image.length <= 400_000 ? image : null });
       back();
     } catch (e) { setErr(`저장 실패: ${errMessage(e)}`); setBusy(false); }
@@ -49,12 +59,38 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf }: {
     <div className="bim-pick" role="region" aria-label={`${pick.purpose} 지정`}>
       <div className="bim-pick__text">
         <b>{pick.title} — {pick.purpose} 지정</b>
-        <span>부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
+        {locating ? <span>글에 적힌 작업 위치를 모델 속성(구조물·구간·교각 번호·측점)에서 찾는 중입니다…</span>
+          : located ? (
+            <>
+              <span className="bim-pick__place">
+                <span className="bim-pick__tag">{located.broad ? '구조물 전체' : '찾은 위치'}</span>
+                <strong>{located.place}</strong>
+                {located.found.length > 0 && <em>글의 「{located.found.join('」 「')}」</em>}
+              </span>
+              {located.broad && <span>구간이 글에 없어 넓게 잡혔습니다 — 「P3~P5」 「41km600」 「환기구 #15」처럼 적으면 그 구간만 보여 줍니다.</span>}
+              {located.marks.length > 0 && (
+                <span className="bim-pick__legend">
+                  {located.marks.map((m) => (
+                    <span key={m.n} className="bim-pick__mark" title={m.note}>
+                      <i style={{ background: hazardStyle(m.cat).color }}>{m.n}</i>{m.label}
+                    </span>
+                  ))}
+                </span>
+              )}
+              {located.alts.length > 0 && (
+                <span className="bim-pick__alts">
+                  {located.alts.map((a) => <button key={a.label} type="button" className="chip" onClick={() => onAlt?.(a.label)}>{a.label}</button>)}
+                </span>
+              )}
+            </>
+          ) : (
+            <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
+          )}
         {err && <span className="bim-pick__err">{err}</span>}
       </div>
       <span className="bim-pick__count">고른 부재 <b>{selection.length}</b>개</span>
       <button type="button" className="btn btn--sm" disabled={busy} onClick={back}>취소</button>
-      <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
+      <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
     </div>
   );
 }

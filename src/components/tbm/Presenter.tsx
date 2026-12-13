@@ -3,6 +3,7 @@ import { LANG_BY_CODE, KO_TTS, ui, type LangCode } from '../../lib/tbm/langs';
 import { CATS } from '../../lib/tbm/phrases';
 import { heatLevel, listAcks, speakSequence, stopSpeaking, voicesFor, type TbmAck, type TbmLine, type TbmSession } from '../../lib/tbm/data';
 import { TbmIcon, catIcon, type TbmIconName } from './TbmIcon';
+import { HazardLegend } from './HazardLegend';
 
 type Slide = { t: 'cover' } | { t: 'area' } | { t: 'line'; line: TbmLine; n: number; total: number } | { t: 'close' };
 const KIND: Record<TbmLine['kind'], { label: string; icon: TbmIconName }> = {
@@ -180,7 +181,13 @@ export function Presenter({ session, textOf, qr, url, onClose, areaImage }: {
             <div className="tbmp-area__info">
               <div className="tbmp-line__chip"><TbmIcon name="cat-bridge" size={20} />작업 구역 · BIM</div>
               <h2>{session.area ?? session.title}</h2>
-              {session.area_view?.names?.length ? (
+              {session.area_view?.place && <p className="tbmp-area__place">{session.area_view.place}</p>}
+              {session.area_view?.marks?.length ? (
+                <HazardLegend className="tbmp-area__legend" items={session.area_view.marks}
+                  textOf={(id) => session.lines.find((l) => l.id === id)?.ko ?? null}
+                  subOf={(id) => { const l = session.lines.find((x) => x.id === id); return l && shown[0] ? textOf(l, shown[0]) : null; }} />
+              ) : null}
+              {!session.area_view?.marks?.length && session.area_view?.names?.length ? (
                 <p className="tbmp-area__names">{session.area_view.names.slice(0, 6).join(' · ')}{session.area_view.count > 6 ? ` 외 ${session.area_view.count - Math.min(6, session.area_view.names.length)}개` : ''}</p>
               ) : null}
               <ul className="tbmp-area__work">

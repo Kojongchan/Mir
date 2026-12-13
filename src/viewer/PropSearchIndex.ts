@@ -10,7 +10,8 @@ export type Shard = Record<string, { p: [string, string, unknown, string?][]; x?
 const LEVEL_LABEL = /^(level|레벨|층|참조 레벨|기준 레벨|base level|reference level|base constraint|기준 구속조건|schedule level|일정 레벨|building ?storey|storey)$/i;
 
 /** 물량(QTO) 칸: 문자열 칸은 strings 의 번호(-1 = 없음), 수치는 SI(m³·m²·m, NaN = 없음). */
-export const QTY_TEXT_FIELDS = ['cat', 'fam', 'type', 'lv5', 'lv6', 'lv7', 'lv8', 'mat', 'level', 'code'] as const;
+/** a1 = A1_객체명칭(상선_거더_S04 — 경간 번호 등, 작업 위치 찾기). */
+export const QTY_TEXT_FIELDS = ['cat', 'fam', 'type', 'lv5', 'lv6', 'lv7', 'lv8', 'mat', 'level', 'code', 'a1'] as const;
 export type QtyTextField = typeof QTY_TEXT_FIELDS[number];
 export interface QtyColumns {
   ids: Int32Array;
@@ -25,7 +26,7 @@ const ELEMENT_GROUP = /^(요소|element|item 요소)$/i;
 const QTY_LABEL: Record<string, QtyTextField> = {
   '범주': 'cat', 'category': 'cat', '패밀리': 'fam', 'family': 'fam', '유형': 'type', 'type': 'type',
   'a3_level5': 'lv5', 'a3_level6': 'lv6', 'a3_level7': 'lv7', 'a3_level8': 'lv8',
-  'a3_wbs code (ips)': 'code', 'a1_객체재료': 'mat',
+  'a3_wbs code (ips)': 'code', 'a1_객체재료': 'mat', 'a1_객체명칭': 'a1',
 };
 const MATERIAL_LABEL = /^(구조 재료|structural material|재료|material)$/i;
 const VOL_LABEL = /^(체적|volume)$/i, AREA_LABEL = /^(면적|area)$/i, LEN_LABEL = /^(길이|length)$/i;

@@ -6,7 +6,8 @@
  *  · openBimView — 저장한 시점으로 통합모델을 열고 그 부재를 선택한다.
  *  · BimViewCard — 저장한 화면 사진·부재 이름·「3D에서 보기」·「다시 지정」 카드.
  * 부재는 GlobalId 로 남긴다(모델을 다시 만들어도 같은 부재를 찾는 열쇠). 사진은 휴대폰·인쇄용(JPEG data URL).
- * 장비 운용이 개발되면 같은 화면에 장비 배치를 이어 붙인다.
+ * 「모델 전체」가 아니라 그 구간: 글(작업·위험 내용)에 적힌 위치를 BIM 속성으로 찾아(bimLocate) 그 구간만 맞춰 보여 주고,
+ * 어디가 어떻게 위험한지 번호 표시(marks — bimHazard)를 그 화면에 그린다. 장비 운용이 개발되면 같은 화면에 장비 배치를 잇는다.
  */
 import type { NavigateFunction } from 'react-router-dom';
 
@@ -21,6 +22,37 @@ export interface BimView {
   /** 고른 부재 수. */
   count: number;
   at: string;
+  /** 글에서 찾은 위치 이름(예: 「연제교(상선) · 하부공 P3~P5 · 코핑」). */
+  place?: string;
+  /** 그 구간만 남기는 단면 상자(모델 좌표 [x0,y0,z0,x1,y1,z1]) — 터널처럼 땅속이면 위를 잘라 안을 보인다. */
+  clip?: number[];
+  /** false = 지형(항공사진) 끔(땅속 구간). */
+  terrain?: boolean;
+  /** 위험 표시(번호·모양, 모델 좌표). */
+  marks?: BimMark[];
+}
+
+/**
+ * 위험 표시 하나 — 번호(①②…)는 메뉴의 범례와 같다. 모양: edge(테두리 선 — 단부·굴착면), zone(바닥 구역 — 낙하물 통제),
+ * ring(원 — 장비·인양·화기 반경), pin(번호만).
+ */
+export interface BimMark {
+  n: number;
+  /** 위험 종류(fall·falling·equip·lift·excav·elec·fire·confined·tunnel·bridge·concrete). */
+  cat: string;
+  shape: 'edge' | 'zone' | 'ring' | 'pin';
+  /** edge·zone: 닫힌 다각형들(꼭짓점 x,y,z …, 모델 좌표). */
+  polys?: number[][];
+  /** ring: 가운데(x,y,z)·반지름(m). */
+  c?: [number, number, number];
+  r?: number;
+  /** 번호 표시 자리. */
+  at: [number, number, number];
+  /** 짧은 이름(추락·낙하…) · 그림 아래 설명(하부 출입 통제…). */
+  label: string;
+  note: string;
+  /** 메뉴의 항목 id(예: TBM 위험·수칙 줄). */
+  refs: string[];
 }
 
 /** 어느 메뉴의 무엇에 붙일지 — 고른 뒤 returnTo 로 돌아간다. */
@@ -35,6 +67,11 @@ export interface BimPick {
   purpose: string;
   /** 돌아갈 주소(앱 안 경로). */
   returnTo: string;
+  /**
+   * 글에서 위치 찾기(있으면 통합모델이 열리며 그 구간을 찾아 맞추고 위험 표시를 그린다).
+   * text: 위치를 찾을 글(제목·작업 구역·작업 내용 — 표준 문장은 빼고), hazards: 위험 종류별 항목 id.
+   */
+  locate?: { text: string; hazards: { cat: string; refs: string[] }[] };
 }
 
 export interface BimPicked { pick: BimPick; view: BimView; image: string | null }
@@ -56,9 +93,12 @@ export function startBimPick(navigate: NavigateFunction, projectId: string, pick
   navigate(`/project/${projectId}/model`, { state: { bimPick: pick } });
 }
 
-export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects'>): void {
+export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects' | 'clip' | 'terrain' | 'marks' | 'place'>): void {
   navigate(`/project/${projectId}/model`, {
-    state: { applyApsState: { engine: 'mir', position: view.position, target: view.target }, bimShow: { objects: view.objects } },
+    state: {
+      applyApsState: { engine: 'mir', position: view.position, target: view.target },
+      bimShow: { objects: view.objects, clip: view.clip, terrain: view.terrain, marks: view.marks, place: view.place },
+    },
   });
 }
 

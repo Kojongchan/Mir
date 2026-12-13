@@ -185,13 +185,15 @@ export async function deleteGlossary(id: string): Promise<void> {
 
 // ---------- 근로자 화면(로그인 없음) ----------
 
+/** 작업 위치 사진의 위험 번호 범례(① 추락 …) — 해당 위험·수칙 줄 id(refs). */
+export interface TbmLegend { n: number; cat: string; label: string; note?: string; refs: string[] }
 export interface TbmPublic {
   title: string; area: string | null; work_date: string; lines: TbmLine[]; weather: TbmWeather;
   languages: LangCode[]; translations: Translations; project: string; acks: number;
   /** 0052 */
   leader?: string | null; crew?: string | null; updated_at?: string;
   /** 0053 — 작업 구역(이름·부재 수)과 사진 유무(사진은 fetchPublicTbmImage 로 한 번만). */
-  area_view?: { names?: string[]; count?: number; at?: string } | null;
+  area_view?: { names?: string[]; count?: number; at?: string; place?: string | null; legend?: TbmLegend[] | null } | null;
   has_area_image?: boolean;
 }
 export interface AckInput { lang: string; name: string; team: string; health: Health | null; checks: AckChecks; signature: string | null; comment: string; via: 'qr' | 'device' }

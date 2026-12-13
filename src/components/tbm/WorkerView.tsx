@@ -4,6 +4,7 @@ import { CATS } from '../../lib/tbm/phrases';
 import { heatLevel, speak, speakSequence, stopSpeaking, voicesFor, type TbmLine, type TbmPublic } from '../../lib/tbm/data';
 import { AckForm, type AckValue } from './AckForm';
 import { TbmIcon, catIcon, type TbmIconName } from './TbmIcon';
+import { HazardLegend } from './HazardLegend';
 
 export type WorkerLang = LangCode | 'ko';
 
@@ -131,9 +132,13 @@ export function WorkerView({ data, lang, onLang, onAck, preview, newIds, acked, 
             <img src={areaImage} alt={ui('where', L)} />
             <span className="tbmw-where__hint">{ui('tapZoom', L)}</span>
           </button>
-          {(data.area || data.area_view?.names?.length) && (
-            <p className="tbmw-where__cap">{data.area ?? ''}{data.area && data.area_view?.names?.length ? ' · ' : ''}{data.area_view?.names?.slice(0, 3).join(' · ') ?? ''}</p>
+          {(data.area || data.area_view?.place || data.area_view?.names?.length) && (
+            <p className="tbmw-where__cap">{data.area ?? ''}{data.area && (data.area_view?.place || data.area_view?.names?.length) ? ' · ' : ''}{data.area_view?.place ?? data.area_view?.names?.slice(0, 3).join(' · ') ?? ''}</p>
           )}
+          {data.area_view?.legend?.length ? (
+            <HazardLegend className="tbmw-where__legend" items={data.area_view.legend} showLabel={false}
+              textOf={(id) => { const l = data.lines.find((x) => x.id === id); return l ? textOf(l).text : null; }} />
+          ) : null}
         </section>
       )}
       {zoom && areaImage && (
