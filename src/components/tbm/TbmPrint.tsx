@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { LANG_BY_CODE, ui } from '../../lib/tbm/langs';
 import { CATS } from '../../lib/tbm/phrases';
 import type { TbmAck, TbmSession } from '../../lib/tbm/data';
@@ -6,9 +7,13 @@ const langLabel = (c: string) => (c === 'ko' ? '한국어' : LANG_BY_CODE[c]?.ko
 
 /**
  * 인쇄 화면(화면에는 안 보임, 인쇄할 때만): 'log' = TBM 일지(A4 — 정기교육 시간 인정 증빙 양식 항목),
- * 'qr' = 근로자 QR 안내문(A4 — 조회장·휴게실 부착).
+ * 'qr' = 근로자 QR 안내문(A4 — 조회장·휴게실 부착). 앱 틀(사이드바 등) 밖 body 바로 아래에 그려 쪽 왼쪽 위부터 찍힌다.
  */
-export function TbmPrint({ mode, session, project, acks, qr, url, photoUrls }: {
+export function TbmPrint(props: Parameters<typeof PrintBody>[0]) {
+  return createPortal(<PrintBody {...props} />, document.body);
+}
+
+function PrintBody({ mode, session, project, acks, qr, url, photoUrls }: {
   mode: 'log' | 'qr';
   session: TbmSession;
   project: string;

@@ -10101,10 +10101,11 @@ textarea.input {
 .tbm-table-wrap { overflow-x: auto; }
 .tbm-roster { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tbm-roster th { text-align: left; font-size: 12px; font-weight: 600; color: var(--color-text-tertiary); padding: 8px 10px; border-bottom: 1px solid var(--color-border-default); white-space: nowrap; }
-.tbm-roster td { padding: 8px 10px; border-bottom: 1px solid var(--color-border-subtle); vertical-align: middle; }
+.tbm-roster td { padding: 8px 10px; border-bottom: 1px solid var(--color-border-subtle); vertical-align: middle; white-space: nowrap; }
+.tbm-roster td:first-child { white-space: normal; min-width: 140px; }
 .tbm-roster tr.is-bad td { background: color-mix(in srgb, var(--color-error) 6%, transparent); }
 .tbm-roster__sig { height: 34px; max-width: 110px; background: #fff; border-radius: var(--radius-sm); border: 1px solid var(--color-border-subtle); }
-.tbm-roster__comment { max-width: 320px; }
+.tbm-roster__comment { max-width: 320px; min-width: 180px; white-space: normal !important; }
 .tbm-roster__comment span[lang] { display: block; }
 .tbm-roster__tr { display: block; margin-top: 2px; font-size: 12px; color: var(--color-brand-primary); }
 .tbm-via { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--color-bg-subtle); color: var(--color-text-tertiary); }
@@ -10292,6 +10293,7 @@ textarea.input {
 /* 인쇄: TBM 화면에서 누를 때만(body.tbm-printing) */
 .tbm-print { display: none; }
 @media print {
+  html:has(body.tbm-printing), body.tbm-printing { background: #fff !important; }
   body.tbm-printing * { visibility: hidden; }
   body.tbm-printing .tbm-print, body.tbm-printing .tbm-print * { visibility: visible; }
   body.tbm-printing .tbm-print { display: block; position: absolute; left: 0; top: 0; width: 100%; padding: 12mm 14mm; color: #000; background: #fff; font-size: 10.5pt; line-height: 1.45; }
