@@ -77,16 +77,23 @@ export function placeHazards(specs: readonly { cat: string; refs: readonly strin
     if (cat === 'fall') {
       marks.push({ ...base, shape: 'edge', polys: g.clusters.map(b => rect(b, b[5] + 0.15)), at: [(mid[0] + mid[3]) / 2, (mid[1] + mid[4]) / 2, mid[5] + 1.2] });
     } else if (cat === 'excav') {
-      marks.push({ ...base, shape: 'edge', polys: [rect(U, ground + 0.3, 1.5)], at: [U[3] + 1.5, U[1] - 1.5, ground + 1] });
+      marks.push({ ...base, shape: 'edge', polys: [rect(U, ground + 0.6, 1.5)], at: [U[3] + 1.5, U[1] - 1.5, ground + 1.2] });
     } else if (cat === 'falling') {
       const m = clamp(height * 0.25, 3, 12);
-      marks.push({ ...base, shape: 'zone', polys: [rect(U, ground + 0.3, m)], at: [cx, cy, ground + 0.8] });
+      marks.push({ ...base, shape: 'zone', polys: [rect(U, ground + 0.6, m)], at: [cx, cy, ground + 1.2] });
     } else if (st.shape === 'ring' && !(g.underground && cat !== 'fire')) {
       const r = cat === 'fire' ? 11 : cat === 'lift' ? Math.max(half + 5, 12) : Math.max(half + 10, 15);
-      const z = cat === 'fire' ? U[5] : ground + 0.3;
+      const z = cat === 'fire' ? U[5] : ground + 0.6;
       const ang = [Math.PI / 4, (5 * Math.PI) / 4, (3 * Math.PI) / 4, (7 * Math.PI) / 4][ringTurn++ % 4];
       marks.push({ ...base, shape: 'ring', c: [cx, cy, z], r, at: [cx + Math.cos(ang) * r, cy + Math.sin(ang) * r, z + 0.8] });
     } else {
+      // 땅속(터널·갱)은 잘라 낸 안쪽에 — 긴 방향을 따라 나란히(위쪽 모서리는 잘려 나가 화면 밖).
+      if (g.underground) {
+        const t = [0.5, 0.3, 0.7, 0.15, 0.85][pinCorner++ % 5], long = U[3] - U[0] >= U[4] - U[1];
+        const x = long ? U[0] + (U[3] - U[0]) * t : cx, y = long ? cy : U[1] + (U[4] - U[1]) * t;
+        marks.push({ ...base, shape: 'pin', at: [x, y, U[2] + (U[5] - U[2]) * 0.45] });
+        continue;
+      }
       const inside = cat === 'tunnel' || cat === 'confined';
       const [x, y] = inside ? [cx, cy] : corners[pinCorner++ % corners.length];
       marks.push({ ...base, shape: 'pin', at: [x, y, inside ? (U[2] + U[5]) / 2 : U[5] + 1.5] });

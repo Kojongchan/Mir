@@ -103,7 +103,15 @@ test('위험 표시: 종류별 한 번호, 현장 전체 위험은 빠짐', () =
   assert.deepEqual(marks.map(m => [m.n, m.cat, m.shape]), [[1, 'fall', 'edge'], [2, 'falling', 'zone'], [3, 'equip', 'ring']]);
   assert.deepEqual(marks[0].refs, ['a', 'd']);
   assert.equal(marks[0].polys.length, 2, '교각마다 윗면 테두리');
-  assert.equal(marks[1].polys[0][2], 2.3, '낙하물 구역은 바닥 높이');
+  assert.equal(marks[1].polys[0][2], 2.6, '낙하물 구역은 바닥 조금 위');
   const box = H.marksBox([0, 0, 0, 34, 4, 12], marks);
   assert.ok(box[0] < 0 && box[4] > 4);
+});
+
+test('땅속: 장비 반경 원 대신 안쪽 번호, 화기 원은 그대로', () => {
+  const marks = H.placeHazards([{ cat: 'tunnel', refs: ['a'] }, { cat: 'equip', refs: ['b'] }, { cat: 'fire', refs: ['c'] }],
+    { clusters: [[0, 0, 0, 100, 10, 9]], ground: 0.3, underground: true });
+  assert.deepEqual(marks.map(m => m.shape), ['pin', 'pin', 'ring']);
+  assert.ok(marks[0].at[2] > 0 && marks[0].at[2] < 9, '잘라 낸 안쪽 높이');
+  assert.notDeepEqual(marks[0].at, marks[1].at);
 });

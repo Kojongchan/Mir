@@ -1341,9 +1341,9 @@ export class TilesViewer {
     this.dirty = true;
   }
 
-  private drawMarks(): void {
+  private drawMarks(zoom = 1): void {
     if (this.marks.empty) return;
-    this.marks.update(this.camera, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.marks.update(this.camera, this.canvas.clientWidth, this.canvas.clientHeight, zoom);
     const r = this.renderer, planes = r.clippingPlanes, autoClear = r.autoClear;
     r.clippingPlanes = [];
     r.autoClear = false;
@@ -1579,7 +1579,8 @@ export class TilesViewer {
     if (!this.walkState) this.controls.update(0);
     this.camera.updateMatrixWorld();
     this.draw(); // read in this task, before the browser composites (no preserveDrawingBuffer needed)
-    this.drawMarks(); // 위험 표시는 사진에도(단면 손잡이는 빼고)
+    this.drawMarks(1.6); // 위험 표시는 사진에도(단면 손잡이는 빼고) — 휴대폰에서 작게 보여 번호표·선을 크게
+    this.dirty = true; // 다음 화면은 원래 크기로
     const src = this.canvas, scale = Math.min(1, maxWidth / Math.max(1, src.width));
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(src.width * scale)); out.height = Math.max(1, Math.round(src.height * scale));

@@ -81,14 +81,17 @@ export class MarkLayer {
           const pos: number[] = [];
           for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; pos.push(ctr.x, ctr.y, ctr.z, a.x, a.y, a.z, b.x, b.y, b.z); }
           const geo = new BufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
-          const mesh = new Mesh(geo, new MeshBasicMaterial({ color, transparent: true, opacity: 0.2, side: DoubleSide, depthTest: false, depthWrite: false }));
+          // 칠한 구역은 구조물 뒤에 가려지게(교각·상판이 앞에 보이게), 테두리 선은 늘 보이게.
+          const mesh = new Mesh(geo, new MeshBasicMaterial({ color, transparent: true, opacity: 0.24, side: DoubleSide, depthTest: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
           mesh.renderOrder = 1;
           this.scene.add(mesh);
         }
         const pts: number[] = [];
         for (const p of [...poly, poly[0]]) pts.push(p.x, p.y, p.z);
         const geo = new LineGeometry(); geo.setPositions(pts);
-        const mat = new LineMaterial({ color: color.getHex(), linewidth: m.shape === 'edge' ? 4 : 3, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, dashed: m.shape !== 'edge', dashSize: 1.2, gapSize: 0.7 });
+        const px = m.shape === 'edge' ? 4 : 3;
+        const mat = new LineMaterial({ color: color.getHex(), linewidth: px, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, dashed: m.shape !== 'edge', dashSize: 1.2, gapSize: 0.7 });
+        mat.userData.px = px;
         const line = new Line2(geo, mat);
         line.computeLineDistances();
         line.renderOrder = 2;
@@ -105,10 +108,10 @@ export class MarkLayer {
     }
   }
 
-  /** 화면 크기·카메라에 맞춘 선 굵기(화소)·번호표 크기(화소). */
-  update(camera: PerspectiveCamera, width: number, height: number): void {
-    for (const m of this.lines) m.resolution.set(width, height);
+  /** 화면 크기·카메라에 맞춘 선 굵기(화소)·번호표 크기(화소). `zoom` — 사진(휴대폰에서 작게 보임)은 크게. */
+  update(camera: PerspectiveCamera, width: number, height: number, zoom = 1): void {
+    for (const m of this.lines) { m.resolution.set(width, height); m.linewidth = (m.userData.px ?? m.linewidth) * zoom; }
     const p11 = camera.projectionMatrix.elements[5] || 1;
-    for (const { s, w, h } of this.badges) s.scale.set((2 * w) / (p11 * height), (2 * h) / (p11 * height), 1);
+    for (const { s, w, h } of this.badges) s.scale.set((2 * w * zoom) / (p11 * height), (2 * h * zoom) / (p11 * height), 1);
   }
 }
