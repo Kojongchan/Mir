@@ -4,7 +4,7 @@ import { CATS } from '../../lib/tbm/phrases';
 import { heatLevel, listAcks, speakSequence, stopSpeaking, voicesFor, type TbmAck, type TbmLine, type TbmSession } from '../../lib/tbm/data';
 import { TbmIcon, catIcon, type TbmIconName } from './TbmIcon';
 
-type Slide = { t: 'cover' } | { t: 'line'; line: TbmLine; n: number; total: number } | { t: 'close' };
+type Slide = { t: 'cover' } | { t: 'area' } | { t: 'line'; line: TbmLine; n: number; total: number } | { t: 'close' };
 const KIND: Record<TbmLine['kind'], { label: string; icon: TbmIconName }> = {
   work: { label: '오늘 작업', icon: 'hardhat' },
   rule: { label: '위험요인·대책', icon: 'alert' },
@@ -18,13 +18,15 @@ const ACK_POLL_MS = 5000;
  * 한 장에 한 문장: 한국어 + 고른 언어(최대 4개)를 함께 보여 주고, 「읽기」는 한국어 → 각 언어 순서로 이 기기 음성으로 읽는다.
  * 자동 진행을 켜면 다 읽고 다음 장으로 넘어간다. 표지·마지막 장에 QR 과 실시간 확인 인원.
  */
-export function Presenter({ session, textOf, qr, url, onClose }: {
+export function Presenter({ session, textOf, qr, url, onClose, areaImage }: {
   session: TbmSession;
   /** 그 언어의 번역(없으면 null). */
   textOf: (line: TbmLine, lang: LangCode) => string | null;
   qr: string;
   url: string | null;
   onClose: () => void;
+  /** 작업 구역(BIM) 사진 — 있으면 표지 다음에 「작업 구역」 장. 장비 운용이 개발되면 이 장에 장비 배치가 겹친다. */
+  areaImage?: string | null;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [idx, setIdx] = useState(0);
@@ -38,13 +40,14 @@ export function Presenter({ session, textOf, qr, url, onClose }: {
 
   const slides = useMemo<Slide[]>(() => {
     const out: Slide[] = [{ t: 'cover' }];
+    if (areaImage) out.push({ t: 'area' });
     for (const k of ['work', 'rule', 'note'] as const) {
       const ls = session.lines.filter((l) => l.kind === k);
       ls.forEach((line, i) => out.push({ t: 'line', line, n: i + 1, total: ls.length }));
     }
     out.push({ t: 'close' });
     return out;
-  }, [session.lines]);
+  }, [session.lines, areaImage]);
 
   // 다시 그릴 때 묵은 값으로 읽지 않게
   const live = useRef({ slides, shown, auto });
@@ -87,6 +90,10 @@ export function Presenter({ session, textOf, qr, url, onClose }: {
     const tag = (l: LangCode) => LANG_BY_CODE[l].tts;
     if (s.t === 'line') return [{ key: 'ko', text: s.line.ko, tag: KO_TTS }, ...langs.map((l) => ({ key: l, text: textOf(s.line, l) ?? '', tag: tag(l) }))];
     if (s.t === 'close') return [{ key: 'ko', text: ui('closing', 'ko'), tag: KO_TTS }, ...langs.map((l) => ({ key: l, text: ui('closing', l), tag: tag(l) }))];
+    if (s.t === 'area') {
+      const where = session.area ?? session.title;
+      return [{ key: 'ko', text: `오늘 작업 위치는 ${where} 입니다.`, tag: KO_TTS }, ...langs.map((l) => ({ key: l, text: `${ui('where', l)}: ${where}`, tag: tag(l) }))];
+    }
     return [{ key: 'ko', text: `${session.title}. ${ui('qrHint', 'ko')}`, tag: KO_TTS }, ...langs.map((l) => ({ key: l, text: ui('qrHint', l), tag: tag(l) }))];
   };
 
@@ -164,6 +171,25 @@ export function Presenter({ session, textOf, qr, url, onClose }: {
                 {url && <span className="tbmp-cover__url">{url.replace(/^https?:\/\//, '')}</span>}
               </div>
             )}
+          </div>
+        )}
+
+        {s.t === 'area' && areaImage && (
+          <div className="tbmp-area">
+            <figure className={`tbmp-area__img${reading ? ' is-reading' : ''}`}><img src={areaImage} alt="작업 구역 3D 화면" /></figure>
+            <div className="tbmp-area__info">
+              <div className="tbmp-line__chip"><TbmIcon name="cat-bridge" size={20} />작업 구역 · BIM</div>
+              <h2>{session.area ?? session.title}</h2>
+              {session.area_view?.names?.length ? (
+                <p className="tbmp-area__names">{session.area_view.names.slice(0, 6).join(' · ')}{session.area_view.count > 6 ? ` 외 ${session.area_view.count - Math.min(6, session.area_view.names.length)}개` : ''}</p>
+              ) : null}
+              <ul className="tbmp-area__work">
+                {session.lines.filter((l) => l.kind === 'work').map((l) => (
+                  <li key={l.id}><b>{l.ko}</b>{shown[0] && textOf(l, shown[0]) ? <span lang={shown[0]}>{textOf(l, shown[0])}</span> : null}</li>
+                ))}
+              </ul>
+              <div className="tbmp-area__langs">{shown.map((l) => <span key={l} lang={l} className={reading === l ? 'is-reading' : ''}>{ui('where', l)}</span>)}</div>
+            </div>
           </div>
         )}
 

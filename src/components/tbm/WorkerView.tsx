@@ -11,7 +11,7 @@ export type WorkerLang = LangCode | 'ko';
  * TBM 근로자 화면(휴대폰) — 근로자 화면 주소(/tbm/<코드>)와 관리자 「근로자 화면 미리보기」가 같이 쓴다.
  * 언어 고르기(그 나라 글자) → 카드로 읽기·듣기(아래 고정 재생 막대) → 「확인하고 서명하기」(몸 상태·보호구·이해·서명·질문).
  */
-export function WorkerView({ data, lang, onLang, onAck, preview, newIds, acked, onAgain }: {
+export function WorkerView({ data, lang, onLang, onAck, preview, newIds, acked, onAgain, areaImage }: {
   data: TbmPublic;
   lang: WorkerLang | null;
   onLang: (l: WorkerLang) => void;
@@ -23,11 +23,14 @@ export function WorkerView({ data, lang, onLang, onAck, preview, newIds, acked, 
   /** 이 기기에서 확인한 사람(이름·시각). */
   acked?: { name: string; at: string; health: string | null } | null;
   onAgain?: () => void;
+  /** 작업 구역(BIM) 사진 — 있으면 맨 위에 「작업 위치」 카드. */
+  areaImage?: string | null;
 }) {
   const [picking, setPicking] = useState(false);
   const [speaking, setSpeaking] = useState<string | null>(null);
   const [voicesReady, setVoicesReady] = useState(0);
   const [sheet, setSheet] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -120,6 +123,25 @@ export function WorkerView({ data, lang, onLang, onAck, preview, newIds, acked, 
 
       {!!newIds?.size && <div className="tbmw-toast" role="status"><TbmIcon name="refresh" size={16} />{ui('newContent', L)}</div>}
       {!hasVoice && <p className="tbmw-novoice"><TbmIcon name="speaker" size={16} />{ui('noVoice', L)}</p>}
+
+      {areaImage && (
+        <section className="tbmw-sec tbmw-where">
+          <h2><span className="tbmw-sec__icon"><TbmIcon name="cat-bridge" size={18} /></span>{ui('where', L)}</h2>
+          <button type="button" className="tbmw-where__img" onClick={() => setZoom(true)} aria-label={ui('tapZoom', L)}>
+            <img src={areaImage} alt={ui('where', L)} />
+            <span className="tbmw-where__hint">{ui('tapZoom', L)}</span>
+          </button>
+          {(data.area || data.area_view?.names?.length) && (
+            <p className="tbmw-where__cap">{data.area ?? ''}{data.area && data.area_view?.names?.length ? ' · ' : ''}{data.area_view?.names?.slice(0, 3).join(' · ') ?? ''}</p>
+          )}
+        </section>
+      )}
+      {zoom && areaImage && (
+        <div className="tbmw-zoom" role="dialog" aria-modal="true" onClick={() => setZoom(false)}>
+          <img src={areaImage} alt={ui('where', L)} />
+          <button type="button" className="tbmw-zoom__x" aria-label={ui('back', L)}><TbmIcon name="x" size={22} /></button>
+        </div>
+      )}
 
       {groups.map((g) => {
         const lines = data.lines.filter((l) => l.kind === g.key);

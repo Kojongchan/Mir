@@ -25,6 +25,13 @@ export interface TbmCtl {
   glossary: GlossaryRow[];
   refresh: () => Promise<unknown>;
   setMsg: (m: string) => void;
+  /** 작업 구역(BIM) 사진 — 고른 TBM 하나만 따로 읽는다. */
+  areaImage: string | null;
+  /** 이 현장이 자체 엔진 통합모델이면 true(Autodesk 뷰어 현장은 아직 작업 구역 지정 안 됨). */
+  bimReady: boolean;
+  onPickArea: () => void;
+  onShowArea: () => void;
+  onClearArea: () => void;
 }
 
 const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '오늘 작업', rule: '위험·수칙', note: '전달 사항' };
@@ -141,6 +148,28 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
       </div>
 
       <aside className="tbm-content__side">
+        <section className="tbm-area">
+          <header><TbmIcon name="cat-bridge" size={18} /><h3>작업 구역 (BIM)</h3>{cur.area_view && <span className="muted">부재 {cur.area_view.count}개</span>}</header>
+          {cur.area_view ? (
+            <>
+              <button type="button" className="tbm-area__img" onClick={ctl.onShowArea} title="통합모델에서 이 시점으로 열기">
+                {ctl.areaImage ? <img src={ctl.areaImage} alt="작업 구역 3D 화면" /> : <span className="tbm-area__ph"><TbmIcon name="cat-bridge" size={28} /></span>}
+              </button>
+              {cur.area_view.names.length > 0 && <p className="tbm-area__names">{cur.area_view.names.slice(0, 4).join(' · ')}{cur.area_view.count > 4 ? ` 외 ${cur.area_view.count - Math.min(4, cur.area_view.names.length)}개` : ''}</p>}
+              <div className="tbm-area__btns">
+                <button type="button" className="btn btn--sm" onClick={ctl.onShowArea}><TbmIcon name="monitor" size={15} />3D에서 보기</button>
+                {canEdit && <button type="button" className="btn btn--sm" onClick={ctl.onPickArea}><TbmIcon name="refresh" size={15} />다시 지정</button>}
+                {canEdit && <button type="button" className="btn btn--sm btn--ghost" onClick={ctl.onClearArea}>지우기</button>}
+              </div>
+            </>
+          ) : ctl.bimReady ? (
+            <div className="tbm-area__empty">
+              <p>통합모델에서 오늘 작업할 곳의 시점과 부재를 고르면 <b>진행 모드·근로자 휴대폰·일지</b>에 그 화면이 함께 나옵니다. 장비 운용이 개발되면 같은 화면에 장비 배치도 겹쳐 보입니다.</p>
+              {canEdit && <button type="button" className="btn btn--sm btn--primary" onClick={ctl.onPickArea}><TbmIcon name="cat-bridge" size={15} />3D 모델에서 지정</button>}
+            </div>
+          ) : <p className="tbm-area__empty muted">이 현장의 통합모델은 Autodesk 뷰어라 작업 구역 지정은 자체 엔진 현장부터 됩니다.</p>}
+        </section>
+
         <section className={`tbm-weather tbm-weather--${heat.level}`}>
           <header><TbmIcon name="thermo" size={18} /><h3>날씨·폭염</h3><span className="tbm-weather__src">{cur.weather.source === 'api' ? '기상청' : '직접 입력'}</span></header>
           <div className="tbm-weather__body">
@@ -232,7 +261,8 @@ export function TranslateTab({ ctl, lang, setLang, avail, onBrowser, onClaude, o
   const preview: TbmPublic = useMemo(() => ({
     title: cur.title, area: cur.area, work_date: cur.work_date, lines: cur.lines, weather: cur.weather, languages: cur.languages,
     translations: snapshotTranslations(cur, site), project: ctl.project, acks: 0, leader: cur.leader, crew: cur.crew,
-  }), [cur, site, ctl.project]);
+    area_view: cur.area_view ? { names: cur.area_view.names, count: cur.area_view.count, at: cur.area_view.at } : null, has_area_image: !!ctl.areaImage,
+  }), [cur, site, ctl.project, ctl.areaImage]);
   const st = stats(lang);
 
   return (
@@ -312,7 +342,7 @@ export function TranslateTab({ ctl, lang, setLang, avail, onBrowser, onClaude, o
             </ol>
             <aside className="tbm-trans__preview" aria-label="근로자 화면 미리보기">
               <div className="tbm-phone"><div className="tbm-phone__screen">
-                <WorkerView data={preview} lang={lang as WorkerLang} onLang={(l) => { if (l !== 'ko') setLang(l); }} preview />
+                <WorkerView data={preview} lang={lang as WorkerLang} onLang={(l) => { if (l !== 'ko') setLang(l); }} preview areaImage={ctl.areaImage} />
               </div></div>
               <p className="muted">근로자 휴대폰 화면 미리보기 · {LANG_BY_CODE[lang].native}</p>
             </aside>

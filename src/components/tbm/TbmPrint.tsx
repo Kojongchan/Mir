@@ -13,7 +13,7 @@ export function TbmPrint(props: Parameters<typeof PrintBody>[0]) {
   return createPortal(<PrintBody {...props} />, document.body);
 }
 
-function PrintBody({ mode, session, project, acks, qr, url, photoUrls }: {
+function PrintBody({ mode, session, project, acks, qr, url, photoUrls, areaImage }: {
   mode: 'log' | 'qr';
   session: TbmSession;
   project: string;
@@ -21,6 +21,8 @@ function PrintBody({ mode, session, project, acks, qr, url, photoUrls }: {
   qr: string;
   url: string | null;
   photoUrls: Record<string, string>;
+  /** 작업 구역(BIM) 사진. */
+  areaImage?: string | null;
 }) {
   if (mode === 'qr') {
     return (
@@ -56,6 +58,12 @@ function PrintBody({ mode, session, project, acks, qr, url, photoUrls }: {
           </tr>
         </tbody>
       </table>
+      {areaImage && (
+        <div className="tbm-print__area">
+          <img src={areaImage} alt="" />
+          <p>작업 구역(BIM){session.area_view?.names?.length ? ` — ${session.area_view.names.slice(0, 5).join(', ')}${session.area_view.count > 5 ? ` 외 ${session.area_view.count - Math.min(5, session.area_view.names.length)}개` : ''}` : ''}</p>
+        </div>
+      )}
       <h2>1. 작업 내용</h2>
       <ol>{by('work').map((l) => <li key={l.id}>{l.ko}</li>)}</ol>
       <h2>2. 위험요인 및 대책</h2>

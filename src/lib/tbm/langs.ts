@@ -36,7 +36,7 @@ export type UiKey = 'pick' | 'today' | 'rules' | 'notes' | 'weather' | 'feels' |
   | 'name' | 'team' | 'ack' | 'acked' | 'noVoice' | 'closed'
   | 'lang' | 'leader' | 'start' | 'health' | 'good' | 'bad' | 'badTip' | 'ppe' | 'understood' | 'sign' | 'signHint' | 'clear'
   | 'comment' | 'commentHint' | 'consent' | 'needSign' | 'needCheck' | 'newContent' | 'again' | 'koOnly' | 'closing' | 'qrHint'
-  | 'already' | 'back';
+  | 'already' | 'back' | 'where' | 'tapZoom';
 
 export const UI: Record<UiKey, { ko: string } & Record<LangCode, string>> = {
   pick: { ko: '언어를 고르세요', zh: '请选择语言', vi: 'Chọn ngôn ngữ của bạn', uz: 'Tilingizni tanlang', th: 'เลือกภาษาของคุณ', km: 'សូមជ្រើសរើសភាសា', ne: 'आफ्नो भाषा छान्नुहोस्', id: 'Pilih bahasa Anda', my: 'သင့်ဘာသာစကားကို ရွေးပါ', mn: 'Хэлээ сонгоно уу', ru: 'Выберите язык', en: 'Choose your language' },
@@ -78,6 +78,8 @@ export const UI: Record<UiKey, { ko: string } & Record<LangCode, string>> = {
   closing: { ko: '오늘도 무사고! 안전 작업!', zh: '今天也零事故！安全作业！', vi: 'Hôm nay không tai nạn! Làm việc an toàn!', uz: 'Bugun ham baxtsiz hodisasiz! Xavfsiz ishlaymiz!', th: 'วันนี้ไร้อุบัติเหตุ! ทำงานอย่างปลอดภัย!', km: 'ថ្ងៃនេះគ្មានគ្រោះថ្នាក់! ធ្វើការដោយសុវត្ថិភាព!', ne: 'आज पनि दुर्घटनारहित! सुरक्षित काम!', id: 'Hari ini tanpa kecelakaan! Bekerja dengan aman!', my: 'ယနေ့လည်း မတော်တဆမဖြစ်! ဘေးကင်းစွာ အလုပ်လုပ်!', mn: 'Өнөөдөр ч осолгүй! Аюулгүй ажиллая!', ru: 'Сегодня без происшествий! Работаем безопасно!', en: 'Zero accidents today! Work safely!' },
   qrHint: { ko: '휴대폰 카메라로 QR을 찍으면 내 언어로 볼 수 있습니다', zh: '用手机相机扫描二维码，即可用母语查看', vi: 'Quét mã QR bằng camera điện thoại để xem bằng ngôn ngữ của bạn', uz: 'Telefon kamerasi bilan QR kodni skanerlang va oʻz tilingizda koʻring', th: 'สแกน QR ด้วยกล้องโทรศัพท์เพื่อดูเป็นภาษาของคุณ', km: 'ស្កេន QR ដោយកាមេរ៉ាទូរស័ព្ទ ដើម្បីមើលជាភាសារបស់អ្នក', ne: 'फोनको क्यामेराले QR स्क्यान गरी आफ्नै भाषामा हेर्नुहोस्', id: 'Pindai QR dengan kamera ponsel untuk melihat dalam bahasa Anda', my: 'ဖုန်းကင်မရာဖြင့် QR ကို စကင်ဖတ်ပြီး သင့်ဘာသာဖြင့် ကြည့်ပါ', mn: 'Утасны камераар QR кодыг уншуулж өөрийн хэлээр үзээрэй', ru: 'Отсканируйте QR-код камерой телефона, чтобы читать на своём языке', en: 'Scan the QR code with your phone camera to read in your language' },
   already: { ko: '이 기기에서 이미 확인했습니다', zh: '本设备已确认', vi: 'Đã xác nhận trên thiết bị này', uz: 'Bu qurilmada tasdiqlangan', th: 'ยืนยันบนอุปกรณ์นี้แล้ว', km: 'បានបញ្ជាក់នៅលើឧបករណ៍នេះរួចហើយ', ne: 'यो उपकरणमा पुष्टि भइसकेको छ', id: 'Sudah dikonfirmasi di perangkat ini', my: 'ဤစက်တွင် အတည်ပြုပြီးပါပြီ', mn: 'Энэ төхөөрөмж дээр баталгаажсан', ru: 'Уже подтверждено на этом устройстве', en: 'Already confirmed on this device' },
+  where: { ko: '작업 위치', zh: '作业位置', vi: 'Vị trí làm việc', uz: 'Ish joyi', th: 'ตำแหน่งงาน', km: 'ទីតាំងការងារ', ne: 'कामको स्थान', id: 'Lokasi kerja', my: 'အလုပ်နေရာ', mn: 'Ажлын байршил', ru: 'Место работы', en: 'Work location' },
+  tapZoom: { ko: '눌러서 크게 보기', zh: '点击放大', vi: 'Chạm để phóng to', uz: 'Kattalashtirish uchun bosing', th: 'แตะเพื่อขยาย', km: 'ចុចដើម្បីពង្រីក', ne: 'ठूलो हेर्न थिच्नुहोस्', id: 'Ketuk untuk memperbesar', my: 'ချဲ့ကြည့်ရန် နှိပ်ပါ', mn: 'Томруулж харахын тулд дарна уу', ru: 'Нажмите, чтобы увеличить', en: 'Tap to enlarge' },
   back: { ko: '뒤로', zh: '返回', vi: 'Quay lại', uz: 'Orqaga', th: 'ย้อนกลับ', km: 'ត្រឡប់ក្រោយ', ne: 'पछाडि', id: 'Kembali', my: 'နောက်သို့', mn: 'Буцах', ru: 'Назад', en: 'Back' },
 };
 

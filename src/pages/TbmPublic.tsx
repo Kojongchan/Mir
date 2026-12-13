@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ackPublicTbm, fetchPublicTbm, stopSpeaking, type TbmPublic as TbmData } from '../lib/tbm/data';
+import { ackPublicTbm, fetchPublicTbm, fetchPublicTbmImage, fetchPublicTbmStamp, stopSpeaking, type TbmPublic as TbmData } from '../lib/tbm/data';
 import { WorkerClosed, WorkerView, type WorkerLang } from '../components/tbm/WorkerView';
 
 const LANG_KEY = 'mir.tbm.lang';
@@ -10,7 +10,8 @@ const keep = (k: string, v: unknown) => { try { if (v == null) localStorage.remo
 
 /**
  * TBM 근로자 화면(로그인 없음, D43) — QR 로 열어 자기 언어로 읽고 듣고 확인·서명.
- * 게시한 TBM 만 공개 코드로 읽는다(tbm_public). 화면이 보이는 동안 15초마다 다시 읽어 반장이 진행 중에 더한 내용을 보여 준다.
+ * 게시한 TBM 만 공개 코드로 읽는다(tbm_public). 화면이 보이는 동안 15초마다 「고친 시각」만 묻고(tbm_public_stamp),
+ * 바뀌었을 때만 전체를 다시 읽어 반장이 진행 중에 더한 내용을 보여 준다. 작업 구역 사진은 한 번만(바뀌면 다시).
  */
 export function TbmPublic() {
   const { code = '' } = useParams();
@@ -19,19 +20,35 @@ export function TbmPublic() {
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const ackKey = `mir.tbm.acked.${code}`;
   const [acked, setAcked] = useState<{ name: string; at: string; health: string | null } | null>(() => load(ackKey));
+  const [areaImage, setAreaImage] = useState<string | null>(null);
   const seen = useRef<Set<string> | null>(null);
-  const stamp = useRef<string | undefined>(undefined);
+  const stamp = useRef<string | null | undefined>(undefined);
+  const areaAt = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let alive = true;
     let toast = 0;
     const pull = async (first: boolean) => {
-      if (!first && document.hidden) return;
-      const d = await fetchPublicTbm(code).catch(() => (first ? null : undefined));
+      if (!first) {
+        if (document.hidden) return;
+        const st = await fetchPublicTbmStamp(code).catch(() => undefined);
+        if (!alive || st === undefined || st === null || st === stamp.current) return;
+        stamp.current = st;
+      }
+      const [d, st0] = await Promise.all([
+        fetchPublicTbm(code).catch(() => (first ? null : undefined)),
+        first ? fetchPublicTbmStamp(code).catch(() => undefined) : Promise.resolve(undefined),
+      ]);
       if (!alive || d === undefined) return;
       if (!d) { if (first) setData(null); return; }
-      if (!first && d.updated_at === stamp.current) return;
-      stamp.current = d.updated_at;
+      if (first) stamp.current = st0;
+      // 작업 구역 사진: 처음·다시 지정했을 때만 받는다
+      const at = d.has_area_image ? d.area_view?.at ?? 'y' : undefined;
+      if (at !== areaAt.current) {
+        areaAt.current = at;
+        if (at) void fetchPublicTbmImage(code).then((img) => { if (alive) setAreaImage(img); }).catch(() => {});
+        else setAreaImage(null);
+      }
       const ids = new Set(d.lines.map((l) => l.id));
       if (seen.current) {
         const fresh = new Set([...ids].filter((id) => !seen.current!.has(id)));
@@ -61,6 +78,7 @@ export function TbmPublic() {
       lang={lang}
       onLang={(l) => { setLang(l); keep(LANG_KEY, l); }}
       newIds={newIds}
+      areaImage={areaImage}
       acked={acked}
       onAgain={() => { setAcked(null); keep(ackKey, null); }}
       onAck={async (v) => {

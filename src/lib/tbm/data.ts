@@ -27,11 +27,18 @@ export interface TbmSession {
   crew: string | null;
   /** 현장 사진(docs 버킷 경로) — 0052. */
   photos: TbmPhoto[];
+  /** 통합모델에서 고른 작업 구역(카메라·작업 부재) — 0053. 사진(area_image)은 무거워 따로 읽는다(getTbmAreaImage). */
+  area_view: TbmAreaView | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
 }
 export interface TbmPhoto { path: string; name: string; at: string }
+/**
+ * 작업 구역(BIM) — 통합모델(자체 엔진)의 화면 하나. 장비 운용이 개발되면 같은 화면에 장비 배치를 이어 붙인다.
+ * objects 는 부재의 GlobalId(모델을 다시 만들어도 같은 부재를 찾는 열쇠).
+ */
+export interface TbmAreaView { engine: 'mir'; position: [number, number, number]; target: [number, number, number]; objects: string[]; names: string[]; count: number; at: string }
 export type Health = 'good' | 'bad';
 export interface AckChecks { ppe?: boolean; understood?: boolean }
 export interface TbmAck {
@@ -40,7 +47,7 @@ export interface TbmAck {
   health: Health | null; checks: AckChecks; signature: string | null; comment: string | null; via: 'qr' | 'device';
 }
 
-const COLS = 'id, project_id, work_date, title, area, lines, cats, weather, languages, translations, public_code, status, leader, crew, photos, created_by, created_at, updated_at';
+const COLS = 'id, project_id, work_date, title, area, lines, cats, weather, languages, translations, public_code, status, leader, crew, photos, area_view, created_by, created_at, updated_at';
 
 export async function projectName(projectId: string): Promise<string> {
   const { data } = await supabase.from('projects').select('name').eq('id', projectId).maybeSingle();
@@ -58,6 +65,19 @@ export async function getTbm(id: string): Promise<TbmSession | null> {
   const { data, error } = await supabase.from('tbm_sessions').select(COLS).eq('id', id).maybeSingle();
   if (error) throw error;
   return (data ?? null) as TbmSession | null;
+}
+
+/** 작업 구역 사진(JPEG data URL) — 고른 TBM 하나만. */
+export async function getTbmAreaImage(id: string): Promise<string | null> {
+  const { data, error } = await supabase.from('tbm_sessions').select('area_image').eq('id', id).maybeSingle();
+  if (error) throw error;
+  return (data?.area_image as string | null | undefined) ?? null;
+}
+
+/** 통합모델에서 고른 작업 구역 저장(사진 포함) — 3D 화면이 부른다. null 이면 지운다. */
+export async function saveTbmArea(id: string, view: TbmAreaView | null, image: string | null): Promise<void> {
+  const { error } = await supabase.from('tbm_sessions').update({ area_view: view, area_image: image, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) throw error;
 }
 
 export async function createTbm(projectId: string, init: Partial<TbmSession>): Promise<TbmSession> {
@@ -172,6 +192,9 @@ export interface TbmPublic {
   languages: LangCode[]; translations: Translations; project: string; acks: number;
   /** 0052 */
   leader?: string | null; crew?: string | null; updated_at?: string;
+  /** 0053 — 작업 구역(이름·부재 수)과 사진 유무(사진은 fetchPublicTbmImage 로 한 번만). */
+  area_view?: { names?: string[]; count?: number; at?: string } | null;
+  has_area_image?: boolean;
 }
 export interface AckInput { lang: string; name: string; team: string; health: Health | null; checks: AckChecks; signature: string | null; comment: string; via: 'qr' | 'device' }
 export async function fetchPublicTbm(code: string): Promise<TbmPublic | null> {
@@ -179,6 +202,19 @@ export async function fetchPublicTbm(code: string): Promise<TbmPublic | null> {
   if (error) throw error;
   return (data ?? null) as TbmPublic | null;
 }
+export async function fetchPublicTbmImage(code: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('tbm_public_image', { p_code: code });
+  if (error) throw error;
+  return (data ?? null) as string | null;
+}
+
+/** 근로자 화면의 15초 확인 — 고친 시각만(바뀌었을 때만 전체를 다시 읽는다). 닫혔으면 null. */
+export async function fetchPublicTbmStamp(code: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('tbm_public_stamp', { p_code: code });
+  if (error) throw error;
+  return (data ?? null) as string | null;
+}
+
 export async function ackPublicTbm(code: string, a: AckInput): Promise<number> {
   const { data, error } = await supabase.rpc('tbm_ack', {
     p_code: code, p_lang: a.lang, p_name: a.name, p_team: a.team, p_health: a.health, p_checks: a.checks,

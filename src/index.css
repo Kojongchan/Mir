@@ -9947,6 +9947,31 @@ textarea.input {
 .tbm-panel { min-width: 0; }
 .tbm-empty-line { margin: 4px 0 8px; font-size: 14px; color: var(--color-text-tertiary); }
 
+/* 작업 구역(BIM) 카드 — 내용 탭 오른쪽 맨 위 */
+.tbm-area { background: var(--color-bg-surface); border: 1px solid var(--color-border-default); border-radius: var(--radius-xl); padding: var(--space-4); }
+.tbm-area header { display: flex; align-items: center; gap: 8px; margin-bottom: var(--space-3); }
+.tbm-area header h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.tbm-area header .muted { margin-left: auto; font-size: 12px; }
+.tbm-area__img { display: block; width: 100%; padding: 0; border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); overflow: hidden; background: #0b1220; cursor: zoom-in; }
+.tbm-area__img img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.tbm-area__ph { display: grid; place-items: center; aspect-ratio: 16 / 9; color: #64748b; }
+.tbm-area__names { margin: 8px 0 0; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
+.tbm-area__btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }
+.tbm-area__empty p { margin: 0 0 var(--space-3); font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; }
+.tbm-area__empty.muted { margin: 0; font-size: 13px; }
+
+/* 통합모델 화면 위 「TBM 작업 구역 지정」 막대(TBM 에서 들어왔을 때만) */
+.tbm3d-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; width: min(860px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: var(--radius-xl); background: color-mix(in srgb, var(--color-bg-elevated) 94%, transparent); border: 1px solid color-mix(in srgb, var(--color-brand-primary) 40%, var(--color-border-default)); box-shadow: var(--shadow-lg); backdrop-filter: blur(6px); }
+.tbm3d-bar__text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tbm3d-bar__text b { font-size: 14px; color: var(--color-text-primary); }
+.tbm3d-bar__text span { color: var(--color-text-secondary); line-height: 1.45; }
+.tbm3d-bar__err { color: var(--color-error) !important; font-weight: 600; }
+.tbm3d-bar__count { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+.tbm3d-bar__count b { color: var(--color-brand-primary); font-size: 15px; }
+.tbm3d-bar .btn { display: inline-flex; align-items: center; }
+.tbm3d-bar .btn:not(.btn--primary) { background: var(--color-bg-surface); border-color: var(--color-border-default); }
+
 /* ① 내용 */
 .tbm-content { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); align-items: start; }
 .tbm-content__main, .tbm-content__side { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
@@ -10190,6 +10215,21 @@ textarea.input {
 .tbmp-cover__qr li:first-child { color: #fff; font-weight: 600; }
 .tbmp-cover__url { font-family: var(--font-mono); font-size: 12px; color: var(--p-sub); word-break: break-all; text-align: center; }
 .tbmp-line, .tbmp-close { width: min(1500px, 100%); display: flex; flex-direction: column; gap: 22px; }
+.tbmp-area { width: min(1500px, 100%); display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 32px; align-items: center; }
+.tbmp-area__img { margin: 0; border-radius: 22px; overflow: hidden; border: 2px solid var(--p-line); box-shadow: 0 30px 60px -30px #000; transition: border-color .2s; }
+.tbmp-area__img.is-reading { border-color: var(--p-read); }
+.tbmp-area__img img { display: block; width: 100%; max-height: 66vh; object-fit: contain; background: #0b1220; }
+.tbmp-area__info { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.tbmp-area__info .tbmp-line__chip { align-self: flex-start; }
+.tbmp-area__info h2 { margin: 0; font-size: clamp(30px, 3.2vw, 52px); line-height: 1.2; }
+.tbmp-area__names { margin: 0; color: var(--p-sub); font-size: clamp(14px, 1.15vw, 18px); line-height: 1.5; }
+.tbmp-area__work { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tbmp-area__work li { padding: 12px 16px; border-radius: 14px; background: var(--p-panel); border: 1px solid var(--p-line); }
+.tbmp-area__work b { display: block; font-size: clamp(18px, 1.6vw, 26px); }
+.tbmp-area__work span { display: block; margin-top: 4px; color: #cbd5e1; font-size: clamp(15px, 1.25vw, 20px); }
+.tbmp-area__langs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tbmp-area__langs span { padding: 6px 12px; border-radius: var(--radius-pill); background: var(--p-panel); border: 1px solid var(--p-line); color: #e2e8f0; font-size: 14px; }
+.tbmp-area__langs span.is-reading { border-color: var(--p-read); color: var(--p-read); }
 .tbmp-line__chip { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: var(--radius-pill); background: var(--p-panel); border: 1px solid var(--p-line); font-size: clamp(14px, 1.2vw, 18px); font-weight: 600; color: #e2e8f0; }
 .tbmp-line__n { color: var(--p-sub); font-weight: 500; margin-left: 4px; }
 .tbmp-line__ko, .tbmp-close__ko { margin: 0; font-size: clamp(30px, 3.6vw, 58px); font-weight: 800; line-height: 1.3; letter-spacing: -.01em; padding: 6px 0 6px 20px; border-left: 6px solid var(--p-line); transition: border-color .2s, color .2s; }
@@ -10245,6 +10285,13 @@ textarea.input {
 .tbmw-toast { position: sticky; top: 8px; z-index: 3; display: flex; align-items: center; gap: 8px; margin: 12px var(--w-pad) 0; padding: 10px 14px; border-radius: 12px; background: #fef3c7; color: #92400e; font-weight: 700; font-size: 15px; box-shadow: var(--shadow-md); }
 .tbmw-novoice { display: flex; gap: 8px; align-items: flex-start; margin: 12px var(--w-pad) 0; padding: 10px 12px; border-radius: 12px; background: var(--badge-warning-bg); color: var(--badge-warning-fg); font-size: 14px; }
 .tbmw-sec { margin: 20px var(--w-pad) 0; }
+.tbmw-where__img { position: relative; display: block; width: 100%; padding: 0; border: 1px solid var(--color-border-default); border-radius: 16px; overflow: hidden; background: #0b1220; cursor: zoom-in; box-shadow: var(--shadow-sm); }
+.tbmw-where__img img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.tbmw-where__hint { position: absolute; right: 8px; bottom: 8px; padding: 4px 10px; border-radius: var(--radius-pill); background: rgba(15, 23, 42, .72); color: #fff; font-size: 12px; }
+.tbmw-where__cap { margin: 8px 2px 0; font-size: 14px; color: var(--color-text-secondary); }
+.tbmw-zoom { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(2, 6, 23, .92); padding: 12px; }
+.tbmw-zoom img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; touch-action: pinch-zoom; }
+.tbmw-zoom__x { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; }
 .tbmw-sec h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 1.05em; }
 .tbmw-sec__icon { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--color-brand-primary) 12%, transparent); color: var(--color-brand-primary); }
 .tbmw-sec--rule .tbmw-sec__icon { background: color-mix(in srgb, var(--color-warning) 18%, transparent); color: #b45309; }
@@ -10305,6 +10352,9 @@ textarea.input {
   .tbm-print th, .tbm-print td { border: 0.6pt solid #555; padding: 3pt 5pt; text-align: left; vertical-align: middle; }
   .tbm-print th { background: #f1f1f1; font-weight: 700; white-space: nowrap; }
   .tbm-print__meta th { width: 13%; }
+  .tbm-print__area { margin: 8pt 0 0; text-align: center; }
+  .tbm-print__area img { max-width: 100%; max-height: 78mm; border: 0.6pt solid #999; }
+  .tbm-print__area p { margin: 3pt 0 0; font-size: 9pt; color: #333; }
   .tbm-print__sig img { height: 22pt; max-width: 70pt; }
   .tbm-print__acks td { font-size: 9.5pt; }
   .tbm-print__photos { display: grid; grid-template-columns: 1fr 1fr; gap: 6pt; }
@@ -10338,6 +10388,7 @@ textarea.input {
   .tbm-run__grid { grid-template-columns: minmax(0, 1fr); }
   .tbm-tab__badge { display: none; }
   .tbmp-cover { grid-template-columns: minmax(0, 1fr); }
+  .tbmp-area { grid-template-columns: minmax(0, 1fr); }
   .tbmp-grid--3, .tbmp-grid--4 { grid-template-columns: minmax(0, 1fr); }
   .tbmp-bar { grid-template-columns: minmax(0, 1fr); }
   .tbmp-bar__opts { flex-wrap: wrap; }

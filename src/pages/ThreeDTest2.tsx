@@ -7,6 +7,7 @@ import { listIssueCategories, type IssueCategory } from '../lib/issueCategories'
 import { addIssueViewpoint } from '../lib/issueViewpoints';
 import { MirIssueForm, MirIssuePins, MirIssuePopup, isMirView, type MirViewState } from '../components/model/MirIssueLayer';
 import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashPanel';
+import { TbmAreaBar, type TbmAreaPick } from '../components/model/TbmAreaBar';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
 import { AccFilePicker, type PickedAccFile } from '../components/AccFilePicker';
@@ -136,6 +137,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 간섭 결과 보기: A 초록·B 빨강, ghost = 나머지 반투명(아니면 그대로 표시).
   const [clashView, setClashView] = useState<{ a: number; b: number; mode: ClashViewMode } | null>(null);
   const linkedView = project ? (location.state as { applyApsState?: unknown } | null)?.applyApsState : undefined;
+  // 안전·TBM(시험): 작업 구역 지정(state.tbmArea — 위 막대) · 「3D에서 보기」의 작업 부재(state.tbmShow — 열리면 선택)
+  const tbmArea = project ? (location.state as { tbmArea?: TbmAreaPick } | null)?.tbmArea ?? null : null;
+  const tbmShowIds = project ? (location.state as { tbmShow?: { objects?: string[] } } | null)?.tbmShow?.objects ?? null : null;
   const linkedViewRef = useRef<MirViewState | null>(isMirView(linkedView) ? linkedView : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<TilesViewer | null>(null);
@@ -760,6 +764,17 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, tree, settled, wantedIds, index, loadBoxes]);
 
+  // TBM 「3D에서 보기」: 저장된 작업 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤)
+  const tbmShown = useRef(false);
+  useEffect(() => {
+    if (!project || !tree || !settled || !tbmShowIds?.length || tbmShown.current) return;
+    tbmShown.current = true;
+    void findExternalKept(tbmShowIds).then(found => {
+      const ids = [...found.values()];
+      if (ids.length) { setSelection(ids); setStatus(`TBM 작업 부재 ${ids.length}개를 선택했습니다.`); }
+    }).catch(() => {});
+  }, [project, tree, settled, tbmShowIds, findExternalKept]);
+
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map(x => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
@@ -1211,6 +1226,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </div>
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
           <canvas ref={canvasRef} className="threed-test__canvas" />
+          {tbmArea && (
+            <TbmAreaBar pick={tbmArea} projectId={projectId} getViewer={() => viewerRef.current} selection={selection}
+              externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''} />
+          )}
           {missing && (
             <div className="threed-test__empty">
               <UiIcon name="cube" size={40} />

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { useProjectRole } from '../auth/useProjectRole';
 import { errMessage } from '../lib/errors';
+import { getProjectViewer } from '../lib/api';
 import { openClaude } from '../lib/claudePopup';
 import { listToolLog, type ToolLogRow } from '../lib/aiActivity';
 import { McpConnect } from '../components/sim45d/McpConnect';
@@ -10,7 +11,7 @@ import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
   ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
-  deleteTbm, effectiveCell, getTbm, heatLevel, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
+  deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
   photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
   type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations,
 } from '../lib/tbm/data';
@@ -65,6 +66,10 @@ export function Tbm() {
   const [uploading, setUploading] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [more, setMore] = useState(false);
+  const [areaImage, setAreaImage] = useState<string | null>(null);
+  const [bimReady, setBimReady] = useState(true);
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   /** 「Claude로 번역」을 누른 시각 — 그 뒤의 MIR 연결 도구 기록을 본다(30분). */
   const [claudeSince, setClaudeSince] = useState<string | null>(null);
   const [claudeLog, setClaudeLog] = useState<ToolLogRow[]>([]);
@@ -84,6 +89,20 @@ export function Tbm() {
     return l;
   }, [projectId]);
   useEffect(() => { void refresh(); void projectName(projectId).then(setProject).catch(() => {}); }, [refresh, projectId]);
+  useEffect(() => { void getProjectViewer(projectId).then((e) => setBimReady(e !== 'aps')).catch(() => {}); }, [projectId]);
+  // 3D 화면에서 작업 구역을 지정하고 돌아오면(?open=<TBM>) 그 TBM 을 다시 읽어 연다
+  const openId = params.get('open');
+  useEffect(() => {
+    if (!openId) return;
+    let alive = true;
+    void getTbm(openId).then((s) => {
+      if (!alive) return;
+      if (s) { setCur(s); setDirty(false); setTab('content'); if (s.area_view) setMsg('작업 구역을 저장했습니다 — 진행 모드·근로자 화면·일지에 함께 나옵니다.'); }
+      void refresh();
+      setParams((p) => { const n = new URLSearchParams(p); n.delete('open'); return n; }, { replace: true });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [openId, refresh, setParams]);
 
   const url = cur?.public_code ? publicUrl(cur.public_code) : null;
   // 고른 TBM 의 확인 현황·QR·사진 주소
@@ -100,6 +119,16 @@ export function Tbm() {
     const t = window.setInterval(() => { if (!document.hidden) reloadAcks(); }, ACK_POLL_MS);
     return () => window.clearInterval(t);
   }, [cur?.id, cur?.status, presenting, reloadAcks]);
+  // 작업 구역 사진(무거워 고른 TBM 하나만)
+  const areaKey = cur?.area_view ? `${cur.id}|${cur.area_view.at}` : '';
+  useEffect(() => {
+    setAreaImage(null);
+    const id = areaKey.split('|')[0];
+    if (!id) return;
+    let alive = true;
+    void getTbmAreaImage(id).then((img) => { if (alive) setAreaImage(img); }).catch(() => {});
+    return () => { alive = false; };
+  }, [areaKey]);
   const photoKey = (cur?.photos ?? []).map((p) => p.path).join('|');
   useEffect(() => {
     const paths = photoKey ? photoKey.split('|') : [];
@@ -313,13 +342,39 @@ export function Tbm() {
     } catch (e) { setMsg(`사진 지우기 실패: ${errMessage(e)}`); }
   };
 
+  // ---------- 작업 구역(BIM) ----------
+  const pickArea = async () => {
+    if (!cur) return;
+    let s: TbmSession | null = cur;
+    if (dirty) s = await onSave();
+    if (!s) return;
+    navigate(`/project/${projectId}/model`, { state: { tbmArea: { tbmId: s.id, title: s.title } } });
+  };
+  const showArea = () => {
+    const v = cur?.area_view;
+    if (!v) return;
+    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 3D 화면으로 넘어갈까요?')) return;
+    navigate(`/project/${projectId}/model`, { state: { applyApsState: { engine: 'mir', position: v.position, target: v.target }, tbmShow: { objects: v.objects } } });
+  };
+  const clearArea = async () => {
+    if (!cur || !window.confirm('작업 구역(3D 화면)을 지울까요?')) return;
+    try {
+      await saveTbmArea(cur.id, null, null);
+      const fresh = await getTbm(cur.id);
+      if (fresh) setCur((c) => (c && c.id === fresh.id ? { ...c, area_view: null, updated_at: fresh.updated_at } : c));
+    } catch (e) { setMsg(`작업 구역 지우기 실패: ${errMessage(e)}`); }
+  };
+
   const grouped = useMemo(() => {
     const m = new Map<string, TbmSession[]>();
     for (const s of list) { const k = dayLabel(s.work_date); m.set(k, [...(m.get(k) ?? []), s]); }
     return [...m];
   }, [list]);
 
-  const ctl: TbmCtl | null = cur ? { projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg } : null;
+  const ctl: TbmCtl | null = cur ? {
+    projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg,
+    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(),
+  } : null;
   const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;
   const heat = heatLevel(cur?.weather.feels);
   const textOf = (line: TbmLine, l: LangCode) => (cur ? cellOf(line, l, cur.translations)?.text ?? null : null);
@@ -433,13 +488,13 @@ export function Tbm() {
         )}
       </div>
 
-      {presenting && cur && <Presenter session={cur} textOf={textOf} qr={qr} url={url} onClose={() => { setPresenting(false); reloadAcks(); }} />}
+      {presenting && cur && <Presenter session={cur} textOf={textOf} qr={qr} url={url} areaImage={areaImage} onClose={() => { setPresenting(false); reloadAcks(); }} />}
       {signing && cur?.public_code && (
         <DeviceSign cur={cur} count={acks.length} onClose={() => { setSigning(false); reloadAcks(); }}
           onSubmit={async (v, l) => { await ackPublicTbm(cur.public_code!, { ...v, lang: l, via: 'device' }); reloadAcks(); }} />
       )}
       {mcpOpen && <McpConnect projectId={projectId} example={'"오늘 TBM 번역 채워줘"'} onClose={() => setMcpOpen(false)} />}
-      {cur && <TbmPrint mode={printMode} session={cur} project={project} acks={acks} qr={qr} url={url} photoUrls={photoUrls} />}
+      {cur && <TbmPrint mode={printMode} session={cur} project={project} acks={acks} qr={qr} url={url} photoUrls={photoUrls} areaImage={areaImage} />}
     </div>
   );
 }
