@@ -2,15 +2,12 @@
  * 다국어 TBM(D43) — 데이터층(0051 표·함수) + 계산(체감온도) + 번역 보조(은어 바꾸기·브라우저 내장 번역) + 읽어주기.
  */
 import { supabase } from '../supabase';
-import { DEFAULT_GLOSSARY, PHRASE_BY_KEY, type Phrase } from './phrases';
+import type { Phrase } from './phrases';
 import { LANG_BY_CODE, type LangCode } from './langs';
+import type { GlossaryRow, SitePhrase, TbmLine, TbmWeather, Translations } from './core';
 
-export type LineKind = 'work' | 'rule' | 'note';
-export interface TbmLine { id: string; kind: LineKind; ko: string; phraseKey?: string; cat?: string }
-export type TransSrc = 'phrase' | 'browser' | 'claude' | 'manual';
-export interface TransCell { text: string; src: TransSrc; ok?: boolean }
-export type Translations = Partial<Record<LangCode, Record<string, TransCell>>>;
-export interface TbmWeather { temp?: number | null; humidity?: number | null; feels?: number | null; wind?: number | null; rain?: boolean; source?: 'manual' | 'api' }
+// 순수 계산(체감온도·은어·칸 우선순위·Claude 칸 규칙)은 서버와 같이 쓰도록 core.ts 에 — 여기서 그대로 다시 내보낸다.
+export * from './core';
 
 export interface TbmSession {
   id: string;
@@ -30,8 +27,6 @@ export interface TbmSession {
   updated_at: string;
 }
 export interface TbmAck { id: string; session_id: string; lang: string; worker_name: string; team: string | null; acked_at: string }
-export interface SitePhrase { id: string; base_key: string | null; category: string; ko: string; translations: Partial<Record<LangCode, string>>; reviewed: Partial<Record<LangCode, boolean>> }
-export interface GlossaryRow { id: string; term: string; standard: string; note: string | null }
 
 const COLS = 'id, project_id, work_date, title, area, lines, cats, weather, languages, translations, public_code, status, created_by, created_at, updated_at';
 
@@ -39,6 +34,13 @@ export async function listTbm(projectId: string): Promise<TbmSession[]> {
   const { data, error } = await supabase.from('tbm_sessions').select(COLS).eq('project_id', projectId).order('work_date', { ascending: false }).order('created_at', { ascending: false }).limit(60);
   if (error) throw error;
   return (data ?? []) as TbmSession[];
+}
+
+/** TBM 하나를 DB 에서 다시(Claude 가 번역을 저장했을 때). */
+export async function getTbm(id: string): Promise<TbmSession | null> {
+  const { data, error } = await supabase.from('tbm_sessions').select(COLS).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return (data ?? null) as TbmSession | null;
 }
 
 export async function createTbm(projectId: string, init: Partial<TbmSession>): Promise<TbmSession> {
@@ -133,46 +135,6 @@ export const newLineId = (): string => Math.random().toString(36).slice(2, 10);
 
 /** 근로자 화면 주소. */
 export const publicUrl = (code: string): string => `${window.location.origin}/tbm/${code}`;
-
-/**
- * 여름철 체감온도(기상청 산식) — 기온(℃)·상대습도(%)로. 습구온도는 Stull(2011) 근사.
- * 기상청 체감온도 API 가 2026-05-11 종료돼 직접 계산한다.
- */
-export function feelsLike(ta: number, rh: number): number {
-  const tw = ta * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) + Math.atan(ta + rh) - Math.atan(rh - 1.67633)
-    + 0.00391838 * rh ** 1.5 * Math.atan(0.023101 * rh) - 4.686035;
-  const v = -0.2442 + 0.55399 * tw + 0.45535 * ta - 0.0022 * tw * tw + 0.00278 * tw * ta + 3.0;
-  return Math.round(v * 10) / 10;
-}
-
-/** 폭염 단계(고용노동부 기준) — TBM 경보 줄. */
-export function heatLevel(feels: number | null | undefined): { level: 0 | 1 | 2 | 3 | 4; text: string } {
-  if (feels == null || Number.isNaN(feels)) return { level: 0, text: '' };
-  if (feels >= 38) return { level: 4, text: '체감 38 ℃ 이상 — 긴급 작업 외 옥외작업 중지' };
-  if (feels >= 35) return { level: 3, text: '체감 35 ℃ 이상 — 오후 2~5시 옥외작업 중지 권고, 2시간마다 20분 휴식' };
-  if (feels >= 33) return { level: 2, text: '체감 33 ℃ 이상 — 2시간마다 20분 이상 휴식(의무)' };
-  if (feels >= 31) return { level: 1, text: '체감 31 ℃ 이상 — 폭염작업(물·그늘·휴식 준비)' };
-  return { level: 0, text: '' };
-}
-
-/** 번역 전에 현장 은어를 표준어로(긴 말부터). */
-export function applyGlossary(text: string, site: GlossaryRow[]): string {
-  const pairs = new Map<string, string>(DEFAULT_GLOSSARY.map(([a, b]) => [a, b]));
-  for (const g of site) pairs.set(g.term, g.standard);
-  let out = text;
-  for (const [a, b] of [...pairs.entries()].sort((x, y) => y[0].length - x[0].length)) if (a) out = out.split(a).join(b);
-  return out;
-}
-
-/** 표준 문장의 번역(현장이 고친 값 우선)과 검수 여부. */
-export function phraseText(key: string, lang: LangCode, site: Map<string, SitePhrase>): { text: string; ok: boolean } | null {
-  const base = PHRASE_BY_KEY[key];
-  if (!base) return null;
-  const s = site.get(key);
-  const text = s?.translations?.[lang] || base.t[lang];
-  if (!text) return null;
-  return { text, ok: !!s?.reviewed?.[lang] };
-}
 
 // ---------- 브라우저 내장 번역(크롬 Translator API — 기기 안, 무료) ----------
 

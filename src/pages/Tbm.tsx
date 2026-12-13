@@ -1,19 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { useProjectRole } from '../auth/useProjectRole';
 import { errMessage } from '../lib/errors';
+import { openClaude } from '../lib/claudePopup';
+import { listToolLog, TOOL_LABEL, type ToolLogRow } from '../lib/aiActivity';
+import { McpConnect } from '../components/sim45d/McpConnect';
 import { CATS, PHRASES, PHRASE_BY_KEY, DEFAULT_GLOSSARY } from '../lib/tbm/phrases';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
-  addGlossary, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, createTbm, deleteGlossary,
-  deleteTbm, feelsLike, heatLevel, listAcks, listGlossary, listSitePhrases, listTbm, newLineId, newPublicCode, phraseText, saveTbm,
-  upsertSitePhrase, publicUrl, type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations,
+  addGlossary, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm, deleteGlossary,
+  deleteTbm, effectiveCell, feelsLike, getTbm, heatLevel, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newLineId, newPublicCode,
+  saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, publicUrl,
+  type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations,
 } from '../lib/tbm/data';
 
 const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const SRC_LABEL: Record<TransCell['src'], string> = { phrase: '표준 문장', browser: '브라우저 번역', claude: 'Claude', manual: '직접' };
 const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '오늘 작업', rule: '위험·수칙', note: '전달 사항' };
+const CLAUDE_POLL_MS = 4000;
+const CLAUDE_WATCH_MS = 30 * 60_000;
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 /** 표준 문장 줄 하나(공종의 문장 전부). */
 const phraseLines = (cat: string): TbmLine[] => PHRASES.filter((p) => p.cat === cat).map((p) => ({ id: newLineId(), kind: 'rule', ko: p.ko, phraseKey: p.key, cat }));
@@ -39,6 +46,13 @@ export function Tbm() {
   const [noteDraft, setNoteDraft] = useState('');
   const [edit, setEdit] = useState<{ line: string; lang: LangCode; text: string } | null>(null);
   const [gl, setGl] = useState({ term: '', standard: '' });
+  const [mcpOpen, setMcpOpen] = useState(false);
+  /** 「Claude로 번역」을 누른 시각 — 그 뒤의 MIR 연결 도구 기록을 본다(30분). */
+  const [claudeSince, setClaudeSince] = useState<string | null>(null);
+  const [claudeLog, setClaudeLog] = useState<ToolLogRow[]>([]);
+  // 기록을 몇 초마다 볼 때 화면의 최신 상태(묵은 값으로 덮지 않게)
+  const curRef = useRef(cur); const dirtyRef = useRef(dirty); const siteRef = useRef(site);
+  useEffect(() => { curRef.current = cur; dirtyRef.current = dirty; siteRef.current = site; }, [cur, dirty, site]);
 
   const refresh = useCallback(async () => {
     const [l, s, g] = await Promise.all([
@@ -71,27 +85,11 @@ export function Tbm() {
 
   const patch = (p: Partial<TbmSession>) => { setCur((c) => (c ? { ...c, ...p } : c)); setDirty(true); };
 
-  /** 칸마다 실제로 보일 번역: 저장한 칸(직접·브라우저·Claude) > 표준 문장(현장 고침 우선). */
-  const cellOf = useCallback((line: TbmLine, lang: LangCode, tr: Translations): TransCell | null => {
-    const saved = tr[lang]?.[line.id];
-    if (saved && saved.src !== 'phrase') return saved;
-    if (line.phraseKey) {
-      const p = phraseText(line.phraseKey, lang, site);
-      if (p) return { text: p.text, src: 'phrase', ok: p.ok };
-    }
-    return saved ?? null;
-  }, [site]);
+  /** 칸마다 실제로 보일 번역: 저장한 칸(직접·브라우저·Claude) > 표준 문장(현장 고침 우선) — 서버(MIR 연결)와 같은 규칙(core.ts). */
+  const cellOf = useCallback((line: TbmLine, lang: LangCode, tr: Translations): TransCell | null => effectiveCell(line, lang, tr, site), [site]);
 
   /** 저장·게시 때 근로자 화면용 번역을 한 묶음으로(표준 문장 칸도 그때 값으로). */
-  const snapshot = (s: TbmSession): Translations => {
-    const out: Translations = {};
-    for (const lang of s.languages) {
-      const m: Record<string, TransCell> = {};
-      for (const line of s.lines) { const c = cellOf(line, lang, s.translations); if (c?.text) m[line.id] = c; }
-      out[lang] = m;
-    }
-    return out;
-  };
+  const snapshot = (s: TbmSession): Translations => snapshotTranslations(s, site);
 
   const startNew = async () => {
     setMsg('');
@@ -113,7 +111,10 @@ export function Tbm() {
     if (!cur) return null;
     setBusy(true); setMsg('');
     try {
-      const next = { ...cur, ...extra };
+      let next = { ...cur, ...extra };
+      // 그사이 Claude(MIR 연결)가 DB 에 저장한 번역 칸을 덮어 지우지 않게 합친다 — 사람이 고친 칸·검수한 칸은 화면 값 그대로
+      const remote = await getTbm(cur.id).catch(() => null);
+      if (remote) next = { ...next, translations: mergeClaudeCells(next, remote.translations, site).translations };
       const saved = await saveTbm(cur.id, { ...next, translations: snapshot(next) });
       setCur(saved); setDirty(false);
       await refresh();
@@ -204,6 +205,61 @@ export function Tbm() {
     const tr: Translations = { ...cur.translations, [lang]: { ...(cur.translations[lang] ?? {}) } };
     tr[lang]![line.id] = { text, src: okOnly ? curCell?.src ?? 'manual' : 'manual', ok };
     patch({ translations: tr });
+  };
+
+  /** Claude 가 저장한 번역을 화면으로: 안 고친 화면이면 DB 그대로, 고치는 중이면 Claude 칸만 합친다(저장은 사람이). */
+  const pullClaude = useCallback(async () => {
+    const c = curRef.current;
+    if (!c) return;
+    const fresh = await getTbm(c.id).catch(() => null);
+    if (!fresh) return;
+    if (!dirtyRef.current) {
+      setCur((x) => (x && x.id === fresh.id ? fresh : x));
+      setMsg('Claude 가 번역을 저장했습니다 — 「Claude」 표시 칸을 확인하고 「검수」를 눌러 주세요.');
+      void refresh();
+      return;
+    }
+    const n = mergeClaudeCells(c, fresh.translations, siteRef.current).merged;
+    if (!n) return;
+    setCur((x) => (x && x.id === c.id ? { ...x, translations: mergeClaudeCells(x, fresh.translations, siteRef.current).translations } : x));
+    setMsg(`Claude 번역 ${n}칸을 화면에 합쳤습니다 — 고치던 내용과 함께 「저장」을 눌러 주세요.`);
+  }, [refresh]);
+
+  // 「Claude로 번역」 뒤 30분: MIR 연결 도구 기록(ai_tool_log)을 몇 초마다 보고, 번역 저장이 보이면 표를 다시 읽는다
+  useEffect(() => {
+    if (!claudeSince) return;
+    let alive = true;
+    const seen = new Set<number>();
+    const stopAt = Date.now() + CLAUDE_WATCH_MS;
+    const tick = async () => {
+      if (document.hidden) return;
+      if (Date.now() > stopAt) { setClaudeSince(null); return; }
+      const rows = await listToolLog(projectId, claudeSince).catch(() => null);
+      if (!alive || !rows) return;
+      const mine = rows.filter((r) => r.tool.startsWith('tbm_'));
+      const fresh = mine.filter((r) => !seen.has(r.id));
+      for (const r of mine) seen.add(r.id);
+      setClaudeLog(mine.slice(0, 4));
+      if (fresh.some((r) => r.ok && r.tool === 'tbm_save_translation')) await pullClaude();
+    };
+    void tick();
+    const t = window.setInterval(() => void tick(), CLAUDE_POLL_MS);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [claudeSince, projectId, pullClaude]);
+
+  /** 내 Claude(각자 구독) 창에 요청문을 넣는다 — 팝업 차단을 피하려고 저장보다 먼저 연다(Claude 는 보낸 뒤에야 읽는다). */
+  const askClaude = () => {
+    if (!cur) return;
+    const n = Object.values(claudeTodo(cur, site)).reduce((k, ids) => k + (ids?.length ?? 0), 0);
+    if (!n) { setMsg('Claude 가 채울 칸이 없습니다(빈 칸·검수 안 된 기계 번역이 없음).'); return; }
+    const { opened, copied } = openClaude(tbmClaudeRequest(cur, cur.languages.map((l) => LANG_BY_CODE[l].ko), n));
+    if (dirty) void onSave();
+    setClaudeSince(new Date(Date.now() - 5_000).toISOString());
+    setClaudeLog([]);
+    setMsg(opened
+      ? 'Claude 창에 요청문을 넣었습니다 — 보내면 번역이 저장되는 대로 이 표가 바뀝니다. 처음이면 「연결 설정」에서 내 Claude 에 MIR 연결을 먼저 등록하세요.'
+      : '팝업이 막혔습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.');
+    void copied.then((ok) => { if (!ok && opened) setMsg('Claude 창을 열었습니다. 요청문이 안 들어가 있으면 한 번 더 눌러 주세요(클립보드 권한 없음).'); });
   };
 
   const suggested = useMemo(() => {
@@ -343,6 +399,19 @@ export function Tbm() {
                 칸을 눌러 고칩니다. 표준 문장 칸을 고치거나 「검수」하면 현장 사전에 남아 다음 TBM 에도 쓰입니다.
                 {browserTranslatorSupported() ? ' 「브라우저 번역」은 이 PC 안에서 무료로 번역합니다(크롬).' : ' 이 브라우저에는 내장 번역이 없습니다 — 크롬 최신 데스크톱에서 「브라우저 번역」이 됩니다.'}
               </p>
+              {canEdit && (
+                <div className="tbm-ai">
+                  <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={askClaude}>Claude로 번역</button>
+                  <button type="button" className="btn btn--sm btn--ghost" onClick={() => setMcpOpen(true)}>연결 설정</button>
+                  <span className="muted">내 Claude(각자 구독, 추가 비용 없음)가 MIR 연결로 빈 칸·검수 안 된 기계 번역만 채웁니다. 사람이 고친 칸·검수한 칸은 그대로입니다.</span>
+                </div>
+              )}
+              {claudeSince && (
+                <p className="muted tbm-ai__log" aria-live="polite">
+                  Claude 진행: {claudeLog.length === 0 ? 'Claude 창에서 보내면 여기에 뜹니다…' : claudeLog.map((r) => `${r.ok ? '✓' : '✕'} ${TOOL_LABEL[r.tool] ?? r.tool} ${clock(r.created_at)}${r.result ? ` (${r.result})` : ''}`).join(' · ')}
+                  {' '}<button type="button" className="btn btn--ghost btn--sm" onClick={() => setClaudeSince(null)}>그만 보기</button>
+                </p>
+              )}
               <div className="tbm-table-wrap">
                 <table className="tbm-table">
                   <thead>
@@ -462,6 +531,7 @@ export function Tbm() {
           </section>
         )}
       </div>
+      {mcpOpen && <McpConnect projectId={projectId} example={'"오늘 TBM 번역 채워줘"'} onClose={() => setMcpOpen(false)} />}
     </div>
   );
 }

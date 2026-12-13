@@ -39,7 +39,7 @@ async function handle(req: Request): Promise<Response> {
   const role = await store.role(claims.u, claims.p);
   if (!role) return deny(403, '이 프로젝트의 멤버가 아닙니다.');
 
-  const server = new McpServer({ name: 'mir-4d5d', title: 'MIR 공정·공사비(4D/5D)', version: '0.1.0' }, { instructions: MCP_INSTRUCTIONS });
+  const server = new McpServer({ name: 'mir-4d5d', title: 'MIR 공정·공사비(4D/5D)·안전 TBM', version: '0.2.0' }, { instructions: MCP_INSTRUCTIONS });
   registerMcpTools(server, {
     projectId: claims.p, userId: claims.u, role, store,
     acc: { fileBytes: accFileBytes, pdfText, pdfCells, pdfOutline, pdfImages, modelObjects },

@@ -9901,6 +9901,9 @@ textarea.input {
 .tbm-heat--3 { background: #ffd8c2; }
 .tbm-heat--4 { background: #ffc6c6; color: #8a1010; }
 .tbm-hint { font-size: 12px; margin: 6px 0 0; }
+.tbm-ai { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
+.tbm-ai .muted { font-size: 12px; flex: 1 1 260px; min-width: 0; }
+.tbm-ai__log { font-size: 12px; margin: 4px 0 8px; overflow-wrap: anywhere; }
 .tbm-lines { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .tbm-lines li { display: flex; gap: 8px; align-items: baseline; }
 .tbm-lines li button { margin-left: auto; }
