@@ -4,30 +4,43 @@ import QRCode from 'qrcode';
 import { useProjectRole } from '../auth/useProjectRole';
 import { errMessage } from '../lib/errors';
 import { openClaude } from '../lib/claudePopup';
-import { listToolLog, TOOL_LABEL, type ToolLogRow } from '../lib/aiActivity';
+import { listToolLog, type ToolLogRow } from '../lib/aiActivity';
 import { McpConnect } from '../components/sim45d/McpConnect';
-import { CATS, PHRASES, PHRASE_BY_KEY, DEFAULT_GLOSSARY } from '../lib/tbm/phrases';
+import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
-  addGlossary, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm, deleteGlossary,
-  deleteTbm, effectiveCell, feelsLike, getTbm, heatLevel, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newLineId, newPublicCode,
-  saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, publicUrl,
+  ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
+  deleteTbm, effectiveCell, getTbm, heatLevel, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
+  photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
   type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations,
 } from '../lib/tbm/data';
+import { ContentTab, DeviceSign, phraseLines, RecordTab, RunTab, TranslateTab, type TbmCtl } from '../components/tbm/TbmTabs';
+import { Presenter } from '../components/tbm/Presenter';
+import { TbmPrint } from '../components/tbm/TbmPrint';
+import { TbmIcon, type TbmIconName } from '../components/tbm/TbmIcon';
 
+type Tab = 'content' | 'translate' | 'run' | 'record';
+const TABS: { key: Tab; label: string; icon: TbmIconName }[] = [
+  { key: 'content', label: '내용', icon: 'list' },
+  { key: 'translate', label: '번역', icon: 'translate' },
+  { key: 'run', label: '진행', icon: 'monitor' },
+  { key: 'record', label: '확인·기록', icon: 'users' },
+];
+const STATUS_LABEL: Record<TbmSession['status'], string> = { draft: '작성 중', published: '게시됨', closed: '마감' };
 const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-const SRC_LABEL: Record<TransCell['src'], string> = { phrase: '표준 문장', browser: '브라우저 번역', claude: 'Claude', manual: '직접' };
-const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '오늘 작업', rule: '위험·수칙', note: '전달 사항' };
+const dayLabel = (d: string) => {
+  const t = todayKst();
+  const y = new Date(Date.parse(`${t}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
+  return d === t ? '오늘' : d === y ? '어제' : d;
+};
 const CLAUDE_POLL_MS = 4000;
 const CLAUDE_WATCH_MS = 30 * 60_000;
-const clock = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-/** 표준 문장 줄 하나(공종의 문장 전부). */
-const phraseLines = (cat: string): TbmLine[] => PHRASES.filter((p) => p.cat === cat).map((p) => ({ id: newLineId(), kind: 'rule', ko: p.ko, phraseKey: p.key, cat }));
+const ACK_POLL_MS = 8000;
 
 /**
- * 안전·TBM (시험) — D43. 오늘 작업·날씨·공종으로 TBM 을 만들고, 근로자 언어로 번역해 QR 로 보여 준다.
- * 근로자는 /tbm/<코드> 에서 자기 언어로 읽고 듣고 「확인」을 남긴다(로그인 없음).
+ * 안전·TBM (시험) — D43. 시중 스마트안전 TBM 서비스의 실제 흐름(아침 조회장 10분)에 맞춘 단계 화면:
+ * ① 내용(오늘 작업·공종별 위험·날씨·언어) → ② 번역(언어별·검수·근로자 화면 미리보기·Claude) →
+ * ③ 진행(큰 화면 진행 모드·QR·반장 기기 서명) → ④ 확인·기록(몸 상태·보호구·서명·질문·사진·일지 출력).
  */
 export function Tbm() {
   const { projectId = '' } = useParams();
@@ -42,11 +55,16 @@ export function Tbm() {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [avail, setAvail] = useState<Partial<Record<LangCode, string>>>({});
-  const [workDraft, setWorkDraft] = useState('');
-  const [noteDraft, setNoteDraft] = useState('');
-  const [edit, setEdit] = useState<{ line: string; lang: LangCode; text: string } | null>(null);
-  const [gl, setGl] = useState({ term: '', standard: '' });
+  const [tab, setTab] = useState<Tab>('content');
+  const [transLang, setTransLang] = useState<LangCode | null>(null);
+  const [project, setProject] = useState('');
+  const [presenting, setPresenting] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [printMode, setPrintMode] = useState<'log' | 'qr'>('log');
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [more, setMore] = useState(false);
   /** 「Claude로 번역」을 누른 시각 — 그 뒤의 MIR 연결 도구 기록을 본다(30분). */
   const [claudeSince, setClaudeSince] = useState<string | null>(null);
   const [claudeLog, setClaudeLog] = useState<ToolLogRow[]>([]);
@@ -65,15 +83,29 @@ export function Tbm() {
     setGlossary(g);
     return l;
   }, [projectId]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); void projectName(projectId).then(setProject).catch(() => {}); }, [refresh, projectId]);
 
-  // 고른 TBM 의 확인 현황·QR
+  const url = cur?.public_code ? publicUrl(cur.public_code) : null;
+  // 고른 TBM 의 확인 현황·QR·사진 주소
+  const reloadAcks = useCallback(() => { const id = curRef.current?.id; if (id) void listAcks(id).then((a) => { if (curRef.current?.id === id) setAcks(a); }).catch(() => {}); }, []);
   useEffect(() => {
     setAcks([]); setQr('');
     if (!cur?.id) return;
-    void listAcks(cur.id).then(setAcks).catch(() => {});
+    reloadAcks();
     if (cur.public_code) void QRCode.toDataURL(publicUrl(cur.public_code), { width: 640, margin: 1 }).then(setQr).catch(() => setQr(''));
-  }, [cur?.id, cur?.public_code]);
+  }, [cur?.id, cur?.public_code, reloadAcks]);
+  // 게시 중이면 확인 인원을 몇 초마다(아침 TBM 동안 서명이 들어온다)
+  useEffect(() => {
+    if (!cur?.id || cur.status !== 'published' || presenting) return;
+    const t = window.setInterval(() => { if (!document.hidden) reloadAcks(); }, ACK_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [cur?.id, cur?.status, presenting, reloadAcks]);
+  const photoKey = (cur?.photos ?? []).map((p) => p.path).join('|');
+  useEffect(() => {
+    const paths = photoKey ? photoKey.split('|') : [];
+    if (!paths.length) { setPhotoUrls({}); return; }
+    void signPhotoUrls(paths).then(setPhotoUrls).catch(() => {});
+  }, [photoKey]);
 
   // 브라우저 내장 번역 가능 여부(언어별)
   useEffect(() => {
@@ -84,26 +116,34 @@ export function Tbm() {
   }, []);
 
   const patch = (p: Partial<TbmSession>) => { setCur((c) => (c ? { ...c, ...p } : c)); setDirty(true); };
-
-  /** 칸마다 실제로 보일 번역: 저장한 칸(직접·브라우저·Claude) > 표준 문장(현장 고침 우선) — 서버(MIR 연결)와 같은 규칙(core.ts). */
   const cellOf = useCallback((line: TbmLine, lang: LangCode, tr: Translations): TransCell | null => effectiveCell(line, lang, tr, site), [site]);
-
-  /** 저장·게시 때 근로자 화면용 번역을 한 묶음으로(표준 문장 칸도 그때 값으로). */
   const snapshot = (s: TbmSession): Translations => snapshotTranslations(s, site);
+  const lang = cur && transLang && cur.languages.includes(transLang) ? transLang : cur?.languages[0] ?? null;
 
-  const startNew = async () => {
+  const select = (s: TbmSession | null) => {
+    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 넘어갈까요?')) return false;
+    setCur(s); setDirty(false); setMore(false); setMsg('');
+    return true;
+  };
+
+  const startNew = async (copyFrom?: TbmSession) => {
+    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 새로 만들까요?')) return;
     setMsg('');
     try {
-      const last = list[0];
       const d = todayKst();
       const [, mm, dd] = d.split('-');
-      const created = await createTbm(projectId, {
-        work_date: d, title: `${Number(mm)}월 ${Number(dd)}일 TBM`, area: last?.area ?? null,
+      const last = copyFrom ?? list[0];
+      const created = await createTbm(projectId, copyFrom ? {
+        work_date: d, title: `${Number(mm)}월 ${Number(dd)}일 TBM`, area: copyFrom.area, leader: copyFrom.leader, crew: copyFrom.crew,
+        lines: copyFrom.lines, cats: copyFrom.cats, languages: copyFrom.languages, translations: copyFrom.translations, weather: {}, status: 'draft', photos: [],
+      } : {
+        work_date: d, title: `${Number(mm)}월 ${Number(dd)}일 TBM`, area: last?.area ?? null, leader: last?.leader ?? null, crew: last?.crew ?? null,
         lines: phraseLines('common'), cats: ['common'], weather: {}, languages: last?.languages?.length ? last.languages : ['zh', 'vi', 'en'],
-        translations: {}, status: 'draft',
+        translations: {}, status: 'draft', photos: [],
       });
       await refresh();
-      setCur(created); setDirty(false);
+      setCur(created); setDirty(false); setTab('content');
+      setMsg(copyFrom ? `「${copyFrom.title}」을 오늘 날짜로 복사했습니다 — 바뀐 작업만 고치세요.` : '');
     } catch (e) { setMsg(`만들기 실패: ${errMessage(e)}`); }
   };
 
@@ -114,7 +154,7 @@ export function Tbm() {
       let next = { ...cur, ...extra };
       // 그사이 Claude(MIR 연결)가 DB 에 저장한 번역 칸을 덮어 지우지 않게 합친다 — 사람이 고친 칸·검수한 칸은 화면 값 그대로
       const remote = await getTbm(cur.id).catch(() => null);
-      if (remote) next = { ...next, translations: mergeClaudeCells(next, remote.translations, site).translations };
+      if (remote) next = { ...next, translations: mergeClaudeCells(next, remote.translations, site).translations, photos: remote.photos ?? next.photos };
       const saved = await saveTbm(cur.id, { ...next, translations: snapshot(next) });
       setCur(saved); setDirty(false);
       await refresh();
@@ -123,91 +163,83 @@ export function Tbm() {
     finally { setBusy(false); }
   };
 
-  const onPublish = async () => {
-    if (!cur) return;
+  const publish = async (): Promise<TbmSession | null> => {
+    if (!cur) return null;
     const missing = cur.languages.filter((l) => cur.lines.some((line) => !cellOf(line, l, cur.translations)?.text));
-    if (missing.length && !window.confirm(`번역이 빈 칸이 있는 언어: ${missing.map((l) => LANG_BY_CODE[l].ko).join(', ')}\n빈 칸은 근로자 화면에 한국어로 보입니다. 게시할까요?`)) return;
+    if (missing.length && !window.confirm(`번역이 빈 칸이 있는 언어: ${missing.map((l) => LANG_BY_CODE[l].ko).join(', ')}\n빈 칸은 근로자 화면에 한국어로 보입니다. 게시할까요?`)) return null;
     const s = await onSave({ status: 'published', public_code: cur.public_code ?? newPublicCode() });
-    if (s) setMsg('게시했습니다. QR 을 인쇄하거나 화면에 띄워 근로자가 열게 하세요.');
+    if (s) setMsg('게시했습니다. QR 을 띄우거나 인쇄해 근로자가 휴대폰으로 열게 하세요.');
+    return s;
   };
 
-  const onClose = async () => { const s = await onSave({ status: 'closed' }); if (s) setMsg('마감했습니다. 근로자 화면이 닫혔습니다.'); };
+  const present = async () => {
+    if (!cur) return;
+    if (cur.status !== 'published' || dirty) {
+      if (cur.status !== 'published' && !window.confirm('진행하려면 TBM 을 게시합니다(근로자 QR 이 열립니다). 게시할까요?')) return;
+      const s = cur.status === 'published' ? await onSave() : await publish();
+      if (!s) return;
+    }
+    setPresenting(true);
+  };
 
   const onDelete = async () => {
-    if (!cur || !window.confirm(`「${cur.title}」을 지울까요? 확인 기록도 함께 지워집니다.`)) return;
-    try { await deleteTbm(cur.id); setCur(null); await refresh(); } catch (e) { setMsg(`삭제 실패: ${errMessage(e)}`); }
-  };
-
-  const toggleCat = (cat: string) => {
-    if (!cur) return;
-    const on = cur.cats.includes(cat);
-    const lines = on ? cur.lines.filter((l) => !(l.phraseKey && PHRASE_BY_KEY[l.phraseKey]?.cat === cat)) : [...cur.lines, ...phraseLines(cat).filter((l) => !cur.lines.some((x) => x.phraseKey === l.phraseKey))];
-    patch({ cats: on ? cur.cats.filter((c) => c !== cat) : [...cur.cats, cat], lines });
-  };
-
-  const addLine = (kind: 'work' | 'note', text: string) => {
-    if (!cur || !text.trim()) return;
-    patch({ lines: [...cur.lines, { id: newLineId(), kind, ko: text.trim() }] });
-    if (kind === 'work') setWorkDraft(''); else setNoteDraft('');
-  };
-  const removeLine = (id: string) => { if (cur) patch({ lines: cur.lines.filter((l) => l.id !== id) }); };
-
-  const setWeather = (k: 'temp' | 'humidity' | 'wind', v: string) => {
-    if (!cur) return;
-    const n = v === '' ? null : Number(v);
-    const w = { ...cur.weather, [k]: n, source: 'manual' as const };
-    w.feels = w.temp != null && w.humidity != null ? feelsLike(w.temp, w.humidity) : null;
-    patch({ weather: w });
-  };
-
-  const fillBrowser = async (lang: LangCode) => {
-    if (!cur) return;
-    const todo = cur.lines.filter((l) => !cellOf(l, lang, cur.translations)?.text);
-    if (!todo.length) { setMsg(`${LANG_BY_CODE[lang].ko}: 빈 칸이 없습니다.`); return; }
-    setBusy(true); setMsg(`${LANG_BY_CODE[lang].ko} 번역 중… (처음이면 브라우저가 번역 모델을 내려받습니다)`);
+    if (!cur || !window.confirm(`「${cur.title}」을 지울까요? 확인·서명 기록도 함께 지워집니다.`)) return;
     try {
-      const out = await browserTranslate(lang, todo.map((l) => applyGlossary(l.ko, glossary)));
-      const tr: Translations = { ...cur.translations, [lang]: { ...(cur.translations[lang] ?? {}) } };
-      todo.forEach((l, i) => { tr[lang]![l.id] = { text: out[i], src: 'browser', ok: false }; });
+      for (const p of cur.photos) await removeTbmPhoto(p.path).catch(() => {});
+      await deleteTbm(cur.id); setCur(null); setDirty(false); await refresh();
+    } catch (e) { setMsg(`삭제 실패: ${errMessage(e)}`); }
+  };
+
+  /** 인쇄: 이 화면에서 누를 때만 TBM 인쇄 모양(body.tbm-printing) — 다른 화면 인쇄에는 영향 없음. */
+  const doPrint = (mode: 'log' | 'qr') => {
+    setPrintMode(mode); setMore(false);
+    window.setTimeout(() => {
+      const done = () => { document.body.classList.remove('tbm-printing'); window.removeEventListener('afterprint', done); };
+      document.body.classList.add('tbm-printing');
+      window.addEventListener('afterprint', done);
+      window.print();
+    }, 150);
+  };
+
+  const fillBrowser = async (l: LangCode) => {
+    if (!cur) return;
+    const todo = cur.lines.filter((x) => !cellOf(x, l, cur.translations)?.text);
+    if (!todo.length) { setMsg(`${LANG_BY_CODE[l].ko}: 빈 칸이 없습니다.`); return; }
+    setBusy(true); setMsg(`${LANG_BY_CODE[l].ko} 번역 중… (처음이면 브라우저가 번역 모델을 내려받습니다)`);
+    try {
+      const out = await browserTranslate(l, todo.map((x) => applyGlossary(x.ko, glossary)));
+      const tr: Translations = { ...cur.translations, [l]: { ...(cur.translations[l] ?? {}) } };
+      todo.forEach((x, i) => { tr[l]![x.id] = { text: out[i], src: 'browser', ok: false }; });
       patch({ translations: tr });
-      setMsg(`${LANG_BY_CODE[lang].ko}: ${todo.length}줄 번역했습니다(검수 필요).`);
+      setMsg(`${LANG_BY_CODE[l].ko}: ${todo.length}줄 번역했습니다(검수 필요).`);
     } catch (e) { setMsg(`브라우저 번역 실패: ${errMessage(e)}`); }
     finally { setBusy(false); }
   };
 
-  /** 칸 고치기: 표준 문장이면 현장 문장(사전)으로 저장 — 다음 TBM 에도 쓰인다. */
-  const commitEdit = async (okOnly?: { line: TbmLine; lang: LangCode; ok: boolean }) => {
+  /** 칸 고치기·검수: 표준 문장이면 현장 문장(사전)으로 저장 — 다음 TBM 에도 쓰인다. */
+  const commitCell = async (line: TbmLine, l: LangCode, v: { text?: string; ok: boolean }) => {
     if (!cur) return;
-    const target = okOnly ? { line: okOnly.line, lang: okOnly.lang } : edit ? { line: cur.lines.find((l) => l.id === edit.line)!, lang: edit.lang } : null;
-    if (!target?.line) return;
-    const { line, lang } = target;
-    const curCell = cellOf(line, lang, cur.translations);
-    const text = okOnly ? curCell?.text ?? '' : edit!.text.trim();
-    const ok = okOnly ? okOnly.ok : true;
-    setEdit(null);
+    const curCell = cellOf(line, l, cur.translations);
+    const text = v.text ?? curCell?.text ?? '';
     if (line.phraseKey && PHRASE_BY_KEY[line.phraseKey]) {
       const base = PHRASE_BY_KEY[line.phraseKey];
       const s = site.get(base.key);
       try {
-        await upsertSitePhrase(projectId, base, {
-          translations: { ...(s?.translations ?? {}), [lang]: text },
-          reviewed: { ...(s?.reviewed ?? {}), [lang]: ok },
-        });
+        await upsertSitePhrase(projectId, base, { translations: { ...(s?.translations ?? {}), [l]: text }, reviewed: { ...(s?.reviewed ?? {}), [l]: v.ok } });
         const fresh = await listSitePhrases(projectId);
         setSite(new Map(fresh.filter((p) => p.base_key).map((p) => [p.base_key as string, p])));
-        // 이 TBM 의 저장 칸은 표준 문장 값을 따르게 비운다
-        const tr: Translations = { ...cur.translations, [lang]: { ...(cur.translations[lang] ?? {}) } };
-        delete tr[lang]![line.id];
+        const tr: Translations = { ...cur.translations, [l]: { ...(cur.translations[l] ?? {}) } };
+        delete tr[l]![line.id];
         patch({ translations: tr });
       } catch (e) { setMsg(`표준 문장 저장 실패: ${errMessage(e)}`); }
       return;
     }
-    const tr: Translations = { ...cur.translations, [lang]: { ...(cur.translations[lang] ?? {}) } };
-    tr[lang]![line.id] = { text, src: okOnly ? curCell?.src ?? 'manual' : 'manual', ok };
+    const tr: Translations = { ...cur.translations, [l]: { ...(cur.translations[l] ?? {}) } };
+    tr[l]![line.id] = { text, src: v.text !== undefined ? 'manual' : curCell?.src ?? 'manual', ok: v.ok };
     patch({ translations: tr });
   };
 
-  /** Claude 가 저장한 번역을 화면으로: 안 고친 화면이면 DB 그대로, 고치는 중이면 Claude 칸만 합친다(저장은 사람이). */
+  // ---------- Claude(MIR 연결) 번역 ----------
   const pullClaude = useCallback(async () => {
     const c = curRef.current;
     if (!c) return;
@@ -224,8 +256,6 @@ export function Tbm() {
     setCur((x) => (x && x.id === c.id ? { ...x, translations: mergeClaudeCells(x, fresh.translations, siteRef.current).translations } : x));
     setMsg(`Claude 번역 ${n}칸을 화면에 합쳤습니다 — 고치던 내용과 함께 「저장」을 눌러 주세요.`);
   }, [refresh]);
-
-  // 「Claude로 번역」 뒤 30분: MIR 연결 도구 기록(ai_tool_log)을 몇 초마다 보고, 번역 저장이 보이면 표를 다시 읽는다
   useEffect(() => {
     if (!claudeSince) return;
     let alive = true;
@@ -246,8 +276,6 @@ export function Tbm() {
     const t = window.setInterval(() => void tick(), CLAUDE_POLL_MS);
     return () => { alive = false; window.clearInterval(t); };
   }, [claudeSince, projectId, pullClaude]);
-
-  /** 내 Claude(각자 구독) 창에 요청문을 넣는다 — 팝업 차단을 피하려고 저장보다 먼저 연다(Claude 는 보낸 뒤에야 읽는다). */
   const askClaude = () => {
     if (!cur) return;
     const n = Object.values(claudeTodo(cur, site)).reduce((k, ids) => k + (ids?.length ?? 0), 0);
@@ -262,276 +290,156 @@ export function Tbm() {
     void copied.then((ok) => { if (!ok && opened) setMsg('Claude 창을 열었습니다. 요청문이 안 들어가 있으면 한 번 더 눌러 주세요(클립보드 권한 없음).'); });
   };
 
-  const suggested = useMemo(() => {
-    if (!cur) return [] as string[];
-    const work = cur.lines.filter((l) => l.kind === 'work').map((l) => l.ko).join(' ');
-    const s = new Set<string>();
-    for (const c of CATS) if (c.hints.some((h) => work.includes(h))) s.add(c.key);
-    const f = cur.weather.feels;
-    if (f != null && f >= 31) s.add('heat');
-    if ((cur.weather.wind ?? 0) >= 10 || cur.weather.rain) s.add('weather');
-    if (cur.weather.temp != null && cur.weather.temp <= 0) s.add('cold');
-    return [...s].filter((k) => !cur.cats.includes(k));
-  }, [cur]);
+  // ---------- 사진 ----------
+  const addPhotos = async (files: FileList) => {
+    if (!cur) return;
+    setUploading(true);
+    try {
+      const added = [];
+      for (const f of [...files].slice(0, 6)) added.push(await uploadTbmPhoto(projectId, cur.id, f));
+      const fresh = await getTbm(cur.id);
+      const photos = [...(fresh?.photos ?? cur.photos), ...added];
+      const saved = await saveTbm(cur.id, { photos });
+      setCur((c) => (c && c.id === saved.id ? { ...c, photos: saved.photos, updated_at: saved.updated_at } : c));
+    } catch (e) { setMsg(`사진 올리기 실패: ${errMessage(e)}`); }
+    finally { setUploading(false); }
+  };
+  const removePhoto = async (path: string) => {
+    if (!cur || !window.confirm('이 사진을 지울까요?')) return;
+    try {
+      await removeTbmPhoto(path).catch(() => {});
+      const saved = await saveTbm(cur.id, { photos: cur.photos.filter((p) => p.path !== path) });
+      setCur((c) => (c && c.id === saved.id ? { ...c, photos: saved.photos, updated_at: saved.updated_at } : c));
+    } catch (e) { setMsg(`사진 지우기 실패: ${errMessage(e)}`); }
+  };
 
+  const grouped = useMemo(() => {
+    const m = new Map<string, TbmSession[]>();
+    for (const s of list) { const k = dayLabel(s.work_date); m.set(k, [...(m.get(k) ?? []), s]); }
+    return [...m];
+  }, [list]);
+
+  const ctl: TbmCtl | null = cur ? { projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg } : null;
+  const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;
   const heat = heatLevel(cur?.weather.feels);
-  const ackByLang = useMemo(() => {
-    const m = new Map<string, TbmAck[]>();
-    for (const a of acks) { const l = m.get(a.lang) ?? []; l.push(a); m.set(a.lang, l); }
-    return m;
-  }, [acks]);
+  const textOf = (line: TbmLine, l: LangCode) => (cur ? cellOf(line, l, cur.translations)?.text ?? null : null);
 
   return (
     <div className="dash tbm">
-      <div className="dash-head">
-        <h1 className="dash-h1">안전·TBM <span className="tbm-test">시험</span></h1>
-        {canEdit && <button className="primary" onClick={() => void startNew()}>+ 새 TBM</button>}
+      <div className="tbm-top">
+        <div className="tbm-top__title">
+          <h1 className="dash-h1">안전·TBM <span className="tbm-test">시험</span></h1>
+          <p className="muted">작업 전 안전점검회의 — 오늘 작업과 위험을 근로자 언어로 보여 주고 읽어 주며, 휴대폰으로 확인·서명을 받습니다.</p>
+        </div>
+        {canEdit && (
+          <div className="tbm-top__actions">
+            <button type="button" className="btn" disabled={!list.length} onClick={() => void startNew(list[0])} title="가장 최근 TBM 을 오늘 날짜로 복사(작업·위험·언어·번역)"><TbmIcon name="copy" size={16} />최근 TBM 복사</button>
+            <button type="button" className="btn btn--primary" onClick={() => void startNew()}><TbmIcon name="plus" size={16} />새 TBM</button>
+          </div>
+        )}
       </div>
-      <p className="muted tbm-intro">
-        오늘 작업·날씨·공종으로 TBM 을 만들고 근로자 언어로 번역해 QR 로 보여 줍니다. 근로자는 휴대폰으로 자기 언어로 읽고 듣고 「확인」을 남깁니다(로그인 없음).
-        표준 문장 번역은 초안이라 국적별 반장이 확인하면 「검수」를 눌러 주세요 — 현장 사전에 남아 다음 TBM 에도 쓰입니다.
-      </p>
-      {msg && <p className="tbm-msg" role="status">{msg}</p>}
+      {msg && <p className="tbm-msg" role="status">{msg}<button type="button" className="tbm-x" onClick={() => setMsg('')} aria-label="닫기"><TbmIcon name="x" size={14} /></button></p>}
 
       <div className="tbm-layout">
-        <aside className="card tbm-list">
-          <h3>TBM 목록</h3>
-          {list.length === 0 && <p className="muted">아직 없습니다.</p>}
-          {list.map((s) => (
-            <button key={s.id} type="button" className={`tbm-item${cur?.id === s.id ? ' is-on' : ''}`}
-              onClick={() => { if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 넘어갈까요?')) return; setCur(s); setDirty(false); setEdit(null); }}>
-              <span className="tbm-item__title">{s.title || '(제목 없음)'}</span>
-              <span className={`tbm-status tbm-status--${s.status}`}>{s.status === 'published' ? '게시됨' : s.status === 'closed' ? '마감' : '작성 중'}</span>
-              <span className="muted tbm-item__meta">{s.work_date} · {s.languages.map((l) => LANG_BY_CODE[l]?.native ?? l).join(' · ')}</span>
-            </button>
+        <aside className="tbm-list" aria-label="TBM 목록">
+          {list.length === 0 && <p className="muted tbm-list__empty">아직 없습니다. 「새 TBM」으로 시작하세요.</p>}
+          {grouped.map(([day, items]) => (
+            <div key={day} className="tbm-list__group">
+              <h4>{day}</h4>
+              {items.map((s) => (
+                <button key={s.id} type="button" className={`tbm-item${cur?.id === s.id ? ' is-on' : ''}`} onClick={() => select(s)}>
+                  <span className={`tbm-dot tbm-dot--${s.status}`} aria-hidden />
+                  <span className="tbm-item__title">{s.title || '(제목 없음)'}</span>
+                  <span className="tbm-item__meta">{[s.crew, s.area].filter(Boolean).join(' · ') || s.work_date}</span>
+                  <span className="tbm-item__langs">{s.languages.map((l) => LANG_BY_CODE[l]?.native ?? l).join(' · ')}</span>
+                </button>
+              ))}
+            </div>
           ))}
         </aside>
 
-        {!cur ? <section className="card tbm-empty"><p className="muted">왼쪽에서 TBM 을 고르거나 「새 TBM」을 누르세요.</p></section> : (
-          <section className="tbm-editor">
-            <div className="card tbm-sec">
-              <div className="tbm-row">
-                <label>날짜<input type="date" value={cur.work_date} disabled={!canEdit} onChange={(e) => patch({ work_date: e.target.value })} /></label>
-                <label className="grow">제목<input value={cur.title} disabled={!canEdit} onChange={(e) => patch({ title: e.target.value })} /></label>
-                <label className="grow">작업 구역<input value={cur.area ?? ''} disabled={!canEdit} placeholder="예: 연제교 P3~P5" onChange={(e) => patch({ area: e.target.value || null })} /></label>
-              </div>
-            </div>
-
-            <div className="card tbm-sec">
-              <h3>오늘 작업</h3>
-              <ul className="tbm-lines">
-                {cur.lines.filter((l) => l.kind === 'work').map((l) => (
-                  <li key={l.id}>{l.ko}{canEdit && <button className="btn btn--ghost btn--sm" onClick={() => removeLine(l.id)} aria-label="빼기">✕</button>}</li>
-                ))}
-              </ul>
-              {canEdit && (
-                <div className="tbm-add">
-                  <input value={workDraft} placeholder="예: P4 교각 코핑 거푸집 설치" onChange={(e) => setWorkDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addLine('work', workDraft); }} />
-                  <button className="btn btn--sm" onClick={() => addLine('work', workDraft)}>추가</button>
-                </div>
-              )}
-              <p className="muted tbm-hint">4D 공정표의 오늘 작업 불러오기는 다음 단계에서 붙입니다.</p>
-            </div>
-
-            <div className="card tbm-sec">
-              <h3>날씨</h3>
-              <div className="tbm-row">
-                <label>기온(℃)<input type="number" step="0.1" value={cur.weather.temp ?? ''} disabled={!canEdit} onChange={(e) => setWeather('temp', e.target.value)} /></label>
-                <label>습도(%)<input type="number" step="1" value={cur.weather.humidity ?? ''} disabled={!canEdit} onChange={(e) => setWeather('humidity', e.target.value)} /></label>
-                <label>바람(m/s)<input type="number" step="0.1" value={cur.weather.wind ?? ''} disabled={!canEdit} onChange={(e) => setWeather('wind', e.target.value)} /></label>
-                <label className="dash-check"><input type="checkbox" checked={!!cur.weather.rain} disabled={!canEdit} onChange={(e) => patch({ weather: { ...cur.weather, rain: e.target.checked, source: 'manual' } })} />비</label>
-                <span className="tbm-feels">체감온도 <b>{cur.weather.feels != null ? `${cur.weather.feels} ℃` : '—'}</b></span>
-              </div>
-              {heat.level > 0 && <p className={`tbm-heat tbm-heat--${heat.level}`}>{heat.text}</p>}
-              <p className="muted tbm-hint">체감온도는 기온·습도로 기상청 산식대로 계산합니다. 공공데이터포털 인증키를 넣으면 예보·특보를 자동으로 채웁니다.</p>
-            </div>
-
-            <div className="card tbm-sec">
-              <h3>위험 분류(공종)</h3>
-              <div className="tbm-chips">
-                {CATS.filter((c) => c.key !== 'common').map((c) => (
-                  <button key={c.key} type="button" disabled={!canEdit} className={`tbm-chip${cur.cats.includes(c.key) ? ' is-on' : ''}${suggested.includes(c.key) ? ' is-suggest' : ''}`} onClick={() => toggleCat(c.key)}>
-                    {c.label}{suggested.includes(c.key) ? ' · 제안' : ''}
-                  </button>
-                ))}
-              </div>
-              <h3>위험 요인·안전 수칙</h3>
-              <ul className="tbm-lines">
-                {cur.lines.filter((l) => l.kind === 'rule').map((l) => (
-                  <li key={l.id}><span className="tbm-cat">{CATS.find((c) => c.key === l.cat)?.label ?? ''}</span>{l.ko}
-                    {canEdit && <button className="btn btn--ghost btn--sm" onClick={() => removeLine(l.id)} aria-label="빼기">✕</button>}</li>
-                ))}
-              </ul>
-              <h3>전달 사항</h3>
-              <ul className="tbm-lines">
-                {cur.lines.filter((l) => l.kind === 'note').map((l) => {
-                  const std = applyGlossary(l.ko, glossary);
-                  return (
-                    <li key={l.id}>{l.ko}{std !== l.ko && <span className="muted tbm-std"> → 번역할 때: {std}</span>}
-                      {canEdit && <button className="btn btn--ghost btn--sm" onClick={() => removeLine(l.id)} aria-label="빼기">✕</button>}</li>
-                  );
-                })}
-              </ul>
-              {canEdit && (
-                <div className="tbm-add">
-                  <input value={noteDraft} placeholder="예: 오후 2시 공구리 타설 — 펌프카 주변 접근 금지" onChange={(e) => setNoteDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addLine('note', noteDraft); }} />
-                  <button className="btn btn--sm" onClick={() => addLine('note', noteDraft)}>추가</button>
-                </div>
-              )}
-            </div>
-
-            <div className="card tbm-sec">
-              <h3>언어</h3>
-              <div className="tbm-chips">
-                {LANGS.map((l) => (
-                  <button key={l.code} type="button" disabled={!canEdit} className={`tbm-chip${cur.languages.includes(l.code) ? ' is-on' : ''}`}
-                    onClick={() => patch({ languages: cur.languages.includes(l.code) ? cur.languages.filter((x) => x !== l.code) : [...cur.languages, l.code] })}
-                    title={avail[l.code] ? `이 브라우저 번역: ${avail[l.code] === 'available' ? '바로 됨' : avail[l.code] === 'unavailable' ? '안 됨' : '내려받으면 됨'}` : undefined}>
-                    {l.ko} <span className="muted">{l.native}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="card tbm-sec">
-              <h3>번역표</h3>
-              <p className="muted tbm-hint">
-                칸을 눌러 고칩니다. 표준 문장 칸을 고치거나 「검수」하면 현장 사전에 남아 다음 TBM 에도 쓰입니다.
-                {browserTranslatorSupported() ? ' 「브라우저 번역」은 이 PC 안에서 무료로 번역합니다(크롬).' : ' 이 브라우저에는 내장 번역이 없습니다 — 크롬 최신 데스크톱에서 「브라우저 번역」이 됩니다.'}
-              </p>
-              {canEdit && (
-                <div className="tbm-ai">
-                  <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={askClaude}>Claude로 번역</button>
-                  <button type="button" className="btn btn--sm btn--ghost" onClick={() => setMcpOpen(true)}>연결 설정</button>
-                  <span className="muted">내 Claude(각자 구독, 추가 비용 없음)가 MIR 연결로 빈 칸·검수 안 된 기계 번역만 채웁니다. 사람이 고친 칸·검수한 칸은 그대로입니다.</span>
-                </div>
-              )}
-              {claudeSince && (
-                <p className="muted tbm-ai__log" aria-live="polite">
-                  Claude 진행: {claudeLog.length === 0 ? 'Claude 창에서 보내면 여기에 뜹니다…' : claudeLog.map((r) => `${r.ok ? '✓' : '✕'} ${TOOL_LABEL[r.tool] ?? r.tool} ${clock(r.created_at)}${r.result ? ` (${r.result})` : ''}`).join(' · ')}
-                  {' '}<button type="button" className="btn btn--ghost btn--sm" onClick={() => setClaudeSince(null)}>그만 보기</button>
-                </p>
-              )}
-              <div className="tbm-table-wrap">
-                <table className="tbm-table">
-                  <thead>
-                    <tr>
-                      <th>한국어</th>
-                      {cur.languages.map((lang) => (
-                        <th key={lang}>
-                          {LANG_BY_CODE[lang].ko}
-                          {canEdit && browserTranslatorSupported() && avail[lang] !== 'unavailable' && (
-                            <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void fillBrowser(lang)}>빈 칸 브라우저 번역</button>
-                          )}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cur.lines.map((line) => (
-                      <tr key={line.id}>
-                        <td><span className="tbm-kind">{KIND_LABEL[line.kind]}</span>{line.ko}</td>
-                        {cur.languages.map((lang) => {
-                          const c = cellOf(line, lang, cur.translations);
-                          const editing = edit?.line === line.id && edit.lang === lang;
-                          return (
-                            <td key={lang} className={`tbm-cell${c?.text ? '' : ' is-empty'}`}>
-                              {editing ? (
-                                <span className="tbm-cell__edit">
-                                  <textarea value={edit.text} rows={3} autoFocus onChange={(e) => setEdit({ ...edit, text: e.target.value })} />
-                                  <span><button className="btn btn--sm btn--primary" onClick={() => void commitEdit()}>저장(검수)</button> <button className="btn btn--sm" onClick={() => setEdit(null)}>취소</button></span>
-                                </span>
-                              ) : (
-                                <>
-                                  <button type="button" className="tbm-cell__text" disabled={!canEdit} onClick={() => setEdit({ line: line.id, lang, text: c?.text ?? '' })}>
-                                    {c?.text || '번역 필요'}
-                                  </button>
-                                  {c?.text && (
-                                    <span className="tbm-cell__meta">
-                                      <span className={`tbm-src tbm-src--${c.src}`}>{SRC_LABEL[c.src]}</span>
-                                      {canEdit ? (
-                                        <label className={`tbm-ok${c.ok ? ' is-ok' : ''}`}><input type="checkbox" checked={!!c.ok} onChange={(e) => void commitEdit({ line, lang, ok: e.target.checked })} />{c.ok ? '검수됨' : '검수'}</label>
-                                      ) : <span className={`tbm-ok${c.ok ? ' is-ok' : ''}`}>{c.ok ? '검수됨' : '검수 필요'}</span>}
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {canEdit && (
-              <div className="card tbm-sec tbm-actions">
-                <button className="btn" disabled={busy || !dirty} onClick={() => void onSave()}>{dirty ? '저장' : '저장됨'}</button>
-                {cur.status !== 'published' && <button className="btn btn--primary" disabled={busy} onClick={() => void onPublish()}>게시하기(QR)</button>}
-                {cur.status === 'published' && <button className="btn btn--primary" disabled={busy} onClick={() => void onSave()}>고친 내용 다시 게시</button>}
-                {cur.status === 'published' && <button className="btn" disabled={busy} onClick={() => void onClose()}>마감</button>}
-                <button className="btn btn--danger" disabled={busy} onClick={() => void onDelete()}>삭제</button>
-              </div>
-            )}
-
-            {cur.status === 'published' && cur.public_code && (
-              <div className="card tbm-sec tbm-qr">
-                <div className="tbm-qr__img">{qr && <img src={qr} alt="근로자 화면 QR" />}</div>
-                <div>
-                  <h3>근로자 화면</h3>
-                  <p><a href={publicUrl(cur.public_code)} target="_blank" rel="noreferrer">{publicUrl(cur.public_code)}</a></p>
-                  <p className="muted">게시한 TBM 은 작업일 기준 3일까지 열립니다. 휴대폰 카메라로 QR 을 찍으면 언어를 골라 읽고 들을 수 있습니다.</p>
-                  <button className="btn btn--sm" onClick={() => window.print()}>QR 인쇄</button>
-                </div>
-              </div>
-            )}
-
-            {cur.status !== 'draft' && (
-              <div className="card tbm-sec">
-                <h3>확인 현황 <span className="muted">({acks.length}명)</span> <button className="btn btn--ghost btn--sm" onClick={() => void listAcks(cur.id).then(setAcks)}>새로고침</button></h3>
-                {acks.length === 0 ? <p className="muted">아직 확인한 사람이 없습니다.</p> : (
-                  <ul className="tbm-acks">
-                    {[...ackByLang.entries()].map(([lang, rows]) => (
-                      <li key={lang}><b>{LANG_BY_CODE[lang]?.ko ?? (lang === 'ko' ? '한국어' : lang)}</b> {rows.length}명 — {rows.map((r) => `${r.worker_name}${r.team ? `(${r.team})` : ''}`).join(', ')}</li>
-                    ))}
-                  </ul>
+        {!cur || !ctl ? (
+          <section className="tbm-blank">
+            <span className="tbm-blank__icon"><TbmIcon name="hardhat" size={36} /></span>
+            <h3>오늘 TBM 을 시작하세요</h3>
+            <p>① 오늘 작업과 위험을 고르고 → ② 근로자 언어로 번역·검수 → ③ 조회장에서 큰 화면으로 진행하고 QR 로 휴대폰 연결 → ④ 확인·서명과 사진을 일지로 남깁니다.</p>
+            {canEdit && <button type="button" className="btn btn--primary" onClick={() => void startNew()}><TbmIcon name="plus" size={16} />새 TBM</button>}
+          </section>
+        ) : (
+          <section className="tbm-main">
+            <div className="tbm-head">
+              <div className="tbm-head__row">
+                <input className="tbm-head__title" value={cur.title} disabled={!canEdit} onChange={(e) => patch({ title: e.target.value })} aria-label="제목" />
+                <span className={`tbm-status tbm-status--${cur.status}`}>{STATUS_LABEL[cur.status]}</span>
+                {heat.level >= 2 && <span className="tbm-status tbm-status--hot"><TbmIcon name="thermo" size={13} />폭염</span>}
+                <span className="spacer" />
+                {canEdit && (
+                  <div className="tbm-head__actions">
+                    <button type="button" className="btn" disabled={busy || !dirty} onClick={() => void onSave()}>{dirty ? '저장' : '저장됨'}</button>
+                    {cur.status !== 'published' ? (
+                      <button type="button" className="btn" disabled={busy} onClick={() => void publish()}><TbmIcon name="qr" size={16} />게시</button>
+                    ) : dirty ? (
+                      <button type="button" className="btn" disabled={busy} onClick={() => void onSave()}><TbmIcon name="refresh" size={16} />고친 내용 게시</button>
+                    ) : null}
+                    <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void present()}><TbmIcon name="monitor" size={16} />진행 모드</button>
+                    <div className="tbm-more">
+                      <button type="button" className="btn btn--ghost" aria-label="더 보기" aria-expanded={more} onClick={() => setMore((v) => !v)}>⋯</button>
+                      {more && (
+                        <div className="tbm-more__menu" role="menu">
+                          <button type="button" role="menuitem" onClick={() => doPrint('log')}><TbmIcon name="printer" size={15} />TBM 일지 출력</button>
+                          {cur.public_code && <button type="button" role="menuitem" onClick={() => doPrint('qr')}><TbmIcon name="qr" size={15} />QR 안내문 출력</button>}
+                          <button type="button" role="menuitem" onClick={() => void startNew(cur)}><TbmIcon name="copy" size={15} />오늘 날짜로 복사</button>
+                          {cur.status === 'published' && <button type="button" role="menuitem" onClick={() => { setMore(false); void onSave({ status: 'closed' }).then((s) => { if (s) setMsg('마감했습니다. 근로자 화면이 닫혔습니다.'); }); }}><TbmIcon name="clock" size={15} />마감</button>}
+                          <button type="button" role="menuitem" className="is-danger" onClick={() => { setMore(false); void onDelete(); }}><TbmIcon name="trash" size={15} />삭제</button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
-            )}
-
-            <details className="card tbm-sec">
-              <summary>현장 은어 사전 <span className="muted">— 번역 전에 표준어로 바꿉니다</span></summary>
-              <ul className="tbm-gloss">
-                {glossary.map((g) => (
-                  <li key={g.id}><b>{g.term}</b> → {g.standard}{canEdit && <button className="btn btn--ghost btn--sm" onClick={() => void deleteGlossary(g.id).then(refresh)}>✕</button>}</li>
-                ))}
-              </ul>
-              {canEdit && (
-                <div className="tbm-add">
-                  <input value={gl.term} placeholder="은어(예: 공구리)" onChange={(e) => setGl({ ...gl, term: e.target.value })} />
-                  <input value={gl.standard} placeholder="표준어(예: 콘크리트)" onChange={(e) => setGl({ ...gl, standard: e.target.value })} />
-                  <button className="btn btn--sm" onClick={() => { if (gl.term.trim() && gl.standard.trim()) void addGlossary(projectId, gl.term, gl.standard).then(() => { setGl({ term: '', standard: '' }); return refresh(); }).catch((e) => setMsg(`사전 저장 실패: ${errMessage(e)}`)); }}>추가</button>
-                </div>
-              )}
-              <p className="muted tbm-hint">기본: {DEFAULT_GLOSSARY.map(([a, b]) => `${a}→${b}`).join(', ')}</p>
-            </details>
-
-            {cur.status === 'published' && cur.public_code && (
-              <div className="tbm-print" aria-hidden>
-                <h1>{cur.title}</h1>
-                <p>{cur.work_date}{cur.area ? ` · ${cur.area}` : ''}</p>
-                {qr && <img src={qr} alt="" />}
-                <p className="tbm-print__langs">{cur.languages.map((l) => LANG_BY_CODE[l].native).join(' · ')}</p>
-                <p>{publicUrl(cur.public_code)}</p>
-                <ol>{cur.lines.map((l) => <li key={l.id}>{l.ko}</li>)}</ol>
+              <div className="tbm-head__fields">
+                <label><span>작업일</span><input type="date" value={cur.work_date} disabled={!canEdit} onChange={(e) => patch({ work_date: e.target.value })} /></label>
+                <label><span>작업 구역</span><input value={cur.area ?? ''} disabled={!canEdit} placeholder="예: 연제교 P3~P5" onChange={(e) => patch({ area: e.target.value || null })} /></label>
+                <label><span>진행자</span><input value={cur.leader ?? ''} maxLength={40} disabled={!canEdit} placeholder="반장·관리감독자" onChange={(e) => patch({ leader: e.target.value || null })} /></label>
+                <label><span>작업반</span><input value={cur.crew ?? ''} maxLength={60} disabled={!canEdit} placeholder="예: 철근 2반" onChange={(e) => patch({ crew: e.target.value || null })} /></label>
               </div>
-            )}
+            </div>
+
+            <nav className="tbm-tabs" role="tablist" aria-label="TBM 단계">
+              {TABS.map((t, i) => {
+                const badge = t.key === 'translate' ? (gaps ? `빈 칸 ${gaps}` : cur.languages.length ? '완료' : '') : t.key === 'record' ? (acks.length ? `${acks.length}명` : '') : t.key === 'run' ? (cur.status === 'published' ? 'QR 열림' : '') : `${cur.lines.length}줄`;
+                return (
+                  <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tbm-tab${tab === t.key ? ' is-on' : ''}`} onClick={() => setTab(t.key)}>
+                    <span className="tbm-tab__no">{i + 1}</span>
+                    <TbmIcon name={t.icon} size={16} />
+                    <span className="tbm-tab__label">{t.label}</span>
+                    {badge && <span className={`tbm-tab__badge${t.key === 'translate' && gaps ? ' is-warn' : ''}`}>{badge}</span>}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="tbm-panel" role="tabpanel">
+              {tab === 'content' && <ContentTab ctl={ctl} />}
+              {tab === 'translate' && lang && (
+                <TranslateTab ctl={ctl} lang={lang} setLang={setTransLang} avail={avail} onBrowser={(l) => void fillBrowser(l)} onClaude={askClaude}
+                  onConnect={() => setMcpOpen(true)} claudeOn={!!claudeSince} claudeLog={claudeLog} onStopClaude={() => setClaudeSince(null)} onCommit={commitCell} />
+              )}
+              {tab === 'translate' && !lang && <p className="tbm-empty-line">① 내용 탭에서 근로자 언어를 골라 주세요.</p>}
+              {tab === 'run' && <RunTab ctl={ctl} qr={qr} url={url} onPresent={() => void present()} onPublish={() => void publish()} onDeviceSign={() => setSigning(true)} onPrintQr={() => doPrint('qr')} />}
+              {tab === 'record' && <RecordTab ctl={ctl} acks={acks} onRefreshAcks={reloadAcks} photoUrls={photoUrls} onAddPhotos={(f) => void addPhotos(f)} onRemovePhoto={(p) => void removePhoto(p)} onPrintLog={() => doPrint('log')} uploading={uploading} />}
+            </div>
           </section>
         )}
       </div>
+
+      {presenting && cur && <Presenter session={cur} textOf={textOf} qr={qr} url={url} onClose={() => { setPresenting(false); reloadAcks(); }} />}
+      {signing && cur?.public_code && (
+        <DeviceSign cur={cur} count={acks.length} onClose={() => { setSigning(false); reloadAcks(); }}
+          onSubmit={async (v, l) => { await ackPublicTbm(cur.public_code!, { ...v, lang: l, via: 'device' }); reloadAcks(); }} />
+      )}
       {mcpOpen && <McpConnect projectId={projectId} example={'"오늘 TBM 번역 채워줘"'} onClose={() => setMcpOpen(false)} />}
+      {cur && <TbmPrint mode={printMode} session={cur} project={project} acks={acks} qr={qr} url={url} photoUrls={photoUrls} />}
     </div>
   );
 }

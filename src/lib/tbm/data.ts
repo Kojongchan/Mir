@@ -22,13 +22,30 @@ export interface TbmSession {
   translations: Translations;
   public_code: string | null;
   status: 'draft' | 'published' | 'closed';
+  /** 진행자(반장·관리감독자)·작업반 — 0052. */
+  leader: string | null;
+  crew: string | null;
+  /** 현장 사진(docs 버킷 경로) — 0052. */
+  photos: TbmPhoto[];
   created_by: string | null;
   created_at: string;
   updated_at: string;
 }
-export interface TbmAck { id: string; session_id: string; lang: string; worker_name: string; team: string | null; acked_at: string }
+export interface TbmPhoto { path: string; name: string; at: string }
+export type Health = 'good' | 'bad';
+export interface AckChecks { ppe?: boolean; understood?: boolean }
+export interface TbmAck {
+  id: string; session_id: string; lang: string; worker_name: string; team: string | null; acked_at: string;
+  /** 0052: 몸 상태·확인 항목·손서명(PNG data URL)·질문/위험 제보(근로자 언어)·확인 방식. */
+  health: Health | null; checks: AckChecks; signature: string | null; comment: string | null; via: 'qr' | 'device';
+}
 
-const COLS = 'id, project_id, work_date, title, area, lines, cats, weather, languages, translations, public_code, status, created_by, created_at, updated_at';
+const COLS = 'id, project_id, work_date, title, area, lines, cats, weather, languages, translations, public_code, status, leader, crew, photos, created_by, created_at, updated_at';
+
+export async function projectName(projectId: string): Promise<string> {
+  const { data } = await supabase.from('projects').select('name').eq('id', projectId).maybeSingle();
+  return (data?.name as string | undefined) ?? '';
+}
 
 export async function listTbm(projectId: string): Promise<TbmSession[]> {
   const { data, error } = await supabase.from('tbm_sessions').select(COLS).eq('project_id', projectId).order('work_date', { ascending: false }).order('created_at', { ascending: false }).limit(60);
@@ -64,14 +81,58 @@ export async function deleteTbm(id: string): Promise<void> {
 
 function pick(p: Partial<TbmSession>) {
   const o: Record<string, unknown> = {};
-  for (const k of ['work_date', 'title', 'area', 'lines', 'cats', 'weather', 'languages', 'translations', 'public_code', 'status'] as const) if (p[k] !== undefined) o[k] = p[k];
+  for (const k of ['work_date', 'title', 'area', 'lines', 'cats', 'weather', 'languages', 'translations', 'public_code', 'status', 'leader', 'crew', 'photos'] as const) if (p[k] !== undefined) o[k] = p[k];
   return o;
 }
 
 export async function listAcks(sessionId: string): Promise<TbmAck[]> {
-  const { data, error } = await supabase.from('tbm_acks').select('id, session_id, lang, worker_name, team, acked_at').eq('session_id', sessionId).order('acked_at');
+  const { data, error } = await supabase.from('tbm_acks').select('id, session_id, lang, worker_name, team, acked_at, health, checks, signature, comment, via').eq('session_id', sessionId).order('acked_at');
   if (error) throw error;
   return (data ?? []) as TbmAck[];
+}
+
+export async function deleteAck(id: string): Promise<void> {
+  const { error } = await supabase.from('tbm_acks').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ---------- 현장 사진(docs 버킷 '<project>/tbm/<TBM>/<id>.jpg' — 읽기 멤버·쓰기 실무자, 0023 정책 그대로) ----------
+
+const PHOTO_BUCKET = 'docs';
+
+/** 긴 변 1600px JPEG 로 줄여 올린다(현장 사진 몇 MB → 수백 KB). */
+async function shrinkImage(file: File, max = 1600): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('사진 변환 실패'))), 'image/jpeg', 0.82));
+  } catch { return file; }
+}
+
+export async function uploadTbmPhoto(projectId: string, sessionId: string, file: File): Promise<TbmPhoto> {
+  const blob = await shrinkImage(file);
+  const path = `${projectId}/tbm/${sessionId}/${crypto.randomUUID()}.jpg`;
+  const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (error) throw error;
+  return { path, name: file.name, at: new Date().toISOString() };
+}
+
+export async function removeTbmPhoto(path: string): Promise<void> {
+  const { error } = await supabase.storage.from(PHOTO_BUCKET).remove([path]);
+  if (error) throw error;
+}
+
+export async function photoUrls(paths: string[]): Promise<Record<string, string>> {
+  if (!paths.length) return {};
+  const { data, error } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, 3600);
+  if (error) throw error;
+  const out: Record<string, string> = {};
+  for (const d of data ?? []) if (d.signedUrl && d.path) out[d.path] = d.signedUrl;
+  return out;
 }
 
 export async function listSitePhrases(projectId: string): Promise<SitePhrase[]> {
@@ -109,14 +170,20 @@ export async function deleteGlossary(id: string): Promise<void> {
 export interface TbmPublic {
   title: string; area: string | null; work_date: string; lines: TbmLine[]; weather: TbmWeather;
   languages: LangCode[]; translations: Translations; project: string; acks: number;
+  /** 0052 */
+  leader?: string | null; crew?: string | null; updated_at?: string;
 }
+export interface AckInput { lang: string; name: string; team: string; health: Health | null; checks: AckChecks; signature: string | null; comment: string; via: 'qr' | 'device' }
 export async function fetchPublicTbm(code: string): Promise<TbmPublic | null> {
   const { data, error } = await supabase.rpc('tbm_public', { p_code: code });
   if (error) throw error;
   return (data ?? null) as TbmPublic | null;
 }
-export async function ackPublicTbm(code: string, lang: string, name: string, team: string): Promise<number> {
-  const { data, error } = await supabase.rpc('tbm_ack', { p_code: code, p_lang: lang, p_name: name, p_team: team });
+export async function ackPublicTbm(code: string, a: AckInput): Promise<number> {
+  const { data, error } = await supabase.rpc('tbm_ack', {
+    p_code: code, p_lang: a.lang, p_name: a.name, p_team: a.team, p_health: a.health, p_checks: a.checks,
+    p_signature: a.signature, p_comment: a.comment, p_via: a.via,
+  });
   if (error) throw error;
   return Number(data ?? 0);
 }
@@ -154,6 +221,14 @@ export async function browserTranslateAvailability(lang: LangCode): Promise<'una
   try { return await t.availability({ sourceLanguage: 'ko', targetLanguage: lang }); } catch { return 'unavailable'; }
 }
 
+/** 근로자가 모국어로 남긴 질문·제보를 한국어로(브라우저 내장 번역). 안 되면 오류. */
+export async function browserTranslateToKo(source: string, text: string): Promise<string> {
+  const t = T();
+  if (!t) throw new Error('이 브라우저에는 내장 번역이 없습니다(크롬 최신 데스크톱에서 됩니다).');
+  const tr = await t.create({ sourceLanguage: source, targetLanguage: 'ko' });
+  try { return await tr.translate(text); } finally { tr.destroy?.(); }
+}
+
 /** 여러 문장을 한 언어로 — 사용자 클릭 안에서 불러야 모델 내려받기가 허락된다. */
 export async function browserTranslate(lang: LangCode, texts: string[]): Promise<string[]> {
   const t = T();
@@ -189,5 +264,30 @@ export function speak(texts: string[], tag: string, onEnd?: () => void): boolean
 }
 
 export function stopSpeaking(): void { if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); }
+
+/**
+ * 여러 언어를 차례로 읽기(진행 모드: 한국어 → 베트남어 → 중국어 …). 이 기기에 음성이 없는 언어는 건너뛴다.
+ * onItem(열쇠) 로 지금 읽는 칸을 알려 주고, 끝나면 onDone(true), 중간에 멈추면 onDone(false). 돌려준 함수로 멈춘다.
+ */
+export function speakSequence(items: { key: string; text: string; tag: string }[], onItem: (key: string | null) => void, onDone: (finished: boolean) => void, rate = 0.95): () => void {
+  if (typeof speechSynthesis === 'undefined') { onDone(true); return () => {}; }
+  speechSynthesis.cancel();
+  let stopped = false;
+  const queue = items.filter((it) => it.text.trim() && voicesFor(it.tag).length);
+  const next = (i: number) => {
+    if (stopped) return;
+    if (i >= queue.length) { onItem(null); onDone(true); return; }
+    const it = queue[i];
+    const voice = voicesFor(it.tag)[0];
+    const u = new SpeechSynthesisUtterance(it.text);
+    u.lang = voice.lang; u.voice = voice; u.rate = rate;
+    u.onstart = () => { if (!stopped) onItem(it.key); };
+    u.onend = () => next(i + 1);
+    u.onerror = () => next(i + 1);
+    speechSynthesis.speak(u);
+  };
+  next(0);
+  return () => { stopped = true; speechSynthesis.cancel(); onItem(null); onDone(false); };
+}
 
 export const langName = (c: string): string => LANG_BY_CODE[c]?.ko ?? c;
