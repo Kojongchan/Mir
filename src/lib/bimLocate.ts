@@ -381,3 +381,27 @@ export function resolveLocation(index: LocIndex, text: string, extra = ''): LocR
 }
 
 export const fmtSta = (v: number) => `${Math.floor(v / 1000)}km${String(Math.round(v % 1000)).padStart(3, '0')}`;
+
+/**
+ * 메뉴 연계 ①: 공정(4D) 작업에 연결된 부재(이미 고른 dbId)로 위치 결과를 만든다 — 글로 찾지 않아 정확하다.
+ * 위치 이름은 그 부재들이 든 묶음(구조물·번호)으로, 땅속 여부·쌍둥이 구조물(상선↔하선)도 묶음에서.
+ */
+export function resolveObjects(index: LocIndex, ids: readonly number[], label = ''): LocResult | null {
+  const want = new Set(ids);
+  if (!want.size) return null;
+  const hit = index.groups.filter(g => g.ids.some(id => want.has(id)));
+  const structs = [...new Set(hit.map(g => g.lv5).filter(Boolean))];
+  const parts = [...new Set(hit.map(g => g.lv6).filter(Boolean))];
+  const codes = compactCodes([...new Set(hit.flatMap(g => g.codes))]);
+  const where = [structs.slice(0, 2).join('·') + (structs.length > 2 ? ' 외' : ''), parts.length === 1 ? parts[0] : '', codes].filter(Boolean).join(' · ');
+  const sides = new Set(hit.map(g => g.side).filter(Boolean));
+  const twin = sides.size === 1
+    ? index.groups.filter(g => g.side && !sides.has(g.side) && hit.some(h => h.base === g.base && h.codes.some(c => g.codes.includes(c)))).flatMap(g => g.ids)
+    : [];
+  return {
+    ids: [...want], place: [where, label].filter(Boolean).join(' — ') || label, found: label ? [label] : [],
+    broad: false, alts: [], deck: null,
+    underground: hit.length > 0 && hit.every(g => UNDER.test(`${g.lv5} ${g.lv6} ${g.lv7}`)),
+    twin,
+  };
+}

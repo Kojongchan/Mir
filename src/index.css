@@ -10466,3 +10466,65 @@ textarea.input {
   .tbm-run__qr { grid-template-columns: minmax(0, 1fr); }
   .tbm-ack__row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- 메뉴 연계 ①③⑤⑥⑦ (공정 4D ↔ TBM ↔ 공사일보 ↔ 이슈 · 사업개요 오늘 현장) ---- */
+.tbm-plan--4d { border-color: #7c3aed; background: color-mix(in srgb, #7c3aed 5%, transparent); }
+.tbm-plan--4d .btn + .btn { margin-left: 0; }
+.tbm-plan--4d em { font-style: normal; color: var(--danger, #dc2626); font-weight: 600; }
+.tbm-plan--post { border-color: var(--color-border, var(--border)); }
+.tbm-acts { list-style: none; margin: -2px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tbm-acts button { width: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--color-border, var(--border)); background: var(--color-bg, transparent); font-size: 13px; line-height: 1.45; cursor: pointer; }
+.tbm-acts button:hover { border-color: #7c3aed; }
+.tbm-acts small { display: block; color: var(--color-text-secondary, var(--muted)); font-size: 12px; }
+.tbm-line__src { flex: none; align-self: center; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; font-size: 11px; font-weight: 700; line-height: 18px; }
+.tbm-line__src--post { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.tbm-roster__issue { margin-top: 4px; }
+.tbm-roster__issue.is-made { color: var(--accent); }
+
+.daily-tbm-badge--4d { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
+.daily-prog { margin-top: 10px; border: 1px solid color-mix(in srgb, #7c3aed 30%, var(--border)); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.daily-prog .daily-form__h { flex-wrap: wrap; }
+.daily-prog .daily-form__h .btn { margin-left: auto; }
+.daily-prog__pick { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.daily-prog__act { text-align: left; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; font-size: 13px; cursor: pointer; }
+.daily-prog__act:hover { border-color: #7c3aed; }
+.daily-prog__act small { display: block; color: var(--muted); font-size: 12px; }
+.daily-prog__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.daily-prog__list li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.daily-prog__name { flex: 1; min-width: 0; }
+.daily-prog__name small { margin-left: 6px; color: var(--muted); font-size: 11.5px; }
+.daily-prog__state { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.daily-prog__state button { border: 0; background: transparent; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.daily-prog__state button.is-on { background: color-mix(in srgb, #7c3aed 16%, transparent); color: #6d28d9; font-weight: 700; }
+.daily-prog__state button.is-on.is-done { background: color-mix(in srgb, #16a34a 18%, transparent); color: #15803d; }
+.daily-prog__badge { padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
+.daily-prog__badge.is-done { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
+.daily-prog--view { margin: 0 0 8px; }
+.daily-prog__link { font-size: 12.5px; align-self: flex-end; }
+
+.issue-tbm .bim-card { max-width: 520px; }
+
+.today-site { margin-bottom: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.today-site.is-loading { min-height: 64px; justify-content: center; }
+.today-site__head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.today-site__head h2 { margin: 0; font-size: 16px; }
+.today-site__alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.today-site__alerts li { border-radius: 8px; font-size: 13px; }
+.today-site__alerts button { border: 0; background: transparent; color: inherit; font: inherit; padding: 5px 10px; cursor: pointer; text-align: left; }
+.today-site__alerts li.is-danger { background: color-mix(in srgb, var(--danger, #dc2626) 12%, transparent); color: var(--danger, #b91c1c); font-weight: 600; }
+.today-site__alerts li.is-warn { background: color-mix(in srgb, #d97706 14%, transparent); color: #b45309; }
+.today-site__alerts li.is-info { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+.today-site__cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.today-site__col { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.today-site__col h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.today-site__col h3 a { color: inherit; }
+.today-site__col > b { font-size: 22px; line-height: 1.2; }
+.today-site__col > b small { font-size: 12px; font-weight: 500; margin-left: 2px; color: var(--muted); }
+.today-site__col > b.is-muted { color: var(--muted); font-size: 18px; }
+.today-site__col ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.today-site__col li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-site__col li.is-late { color: #b45309; }
+.today-site__col p { margin: 0; font-size: 12.5px; }
+.today-site__note { color: #b45309; }
+.today-site__bim { margin-left: 6px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); background: transparent; font-size: 11px; cursor: pointer; }
+@media (max-width: 760px) { .today-site__cols { grid-template-columns: 1fr; } }

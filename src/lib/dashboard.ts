@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { deleteAttachmentsOf } from './attachments';
+import type { DayProgress } from './sim45d/today';
 
 // =====================================================================
 // 사업관리 포털 — 사업개요 대시보드 데이터층 (Phase 11 / S21).
@@ -55,6 +56,8 @@ export interface DailyLog {
   /** 안전 기록(TBM 에서) · 내일 작업 예정(다음 날 TBM 초안) — 0055. */
   safety?: DailySafety | null;
   tomorrow?: string | null;
+  /** 공정 실적(4D 작업 진행·완료) — 0056. */
+  progress?: DayProgress[] | null;
   created_at: string;
   updated_at?: string | null;
 }
@@ -63,7 +66,7 @@ export type DailyLogInput = {
   log_date: string; manpower: number; equipment: number; weather?: string; content?: string;
   crews?: CrewLine[]; equipments?: EquipLine[];
   /** undefined = 건드리지 않음(TBM 시험 메뉴가 없는 현장의 화면). */
-  safety?: DailySafety | null; tomorrow?: string | null;
+  safety?: DailySafety | null; tomorrow?: string | null; progress?: DayProgress[] | null;
 };
 
 export interface MonthlyRecord {
@@ -144,7 +147,7 @@ export async function reorderMilestones(orderedIds: string[]): Promise<void> {
 export async function listDailyLogs(projectId: string, limit = 60): Promise<DailyLog[]> {
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, safety, tomorrow, created_at, updated_at')
+    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, safety, tomorrow, progress, created_at, updated_at')
     .eq('project_id', projectId)
     .order('log_date', { ascending: false })
     .limit(limit);
@@ -156,6 +159,7 @@ export async function listDailyLogs(projectId: string, limit = 60): Promise<Dail
 const extraCols = (log: DailyLogInput) => ({
   ...(log.safety !== undefined ? { safety: log.safety } : {}),
   ...(log.tomorrow !== undefined ? { tomorrow: log.tomorrow } : {}),
+  ...(log.progress !== undefined ? { progress: log.progress?.length ? log.progress : null } : {}),
 });
 
 /** 새 일보 — 만든 일보 id(첨부를 바로 붙이려고). */

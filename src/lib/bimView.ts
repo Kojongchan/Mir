@@ -72,7 +72,14 @@ export interface BimPick {
    * text: 위치를 찾을 글(제목·작업 구역·작업 내용 — 표준 문장은 빼고), extra: 위치가 있을 수도 있는 글(직접 쓴 위험·수칙 —
    * 번호·측점만 쓴다), hazards: 위험 종류별 항목 id.
    */
-  locate?: { text: string; extra?: string; hazards: { cat: string; refs: string[] }[] };
+  locate?: {
+    text: string; extra?: string; hazards: { cat: string; refs: string[] }[];
+    /**
+     * 메뉴 연계 ①: 공정(4D)에서 불러온 작업에 연결된 부재를 찾을 속성 항목('IfcGUID …'·'UniqueId …'·모델 코드) — 있으면
+     * 글보다 먼저 이것으로 정확히 고른다(못 찾으면 글로). label: 위치 이름에 붙일 작업 이름.
+     */
+    entries?: string[]; label?: string;
+  };
 }
 
 export interface BimPicked { pick: BimPick; view: BimView; image: string | null }

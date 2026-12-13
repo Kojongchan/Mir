@@ -23,6 +23,8 @@ import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { getTbm, getTbmAreaImage, listAcksFor, listTbmOnDate } from '../lib/tbm/data';
 import { dailyFromTbm, mergeContent, mergeCrews, type DailyFromTbm } from '../lib/tbm/daily';
 import { openBimView } from '../lib/bimView';
+import { cleanProgress, mergeProgress, type DayProgress, type TodayAct } from '../lib/sim45d/today';
+import { todayActs } from '../lib/sim45d/todayData';
 
 type Form = {
   log_date: string;
@@ -37,9 +39,11 @@ type Form = {
   safety: DailySafety | null;
   tomorrow: string;
   photos: { path: string; name: string }[];
+  /** 공정 실적(4D 작업 진행·완료) — 메뉴 연계 ③. */
+  progress: DayProgress[];
 };
 
-const emptyForm = (date = todayISO()): Form => ({ log_date: date, weather: '', content: '', crews: [], equipments: [], manpower: 0, equipment: 0, safety: null, tomorrow: '', photos: [] });
+const emptyForm = (date = todayISO()): Form => ({ log_date: date, weather: '', content: '', crews: [], equipments: [], manpower: 0, equipment: 0, safety: null, tomorrow: '', photos: [], progress: [] });
 const sumOf = (rows: { count: number }[]) => rows.reduce((t, r) => t + (Number(r.count) || 0), 0);
 const cleanCrews = (rows: CrewLine[]) => rows.filter((r) => r.trade.trim() || r.company.trim() || r.count).map((r) => ({ trade: r.trade.trim(), company: r.company.trim(), count: Number(r.count) || 0 }));
 const cleanEquips = (rows: EquipLine[]) => rows.filter((r) => r.name.trim() || r.spec.trim() || r.count).map((r) => ({ name: r.name.trim(), spec: r.spec.trim(), count: Number(r.count) || 0 }));
@@ -88,6 +92,7 @@ function printLog(log: DailyLog, projectName: string, w: Window | null = window.
     <tr><th colspan="2">계</th><td class="n">${sumOf(equips) || log.equipment}</td></tr></tbody></table>
 </div>
 <table><tr><th>작업 내용</th></tr><tr><td class="content">${esc(log.content || '')}</td></tr></table>
+${log.progress?.length ? `<table><thead><tr><th>공정 실적 (4D 작업)</th><th style="width:16%">작업 코드</th><th style="width:12%">상태</th></tr></thead><tbody>${log.progress.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.code)}</td><td>${p.state === 'done' ? '완료' : '진행'}</td></tr>`).join('')}</tbody></table>` : ''}
 ${log.safety ? `<table><tr><th colspan="4">안전 관리 (TBM ${log.safety.tbm.length}건 · 확인 서명 ${log.safety.attendees}명${log.safety.bad.length ? ` · 몸 상태 나쁨 ${log.safety.bad.length}명` : ''})</th></tr>
   <tr><th>TBM</th><th>작업반·반장</th><th>작업 위치·위험</th><th>서명</th></tr>
   ${log.safety.tbm.map((t) => `<tr><td>${esc(t.title)}</td><td>${esc([t.crew, t.leader].filter(Boolean).join(' · ') || '—')}</td><td>${esc([t.place, t.hazards.join('·')].filter(Boolean).join(' / ') || '—')}</td><td class="n">${t.acks}명${t.bad ? ` (나쁨 ${t.bad})` : ''}</td></tr>`).join('')}
@@ -123,7 +128,17 @@ export function DailyLogs() {
   const tbmOn = isMenuOn(menus, 'tbm');
   const [tbmDay, setTbmDay] = useState<{ date: string; count: number; acks: number; fill: DailyFromTbm } | null>(null);
   const [tbmOpen, setTbmOpen] = useState(false);
-  const [pick, setPick] = useState({ weather: true, content: true, crews: true, safety: true, photos: true });
+  const [pick, setPick] = useState({ weather: true, content: true, crews: true, safety: true, photos: true, progress: true });
+  // 메뉴 연계 ③: 그날 공정(4D) 작업 — 일보 공정 실적으로 더해 4D 실적이 된다.
+  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; skipped: string[] } | null>(null);
+  const [actsOpen, setActsOpen] = useState(false);
+  useEffect(() => {
+    setActs(null); setActsOpen(false);
+    if (!tbmOn || !form.log_date) return;
+    let live = true;
+    void todayActs(projectId, form.log_date).then((r) => { if (live) setActs({ date: form.log_date, list: r.acts, skipped: r.skipped }); }).catch(() => {});
+    return () => { live = false; };
+  }, [tbmOn, projectId, form.log_date]);
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
   useEffect(() => {
     if (!tbmOn || !form.log_date) { setTbmDay(null); return; }
@@ -161,7 +176,7 @@ export function DailyLogs() {
     crews: cleanCrews(form.crews),
     equipments: cleanEquips(form.equipments),
     // TBM 시험 메뉴가 없는 현장은 이 칸을 모른다 — 넘기지 않아 그대로 둔다.
-    ...(tbmOn ? { safety: form.safety, tomorrow: form.tomorrow.trim() || null } : {}),
+    ...(tbmOn ? { safety: form.safety, tomorrow: form.tomorrow.trim() || null, progress: cleanProgress(form.progress) } : {}),
   });
 
   /** 그날 TBM 에서 고른 것만 채운다(저장 전 — 확인하고 「등록」). */
@@ -175,6 +190,7 @@ export function DailyLogs() {
       crews: pick.crews && f.crews.length ? mergeCrews(cur.crews, f.crews) : cur.crews,
       safety: pick.safety ? f.safety : cur.safety,
       photos: pick.photos ? f.photos.filter((p) => !cur.photos.some((x) => x.path === p.path)).concat(cur.photos) : cur.photos,
+      progress: pick.progress && f.progress.length ? mergeProgress(cur.progress, f.progress) : cur.progress,
     }));
     setTbmOpen(false);
     setMsg(`TBM ${tbmDay.count}건에서 불러왔습니다 — 확인하고 「${editingId ? '수정 저장' : '등록'}」을 누르세요.`);
@@ -208,7 +224,7 @@ export function DailyLogs() {
       log_date: l.log_date, weather: l.weather ?? '', content: l.content ?? '',
       crews: (l.crews ?? []).map((c) => ({ ...c })), equipments: (l.equipments ?? []).map((e) => ({ ...e })),
       manpower: l.manpower, equipment: l.equipment,
-      safety: l.safety ?? null, tomorrow: l.tomorrow ?? '', photos: [],
+      safety: l.safety ?? null, tomorrow: l.tomorrow ?? '', photos: [], progress: cleanProgress(l.progress),
     });
     setMsg('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -256,6 +272,13 @@ export function DailyLogs() {
     if (t?.area_view) openBimView(navigate, projectId, t.area_view);
     else setMsg('이 TBM 의 작업 위치를 찾지 못했습니다.');
   };
+
+  const addActs = (list: TodayAct[]) => {
+    setForm((f) => ({ ...f, progress: mergeProgress(f.progress, list.map((a) => ({ setup: a.setup, code: a.code, name: a.text, state: 'work' as const }))) }));
+    setActsOpen(false);
+  };
+  const setProgress = (i: number, state: DayProgress['state']) => setForm((f) => ({ ...f, progress: f.progress.map((p, k) => (k === i ? { ...p, state } : p)) }));
+  const freshActs = (acts?.list ?? []).filter((a) => !form.progress.some((p) => p.setup === a.setup && p.code === a.code));
 
   const setCrew = (i: number, patch: Partial<CrewLine>) => setForm((f) => ({ ...f, crews: f.crews.map((c, k) => (k === i ? { ...c, ...patch } : c)) }));
   const setEquip = (i: number, patch: Partial<EquipLine>) => setForm((f) => ({ ...f, equipments: f.equipments.map((c, k) => (k === i ? { ...c, ...patch } : c)) }));
@@ -305,6 +328,7 @@ export function DailyLogs() {
                   ['crews', '공종·업체별 인원', `${tbmDay.fill.crews.length}줄 · 계 ${tbmDay.fill.crews.reduce((t, c) => t + c.count, 0)}명 (TBM 확인 서명 기준)`, tbmDay.fill.crews.length > 0, tbmDay.fill.crews.map((c) => `${c.trade || '공종?'} ${c.company} ${c.count}명`).join(' · ')],
                   ['safety', '안전 기록', `TBM ${tbmDay.count}건 · 서명 ${tbmDay.fill.safety.attendees}명 · 몸 상태 나쁨 ${tbmDay.fill.safety.bad.length}명 · 제보 ${tbmDay.fill.safety.reports.length}건`, true, tbmDay.fill.safety.tbm.filter((t) => t.place).map((t) => `작업 위치: ${t.place}`).join(' / ')],
                   ['photos', '현장 사진', `${tbmDay.fill.photos.length}장 — 저장할 때 일보 첨부로 복사`, tbmDay.fill.photos.length > 0, ''],
+                  ['progress', '공정 실적 (4D)', `${tbmDay.fill.progress.length}건 — TBM에서 공정으로 불러온 작업을 「오늘 진행」으로`, tbmDay.fill.progress.length > 0, tbmDay.fill.progress.map((p) => p.name).slice(0, 3).join(' / ')],
                 ] as const).map(([k, label, value, has, sub]) => (
                   <label key={k} className={has ? '' : 'is-off'}>
                     <input type="checkbox" disabled={!has} checked={has && pick[k]} onChange={(e) => setPick((p) => ({ ...p, [k]: e.target.checked }))} />
@@ -371,6 +395,45 @@ export function DailyLogs() {
           <textarea rows={4} value={form.content} placeholder={'금일 작업 내용 (줄마다 하나씩)\n예: P12 교각 코핑 철근 조립'} onChange={(e) => setForm({ ...form, content: e.target.value })} />
         </label>
         {tbmOn && (
+          <div className="daily-prog">
+            <div className="daily-form__h">
+              <strong>공정 실적 (4D)</strong>
+              <span className="muted">적은 작업은 공정·공사비(4D) 화면의 실적 시작·완료일이 됩니다</span>
+              {freshActs.length > 0 && <button type="button" className="btn btn--sm" aria-expanded={actsOpen} onClick={() => setActsOpen((o) => !o)}>오늘 공정에서 더하기 ({freshActs.length})</button>}
+            </div>
+            {actsOpen && (
+              <div className="daily-prog__pick" role="group" aria-label="오늘 공정 작업">
+                {freshActs.map((a) => (
+                  <button key={`${a.setup}|${a.code}`} type="button" className="daily-prog__act" onClick={() => addActs([a])}>
+                    <b>{a.where}</b> {a.name}
+                    <small>{a.code} · 계획 {a.plannedStart.slice(5)}~{a.plannedFinish.slice(5)}{a.late ? ' · 계획보다 늦음' : ''}{a.started ? ` · ${a.started.slice(5)} 시작` : ''}</small>
+                  </button>
+                ))}
+                <div className="daily-tbm__act">
+                  <button type="button" className="btn btn--sm" onClick={() => setActsOpen(false)}>닫기</button>
+                  <button type="button" className="btn btn--sm btn--primary" onClick={() => addActs(freshActs)}>모두 더하기</button>
+                </div>
+              </div>
+            )}
+            {form.progress.length === 0 ? (
+              <p className="muted daily-form__empty">{acts && !acts.list.length ? (acts.skipped.length ? `이 날 공정 작업이 없습니다(P6 파일로 올린 공정 「${acts.skipped.join('·')}」은 아직 못 불러옵니다).` : '이 날 계획된 공정(4D) 작업이 없습니다.') : '오늘 진행·완료한 공정 작업을 더하면 4D 실적으로 이어집니다.'}</p>
+            ) : (
+              <ul className="daily-prog__list">
+                {form.progress.map((p, i) => (
+                  <li key={`${p.setup}|${p.code}`}>
+                    <span className="daily-prog__name">{p.name}<small>{p.code}</small></span>
+                    <span className="daily-prog__state" role="radiogroup" aria-label={`${p.name} 상태`}>
+                      <button type="button" className={p.state === 'work' ? 'is-on' : ''} aria-pressed={p.state === 'work'} onClick={() => setProgress(i, 'work')}>진행 중</button>
+                      <button type="button" className={p.state === 'done' ? 'is-on is-done' : ''} aria-pressed={p.state === 'done'} onClick={() => setProgress(i, 'done')}>오늘 완료</button>
+                    </span>
+                    <button type="button" className="ic-only" aria-label={`${p.name} 빼기`} onClick={() => setForm((f) => ({ ...f, progress: f.progress.filter((_, k) => k !== i) }))}>✕</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {tbmOn && (
           <label className="daily-form__content"><span>내일 작업 예정 <small className="muted">— 다음 날 TBM의 「오늘 작업」으로 불러옵니다</small></span>
             <textarea rows={2} value={form.tomorrow} placeholder={'줄마다 하나씩\n예: 연제교 상선 P6~P8 코핑 거푸집 설치'} onChange={(e) => setForm({ ...form, tomorrow: e.target.value })} />
           </label>
@@ -407,7 +470,7 @@ export function DailyLogs() {
                     <td className="right">{l.manpower}</td>
                     <td className="right">{l.equipment}</td>
                     <td>{l.weather || '—'}</td>
-                    <td className="daily-content">{l.safety ? <span className="daily-tbm-badge" title={`TBM ${l.safety.tbm.length}건 · 확인 서명 ${l.safety.attendees}명`}>TBM {l.safety.tbm.length}</span> : null}{l.content || '—'}</td>
+                    <td className="daily-content">{l.safety ? <span className="daily-tbm-badge" title={`TBM ${l.safety.tbm.length}건 · 확인 서명 ${l.safety.attendees}명`}>TBM {l.safety.tbm.length}</span> : null}{l.progress?.length ? <span className="daily-tbm-badge daily-tbm-badge--4d" title={`공정 실적 ${l.progress.length}건(완료 ${l.progress.filter((p) => p.state === 'done').length})`}>4D {l.progress.length}</span> : null}{l.content || '—'}</td>
                     <td className="right nowrap">
                       <button onClick={() => setOpenId(openId === l.id ? null : l.id)} aria-expanded={openId === l.id}>
                         {openId === l.id ? '상세 ▾' : '상세 ▸'}
@@ -458,6 +521,17 @@ export function DailyLogs() {
                             {l.safety.reports.length > 0 && (
                               <div className="daily-safety__reports"><b>근로자 질문·위험 제보</b>{l.safety.reports.map((r, i) => <span key={i}>{r.name}: {r.text}</span>)}</div>
                             )}
+                          </div>
+                        )}
+                        {(l.progress ?? []).length > 0 && (
+                          <div className="daily-prog daily-prog--view">
+                            <strong>공정 실적 (4D) — {(l.progress ?? []).length}건</strong>
+                            <ul className="daily-prog__list">
+                              {(l.progress ?? []).map((p) => (
+                                <li key={`${p.setup}|${p.code}`}><span className="daily-prog__name">{p.name}<small>{p.code}</small></span><span className={`daily-prog__badge${p.state === 'done' ? ' is-done' : ''}`}>{p.state === 'done' ? '완료' : '진행'}</span></li>
+                              ))}
+                            </ul>
+                            <Link to={`/project/${projectId}/4d5d`} className="daily-prog__link">공정·공사비(4D)에서 보기 →</Link>
                           </div>
                         )}
                         {l.tomorrow && <p className="daily-tomorrow"><b>내일 작업 예정</b>{l.tomorrow}</p>}

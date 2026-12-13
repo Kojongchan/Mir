@@ -6,7 +6,13 @@ import { DEFAULT_GLOSSARY, PHRASE_BY_KEY } from './phrases.js';
 import type { LangCode } from './langs';
 
 export type LineKind = 'work' | 'rule' | 'note';
-export interface TbmLine { id: string; kind: LineKind; ko: string; phraseKey?: string; cat?: string }
+export interface TbmLine {
+  id: string; kind: LineKind; ko: string; phraseKey?: string; cat?: string;
+  /** 메뉴 연계 ①: 공정(4D)에서 불러온 작업(공정 설정 id·작업 코드) — 작업 위치를 연결 부재로 정확히 찾고, 일보 실적으로 이어진다. */
+  act?: { setup: string; code: string };
+  /** 메뉴 연계 ⑥: 게시판 공지에서 불러온 전달 사항(글 id). */
+  post?: string;
+}
 export type TransSrc = 'phrase' | 'browser' | 'claude' | 'manual';
 export interface TransCell { text: string; src: TransSrc; ok?: boolean }
 export type Translations = Partial<Record<LangCode, Record<string, TransCell>>>;

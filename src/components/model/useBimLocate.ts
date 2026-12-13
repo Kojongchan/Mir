@@ -4,11 +4,12 @@
  *  2) 교각 번호로 찾았으면 교각 사이 상부를 공간으로 고르고(거더·슬래브 작업), 교각 전체 높이(기초~코핑)가 보이게 한다.
  *  3) 작업 부재를 고르고 옆에서(다리가 뻗은 쪽에 수직, 쌍둥이 구조물 반대쪽) 맞춘다. 땅속(터널·갱)은 지형을 끄고 위를 잘라 안을 보인다.
  *  4) 위험(TBM 위험·수칙 줄의 종류)마다 번호 표시를 그 자리에 그린다(bimHazard).
+ *  공정(4D)에서 불러온 작업이면(locate.entries) 그 작업에 연결된 부재를 속성 색인에서 바로 찾아 1)을 건너뛴다(정확).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Box3 } from 'three';
 import type { QtyColumns } from '../../viewer/PropSearchIndex';
-import { buildLocIndex, resolveLocation, type LocIndex, type LocResult } from '../../lib/bimLocate';
+import { buildLocIndex, resolveLocation, resolveObjects, type LocIndex, type LocResult } from '../../lib/bimLocate';
 import { marksBox, placeHazards, type Box6 } from '../../lib/bimHazard';
 import type { BimMark, BimPick } from '../../lib/bimView';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
@@ -39,6 +40,8 @@ interface Deps {
   /** 단면 상자(장면 좌표)를 켜고 단면 버튼 상태도 맞춘다. */
   showClip: (box: Box3) => void;
   setTerrain: (on: boolean) => void;
+  /** 속성 색인에서 'label value' 항목들의 객체 찾기(4D 작업 연결 부재). */
+  lookup?: (entries: string[]) => Promise<Record<string, number[]>>;
 }
 
 type Pt = [number, number];
@@ -169,18 +172,31 @@ export function useBimLocate(d: Deps) {
     return true;
   }, []);
 
-  const run = useCallback(async (text: string, extra = '') => {
+  const ensureIndex = useCallback(async () => {
+    if (indexRef.current) return indexRef.current;
     const { loadColumns, setStatus } = dRef.current;
+    setStatus('작업 위치를 찾는 중… 모델 속성을 읽습니다');
+    const cols = await loadColumns((done, total) => setStatus(`작업 위치를 찾는 중… 모델 속성 ${done}/${total}`));
+    if (!cols) throw new Error('모델 속성을 읽지 못했습니다.');
+    indexRef.current = buildLocIndex(cols);
+    return indexRef.current;
+  }, []);
+
+  const run = useCallback(async (text: string, extra = '', entries?: string[], label = '') => {
+    const { setStatus, lookup } = dRef.current;
     setBusy(true); setMissed(false);
     try {
-      if (!indexRef.current) {
-        setStatus('작업 위치를 찾는 중… 모델 속성을 읽습니다');
-        const cols = await loadColumns((done, total) => setStatus(`작업 위치를 찾는 중… 모델 속성 ${done}/${total}`));
-        if (!cols) throw new Error('모델 속성을 읽지 못했습니다.');
-        indexRef.current = buildLocIndex(cols);
-      }
+      const index = await ensureIndex();
       textRef.current = { text, extra };
-      const res = resolveLocation(indexRef.current, text, extra);
+      // 공정(4D) 작업에 연결된 부재로 먼저(정확) — 못 찾으면 글로.
+      if (entries?.length && lookup) {
+        setStatus('4D 공정에 연결된 부재를 찾는 중…');
+        const found = await lookup(entries);
+        const ids = [...new Set(Object.values(found).flat())];
+        const byObj = resolveObjects(index, ids, label);
+        if (byObj && await apply(byObj)) { setStatus(`작업 위치(4D 공정 연결 부재 ${byObj.ids.length}개): ${byObj.place}`); return; }
+      }
+      const res = resolveLocation(index, text, extra);
       if (!res || !(await apply(res))) {
         setMissed(true); setLocated(null);
         setStatus('글에서 작업 위치를 찾지 못했습니다 — 부재를 직접 고르세요.');
@@ -191,12 +207,12 @@ export function useBimLocate(d: Deps) {
       setMissed(true);
       setStatus(`작업 위치를 찾지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
     } finally { setBusy(false); }
-  }, [apply]);
+  }, [apply, ensureIndex]);
 
   useEffect(() => {
     if (!d.locate || !d.ready || ran.current) return;
     ran.current = true;
-    void run(d.locate.text, d.locate.extra ?? '');
+    void run(d.locate.text, d.locate.extra ?? '', d.locate.entries, d.locate.label ?? '');
   }, [d.locate, d.ready, run]);
 
   /** 다른 후보(상선만·하선만…) — 글에 그 말을 더해 다시 찾는다. */

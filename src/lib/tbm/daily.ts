@@ -6,11 +6,13 @@
  *  · 안전 기록: TBM 건수·서명 인원·몸 상태 나쁨·근로자 질문/위험 제보·폭염
  *  · 현장 사진: TBM 사진(저장할 때 일보 첨부로 복사)
  *  · 작업 위치(BIM): TBM 작업 위치(일보에서는 TBM 것을 보여 준다 — 사진을 두 번 저장하지 않게)
+ *  · 공정 실적(③): TBM 에 공정(4D)에서 불러온 작업 줄이 있으면 그 작업을 「오늘 진행」으로(완료는 사람이 바꾼다)
  */
 import { heatLevel, type TbmWeather } from './core';
 import { CATS } from './phrases';
 import type { TbmAck, TbmSession } from './data';
 import type { CrewLine, DailySafety } from '../dashboard';
+import type { DayProgress } from '../sim45d/today';
 
 export interface TbmDay { sessions: TbmSession[]; acks: TbmAck[] }
 
@@ -20,6 +22,7 @@ export interface DailyFromTbm {
   crews: CrewLine[];
   safety: DailySafety;
   photos: { path: string; name: string }[];
+  progress: DayProgress[];
 }
 
 /** 일보 인원 표의 「공종」으로 쓸 만한 위험 분류(일·작업 종류에 가까운 것) — 앞의 것 먼저. */
@@ -91,7 +94,12 @@ export function dailyFromTbm(d: TbmDay): DailyFromTbm {
     heat: heat.level ? heat.text : null,
   };
   const photos = sessions.flatMap((s) => s.photos ?? []).map((p) => ({ path: p.path, name: p.name }));
-  return { weather, content, crews, safety, photos };
+  const progress: DayProgress[] = [];
+  for (const s of sessions) for (const l of s.lines) {
+    if (l.kind !== 'work' || !l.act || progress.some((p) => p.setup === l.act!.setup && p.code === l.act!.code)) continue;
+    progress.push({ setup: l.act.setup, code: l.act.code, name: l.ko, state: 'work' });
+  }
+  return { weather, content, crews, safety, photos, progress };
 }
 
 /** 인원 표 합치기: 같은 공종·업체는 TBM 인원으로 바꾸고, 없던 줄은 더한다. */

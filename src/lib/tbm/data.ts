@@ -351,3 +351,13 @@ export function speakSequence(items: { key: string; text: string; tag: string }[
 }
 
 export const langName = (c: string): string => LANG_BY_CODE[c]?.ko ?? c;
+
+// ---------- 메뉴 연계 ⑤: 근로자 질문·위험 제보 → 이슈 ----------
+/** 이 TBM 에서 만든 이슈(제보 id → 이슈 id) — 이슈 meta.tbm 으로 찾는다. */
+export async function tbmReportIssues(projectId: string, tbmId: string): Promise<Record<string, string>> {
+  const { data, error } = await supabase.from('issues').select('id, meta').eq('project_id', projectId).eq('meta->tbm->>id', tbmId);
+  if (error) return {};
+  const out: Record<string, string> = {};
+  for (const r of (data ?? []) as { id: string; meta: { tbm?: { ack?: string } } | null }[]) { const ack = r.meta?.tbm?.ack; if (ack) out[ack] = r.id; }
+  return out;
+}

@@ -793,6 +793,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     isExcluded: (id) => !!tree?.isExcluded(id),
     select: (ids) => setSelection(ids),
     setStatus, showClip, setTerrain,
+    // 4D 작업 연결 부재(중복 파일 쪽은 뺀다)
+    lookup: async (entries) => {
+      const found = await lookupValues(entries);
+      return tree?.excludedCount ? Object.fromEntries(Object.entries(found).map(([k, ids]) => [k, ids.filter((id) => !tree.isExcluded(id))])) : found;
+    },
   });
   // 지정 막대(화면 아래)에 그 구간이 가리지 않게 막대 위쪽 가운데에 맞춘다(넓은 화면 — 좁은 화면은 아래 판 처리를 따른다).
   useEffect(() => {

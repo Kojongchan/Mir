@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { useProjectRole } from '../auth/useProjectRole';
+import { useAuth } from '../auth/AuthProvider';
+import { createIssue } from '../lib/issues';
 import { errMessage } from '../lib/errors';
 import { getProjectViewer } from '../lib/api';
 import { openBimView, startBimPick, takeBimPicked } from '../lib/bimView';
@@ -11,12 +13,16 @@ import { McpConnect } from '../components/sim45d/McpConnect';
 import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
 import { tbmLocate } from '../lib/tbm/locate';
 import { planLines } from '../lib/tbm/daily';
+import { actLocateEntries, todayActs } from '../lib/sim45d/todayData';
+import type { TodayAct } from '../lib/sim45d/today';
+import { listPosts, type Post } from '../lib/portal';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
   ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
   deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
   photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
   type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations, lastDailyPlan,
+  browserTranslateToKo, tbmReportIssues,
 } from '../lib/tbm/data';
 import { ContentTab, DeviceSign, phraseLines, RecordTab, RunTab, TranslateTab, type TbmCtl } from '../components/tbm/TbmTabs';
 import { Presenter } from '../components/tbm/Presenter';
@@ -361,6 +367,62 @@ export function Tbm() {
     return () => { live = false; };
   }, [projectId, planDate]);
 
+  // ---------- 메뉴 연계 ①: 그날 공정(4D) 작업 → 오늘 작업 줄 ----------
+  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; skipped: string[] } | null>(null);
+  useEffect(() => {
+    setActs(null);
+    if (!planDate) return;
+    let live = true;
+    void todayActs(projectId, planDate).then((r) => { if (live) setActs({ date: planDate, list: r.acts, skipped: r.skipped }); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId, planDate]);
+
+  // ---------- 메뉴 연계 ⑥: 게시판 공지 → 전달 사항 ----------
+  const [notices, setNotices] = useState<Post[]>([]);
+  useEffect(() => {
+    let live = true;
+    void listPosts(projectId).then((ps) => { if (live) setNotices(ps.filter((p) => p.pinned)); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId]);
+
+  // ---------- 메뉴 연계 ⑤: 근로자 질문·위험 제보 → 이슈(안전, 작업 위치 BIM 화면을 함께) ----------
+  const { profile } = useAuth();
+  const [reportIssues, setReportIssues] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setReportIssues({});
+    if (!cur?.id) return;
+    let live = true;
+    void tbmReportIssues(projectId, cur.id).then((m) => { if (live) setReportIssues(m); });
+    return () => { live = false; };
+  }, [projectId, cur?.id]);
+  const makeIssue = async (a: TbmAck) => {
+    if (!cur || !a.comment) return;
+    let ko: string | null = a.lang === 'ko' ? a.comment : null;
+    if (!ko) { try { ko = await browserTranslateToKo(a.lang, a.comment); } catch { ko = null; } }
+    const langName = a.lang === 'ko' ? '한국어' : LANG_BY_CODE[a.lang as LangCode]?.ko ?? a.lang;
+    const head = (ko ?? a.comment).replace(/\s+/g, ' ').trim();
+    const place = cur.area_view?.place ?? cur.area ?? '';
+    try {
+      const id = await createIssue(projectId, {
+        title: `[TBM 제보] ${head.length > 60 ? `${head.slice(0, 60)}…` : head}`,
+        description: [
+          `${a.worker_name}${a.team ? `(${a.team})` : ''}이(가) ${cur.work_date} TBM 「${cur.title}」에서 남긴 질문·위험 제보입니다.`,
+          `원문(${langName}): ${a.comment}`,
+          ko && a.lang !== 'ko' ? `한국어(브라우저 번역 — 확인 필요): ${ko}` : '',
+          place ? `작업 위치: ${place}` : '',
+        ].filter(Boolean).join('\n'),
+        type: 'safety', priority: 'high',
+        meta: {
+          hazard: head.slice(0, 120),
+          tbm: { id: cur.id, title: cur.title, date: cur.work_date, ack: a.id, worker: a.worker_name, lang: a.lang },
+          ...(cur.area_view ? { bim: cur.area_view } : {}),
+        },
+      }, profile?.full_name ?? profile?.username ?? null);
+      setReportIssues((m) => ({ ...m, [a.id]: id }));
+      setMsg(`${a.worker_name} 의 제보를 안전 이슈로 만들었습니다${cur.area_view ? ' — 작업 위치(3D)가 함께 붙었습니다' : ''}.`);
+    } catch (e) { setMsg(`이슈 만들기 실패: ${errMessage(e)}`); }
+  };
+
   // ---------- 작업 구역(BIM) ----------
   const pickArea = async () => {
     if (!cur) return;
@@ -368,7 +430,14 @@ export function Tbm() {
     if (dirty) s = await onSave();
     if (!s) return;
     // 글(제목·작업 구역·직접 적은 줄)에 적힌 위치를 모델 속성으로 찾아 그 구간을 맞추고, 위험·수칙 줄의 종류마다 번호 표시(D44).
-    startBimPick(navigate, projectId, { kind: 'tbm', id: s.id, title: `TBM 「${s.title}」`, purpose: '작업 구역', returnTo: `/project/${projectId}/tbm?open=${s.id}`, locate: tbmLocate(s) });
+    // 공정(4D)에서 불러온 작업이 있으면 그 작업에 연결된 부재로 정확히 고른다(못 찾으면 글로).
+    const refs = s.lines.filter((l) => l.kind === 'work' && l.act).map((l) => l.act!);
+    const entries = refs.length ? await actLocateEntries(projectId, refs).catch(() => [] as string[]) : [];
+    const label = refs.length ? s.lines.filter((l) => l.act).map((l) => l.ko.split(' ').slice(-2).join(' ')).slice(0, 3).join(' · ') : '';
+    startBimPick(navigate, projectId, {
+      kind: 'tbm', id: s.id, title: `TBM 「${s.title}」`, purpose: '작업 구역', returnTo: `/project/${projectId}/tbm?open=${s.id}`,
+      locate: { ...tbmLocate(s), ...(entries.length ? { entries, label: `4D 공정: ${label}` } : {}) },
+    });
   };
   const showArea = () => {
     const v = cur?.area_view;
@@ -393,7 +462,8 @@ export function Tbm() {
 
   const ctl: TbmCtl | null = cur ? {
     projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg,
-    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan,
+    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan, acts, notices,
+    reportIssues, onMakeIssue: (a) => void makeIssue(a), onOpenIssue: (id) => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: id } }),
   } : null;
   const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;
   const heat = heatLevel(cur?.weather.feels);
