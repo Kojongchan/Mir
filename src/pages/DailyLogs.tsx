@@ -18,7 +18,7 @@ import {
   type EquipLine,
 } from '../lib/dashboard';
 import { Attachments } from '../components/Attachments';
-import { copyToAttachment } from '../lib/attachments';
+import { copyToAttachment, listAttachments } from '../lib/attachments';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { getTbm, getTbmAreaImage, listAcksFor, listTbmOnDate } from '../lib/tbm/data';
 import { dailyFromTbm, mergeContent, mergeCrews, type DailyFromTbm } from '../lib/tbm/daily';
@@ -204,10 +204,12 @@ export function DailyLogs() {
       let id = editingId;
       if (editingId) await updateDailyLog(editingId, input());
       else id = await addDailyLog(projectId, input());
-      // TBM 사진 → 일보 첨부(복사본).
+      // TBM 사진 → 일보 첨부(복사본). 고칠 때 다시 불러왔으면 이미 붙은 같은 이름은 건너뛴다(두 번 붙지 않게).
       let copied = 0;
-      if (id) for (const ph of form.photos) { try { await copyToAttachment(projectId, 'daily_log', id, ph.path, ph.name); copied++; } catch { /* 하나 실패해도 나머지 */ } }
-      const photoNote = form.photos.length ? ` 현장 사진 ${copied}/${form.photos.length}장을 첨부했습니다.` : '';
+      const have = id && editingId && form.photos.length ? new Set((await listAttachments('daily_log', id).catch(() => [])).map((a) => a.name)) : new Set<string>();
+      const toCopy = form.photos.filter((ph) => !have.has(ph.name));
+      if (id) for (const ph of toCopy) { try { await copyToAttachment(projectId, 'daily_log', id, ph.path, ph.name); copied++; } catch { /* 하나 실패해도 나머지 */ } }
+      const photoNote = toCopy.length ? ` 현장 사진 ${copied}/${toCopy.length}장을 첨부했습니다.` : form.photos.length ? ' 현장 사진은 이미 붙어 있습니다.' : '';
       setMsg((editingId ? `${formatDate(form.log_date)} 일보를 고쳤습니다.` : `${formatDate(form.log_date)} 일보를 등록했습니다.`) + photoNote);
       setEditingId(null);
       setForm(emptyForm());
