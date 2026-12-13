@@ -117,6 +117,18 @@ export async function deleteAttachment(att: Attachment): Promise<void> {
   await supabase.storage.from(BUCKET).remove([att.storage_path]);
 }
 
+/**
+ * 대상(일보·게시글·이슈)을 지울 때 그 첨부도 — 표에 외래키가 없어(여러 대상 공용) 저절로 지워지지 않는다.
+ * 파일을 먼저 지우고(실패해도 진행) 첨부 줄을 지운다.
+ */
+export async function deleteAttachmentsOf(targetType: AttachTarget, targetId: string): Promise<void> {
+  const atts = await listAttachments(targetType, targetId);
+  if (!atts.length) return;
+  await supabase.storage.from(BUCKET).remove(atts.map((a) => a.storage_path)).catch(() => {});
+  const { error } = await supabase.from('attachments').delete().eq('target_type', targetType).eq('target_id', targetId);
+  if (error) throw error;
+}
+
 export async function attachmentUrl(storagePath: string): Promise<string> {
   const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(storagePath, 600);
   if (error) throw error;

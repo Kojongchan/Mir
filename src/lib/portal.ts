@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { deleteAttachmentsOf } from './attachments';
 
 // =====================================================================
 // 포털 모듈 확장 데이터층 (Phase 13 / S23): 게시판 · 기성(도급액). (하도급은 D42 로 삭제)
@@ -47,6 +48,7 @@ export async function createPost(
 }
 
 export async function deletePost(id: string): Promise<void> {
+  await deleteAttachmentsOf('post', id); // 첨부는 외래키가 없어 따로(예전에는 남았다)
   const { error } = await supabase.from('posts').delete().eq('id', id);
   if (error) throw error;
 }

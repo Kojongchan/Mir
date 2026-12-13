@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { deleteAttachmentsOf } from './attachments';
 
 // =====================================================================
 // 사업관리 포털 — 사업개요 대시보드 데이터층 (Phase 11 / S21).
@@ -191,7 +192,9 @@ export async function updateDailyLog(id: string, log: DailyLogInput): Promise<vo
   if (error) throw error;
 }
 
+/** 일보와 그 현장 사진(첨부)까지 — 첨부는 외래키가 없어 따로 지운다(예전에는 사진이 남았다). */
 export async function deleteDailyLog(id: string): Promise<void> {
+  await deleteAttachmentsOf('daily_log', id);
   const { error } = await supabase.from('daily_logs').delete().eq('id', id);
   if (error) throw error;
 }
