@@ -278,7 +278,9 @@ export const browserTranslatorSupported = (): boolean => !!T();
 export async function browserTranslateAvailability(lang: LangCode): Promise<'unavailable' | 'downloadable' | 'downloading' | 'available'> {
   const t = T();
   if (!t) return 'unavailable';
-  try { return await t.availability({ sourceLanguage: 'ko', targetLanguage: lang }); } catch { return 'unavailable'; }
+  // 일부 브라우저(헤드리스 등)는 답을 주지 않는다 — 4초 넘으면 「안 됨」으로.
+  const ask = t.availability({ sourceLanguage: 'ko', targetLanguage: lang }).catch(() => 'unavailable' as const);
+  return Promise.race([ask, new Promise<'unavailable'>((r) => setTimeout(() => r('unavailable'), 4000))]);
 }
 
 /** 근로자가 모국어로 남긴 질문·제보를 한국어로(브라우저 내장 번역). 안 되면 오류. */
@@ -296,10 +298,12 @@ export async function browserTranslateToKo(source: string, text: string): Promis
 export async function browserTranslateToKoQuick(source: string, text: string, ms = 6000): Promise<string | null> {
   const t = T();
   if (!t) return null;
-  try {
+  const work = (async () => {
     if ((await t.availability({ sourceLanguage: source, targetLanguage: 'ko' })) !== 'available') return null;
-    return await Promise.race([browserTranslateToKo(source, text), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
-  } catch { return null; }
+    return await browserTranslateToKo(source, text);
+  })().catch(() => null);
+  // 확인(availability)부터 답이 없을 수 있어 전체를 시간으로 자른다.
+  return Promise.race([work, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 }
 
 /** 여러 문장을 한 언어로 — 사용자 클릭 안에서 불러야 모델 내려받기가 허락된다. */
