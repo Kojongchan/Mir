@@ -267,8 +267,11 @@ export function formatAmount(won: number): string {
   return won.toLocaleString();
 }
 
+/**
+ * 오늘(이 기기의 날짜) YYYY-MM-DD. 예전에는 자정을 UTC 로 바꿔 한국(UTC+9)에서는 늘 「어제」가 나왔다
+ * (공사일보 기본 날짜가 하루 전 — 그날 TBM 을 못 찾음). 날짜 칸을 그대로 쓴다.
+ */
 export function todayISO(): string {
   const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
