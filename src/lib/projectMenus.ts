@@ -40,6 +40,8 @@ export const PROJECT_MENUS: readonly ProjectMenu[] = [
   { key: 'members', path: 'members', label: '구성원·권한', short: '구성원', icon: 'members', manageOnly: true },
   // 신엔진 시험(D41): 같은 통합모델을 새 그리기 엔진(WebGPU·덩어리 단계)으로 — 기존 통합모델(3D)과 코드·상태·데이터가 따로.
   { key: 'lab', path: 'lab', label: '3D 시험 (신엔진)', short: '3D 시험', icon: 'model-3d', optIn: true },
+  // 안전·TBM 시험(D43): 오늘 작업·날씨로 TBM 을 만들고 외국인 근로자 언어로 번역·읽어주기(QR, 로그인 없음).
+  { key: 'tbm', path: 'tbm', label: '안전·TBM (시험)', short: 'TBM', icon: 'issue-safety', optIn: true },
 ];
 
 const OPT_IN = new Set(PROJECT_MENUS.filter((m) => m.optIn).map((m) => m.key));

@@ -36,6 +36,8 @@ const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'))
 const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
 // 신엔진 시험(D41): 시험 메뉴를 켠 현장에만(메뉴 설정 'lab'). 기존 통합모델(3D)과 코드·상태·데이터가 따로.
 const LabModel = lazy(() => named(import('./pages/LabModel'), 'LabModel'));
+const Tbm = lazy(() => named(import('./pages/Tbm'), 'Tbm'));
+const TbmPublic = lazy(() => named(import('./pages/TbmPublic'), 'TbmPublic'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();
@@ -123,6 +125,8 @@ export default function App() {
             {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
             <Route path="4d5d" element={<FourDFiveDRoute />} />
             <Route path="lab" element={<LabModel />} />
+            {/* 안전·TBM(시험, D43) — 다국어 TBM 작성·게시 */}
+            <Route path="tbm" element={<Tbm />} />
             {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}
             <Route path="quantities" element={<Quantities />} />
             <Route path="drawings" element={<Drawings />} />
@@ -147,6 +151,8 @@ export default function App() {
           />
           {/* U1 디자인 시스템 데모(토큰·공통 컴포넌트) — 데이터 접근 없음 */}
           <Route path="/styleguide" element={<StyleGuide />} />
+          {/* TBM 근로자 화면(로그인 없음, D43) — 게시한 TBM 만 공개 코드로 */}
+          <Route path="/tbm/:code" element={<TbmPublic />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
