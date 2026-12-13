@@ -27,6 +27,18 @@ export interface CrewLine { trade: string; company: string; count: number }
 /** 공사일보 장비 한 줄: 장비명·규격·대수. */
 export interface EquipLine { name: string; spec: string; count: number }
 
+/**
+ * 공사일보의 안전 기록(메뉴 연계 ② — 그날 TBM 에서 불러온 것, 0055): TBM 별 서명·몸 상태 나쁨·작업 위치,
+ * 서명 인원 합, 몸 상태 나쁨(이름), 근로자 질문·위험 제보, 폭염 단계.
+ */
+export interface DailySafety {
+  tbm: { id: string; title: string; crew: string | null; leader: string | null; status: string; acks: number; bad: number; place: string | null; hazards: string[]; area: boolean }[];
+  attendees: number;
+  bad: string[];
+  reports: { name: string; lang: string; text: string }[];
+  heat: string | null;
+}
+
 export interface DailyLog {
   id: string;
   project_id: string;
@@ -39,6 +51,9 @@ export interface DailyLog {
   content: string | null;
   crews?: CrewLine[];
   equipments?: EquipLine[];
+  /** 안전 기록(TBM 에서) · 내일 작업 예정(다음 날 TBM 초안) — 0055. */
+  safety?: DailySafety | null;
+  tomorrow?: string | null;
   created_at: string;
   updated_at?: string | null;
 }
@@ -46,6 +61,8 @@ export interface DailyLog {
 export type DailyLogInput = {
   log_date: string; manpower: number; equipment: number; weather?: string; content?: string;
   crews?: CrewLine[]; equipments?: EquipLine[];
+  /** undefined = 건드리지 않음(TBM 시험 메뉴가 없는 현장의 화면). */
+  safety?: DailySafety | null; tomorrow?: string | null;
 };
 
 export interface MonthlyRecord {
@@ -126,7 +143,7 @@ export async function reorderMilestones(orderedIds: string[]): Promise<void> {
 export async function listDailyLogs(projectId: string, limit = 60): Promise<DailyLog[]> {
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, created_at, updated_at')
+    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, safety, tomorrow, created_at, updated_at')
     .eq('project_id', projectId)
     .order('log_date', { ascending: false })
     .limit(limit);
@@ -134,9 +151,16 @@ export async function listDailyLogs(projectId: string, limit = 60): Promise<Dail
   return (data ?? []) as DailyLog[];
 }
 
-export async function addDailyLog(projectId: string, log: DailyLogInput): Promise<void> {
+/** 안전 기록·내일 작업은 넘긴 것만 쓴다(없는 칸을 모르는 화면이 지우지 않게). */
+const extraCols = (log: DailyLogInput) => ({
+  ...(log.safety !== undefined ? { safety: log.safety } : {}),
+  ...(log.tomorrow !== undefined ? { tomorrow: log.tomorrow } : {}),
+});
+
+/** 새 일보 — 만든 일보 id(첨부를 바로 붙이려고). */
+export async function addDailyLog(projectId: string, log: DailyLogInput): Promise<string> {
   const { data: userData } = await supabase.auth.getUser();
-  const { error } = await supabase.from('daily_logs').insert({
+  const { data, error } = await supabase.from('daily_logs').insert({
     project_id: projectId,
     log_date: log.log_date,
     manpower: log.manpower,
@@ -145,9 +169,11 @@ export async function addDailyLog(projectId: string, log: DailyLogInput): Promis
     content: log.content ?? null,
     crews: log.crews ?? [],
     equipments: log.equipments ?? [],
+    ...extraCols(log),
     created_by: userData.user?.id ?? null,
-  });
+  }).select('id').single();
   if (error) throw error;
+  return (data as { id: string }).id;
 }
 
 export async function updateDailyLog(id: string, log: DailyLogInput): Promise<void> {
@@ -159,6 +185,7 @@ export async function updateDailyLog(id: string, log: DailyLogInput): Promise<vo
     content: log.content ?? null,
     crews: log.crews ?? [],
     equipments: log.equipments ?? [],
+    ...extraCols(log),
     updated_at: new Date().toISOString(),
   }).eq('id', id);
   if (error) throw error;

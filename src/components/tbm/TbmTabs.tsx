@@ -33,6 +33,8 @@ export interface TbmCtl {
   onPickArea: () => void;
   onShowArea: () => void;
   onClearArea: () => void;
+  /** 메뉴 연계 ④: 이 날 전 공사일보의 「내일 작업 예정」(다음 날 TBM 초안). */
+  plan: { date: string; lines: string[] } | null;
 }
 
 const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '오늘 작업', rule: '위험·수칙', note: '전달 사항' };
@@ -124,6 +126,16 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
     <div className="tbm-content">
       <div className="tbm-content__main">
         <Block icon="hardhat" title="오늘 작업" count={work.length} hint="작업을 적으면 관련 공종을 오른쪽에서 제안합니다">
+          {canEdit && ctl.plan && (() => {
+            const fresh = ctl.plan.lines.filter((t) => !work.some((w) => w.ko.trim() === t));
+            return fresh.length ? (
+              <div className="tbm-plan">
+                <TbmIcon name="list" size={16} />
+                <span><b>{ctl.plan.date.slice(5).replace('-', '월 ')}일 공사일보</b>의 「내일 작업 예정」 {fresh.length}줄 <small>{fresh.slice(0, 2).join(' / ')}{fresh.length > 2 ? ' …' : ''}</small></span>
+                <button type="button" className="btn btn--sm" onClick={() => patch({ lines: [...cur.lines, ...fresh.map((t) => ({ id: newLineId(), kind: 'work' as const, ko: t }))] })}>오늘 작업으로 불러오기</button>
+              </div>
+            ) : null;
+          })()}
           {work.length === 0 && <p className="tbm-empty-line">아직 없습니다 — 오늘 이 작업반이 하는 일을 한 줄씩 적어 주세요.</p>}
           <ul className="tbm-lines">{work.map((l) => lineRow(l))}</ul>
           {canEdit && <AddRow placeholder="예: P4 교각 코핑 거푸집 설치" onAdd={(t) => addLine('work', t)} />}

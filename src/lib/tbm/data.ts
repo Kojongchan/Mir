@@ -103,6 +103,30 @@ function pick(p: Partial<TbmSession>) {
   return o;
 }
 
+/** 그날 TBM 들(공사일보 「TBM에서 불러오기」). */
+export async function listTbmOnDate(projectId: string, date: string): Promise<TbmSession[]> {
+  const { data, error } = await supabase.from('tbm_sessions').select(COLS).eq('project_id', projectId).eq('work_date', date).order('created_at');
+  if (error) throw error;
+  return (data ?? []) as TbmSession[];
+}
+
+/** 여러 TBM 의 확인(서명 그림은 빼고 — 일보에는 이름·소속·몸 상태·제보만). */
+export async function listAcksFor(sessionIds: string[]): Promise<TbmAck[]> {
+  if (!sessionIds.length) return [];
+  const { data, error } = await supabase.from('tbm_acks').select('id, session_id, lang, worker_name, team, acked_at, health, checks, comment, via').in('session_id', sessionIds).order('acked_at');
+  if (error) throw error;
+  return (data ?? []).map((a) => ({ ...a, signature: null })) as TbmAck[];
+}
+
+/** 이 날짜 전의 가장 가까운 일보의 「내일 작업」(다음 날 TBM 초안 — 메뉴 연계 ④). */
+export async function lastDailyPlan(projectId: string, before: string): Promise<{ date: string; tomorrow: string } | null> {
+  const { data, error } = await supabase.from('daily_logs').select('log_date, tomorrow').eq('project_id', projectId).lt('log_date', before)
+    .not('tomorrow', 'is', null).order('log_date', { ascending: false }).limit(1);
+  if (error) throw error;
+  const r = (data ?? [])[0] as { log_date: string; tomorrow: string | null } | undefined;
+  return r?.tomorrow?.trim() ? { date: r.log_date, tomorrow: r.tomorrow } : null;
+}
+
 export async function listAcks(sessionId: string): Promise<TbmAck[]> {
   const { data, error } = await supabase.from('tbm_acks').select('id, session_id, lang, worker_name, team, acked_at, health, checks, signature, comment, via').eq('session_id', sessionId).order('acked_at');
   if (error) throw error;

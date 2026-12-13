@@ -10,12 +10,13 @@ import { listToolLog, type ToolLogRow } from '../lib/aiActivity';
 import { McpConnect } from '../components/sim45d/McpConnect';
 import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
 import { tbmLocate } from '../lib/tbm/locate';
+import { planLines } from '../lib/tbm/daily';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
   ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
   deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
   photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
-  type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations,
+  type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations, lastDailyPlan,
 } from '../lib/tbm/data';
 import { ContentTab, DeviceSign, phraseLines, RecordTab, RunTab, TranslateTab, type TbmCtl } from '../components/tbm/TbmTabs';
 import { Presenter } from '../components/tbm/Presenter';
@@ -348,6 +349,18 @@ export function Tbm() {
     } catch (e) { setMsg(`사진 지우기 실패: ${errMessage(e)}`); }
   };
 
+  // ---------- 메뉴 연계 ④: 전 공사일보의 「내일 작업 예정」 → 오늘 작업 초안 ----------
+  const [plan, setPlan] = useState<{ date: string; lines: string[] } | null>(null);
+  const planDate = cur?.work_date ?? '';
+  useEffect(() => {
+    if (!planDate) { setPlan(null); return; }
+    let live = true;
+    void lastDailyPlan(projectId, planDate).then((p) => {
+      if (live) setPlan(p ? { date: p.date, lines: planLines(p.tomorrow) } : null);
+    }).catch(() => { if (live) setPlan(null); });
+    return () => { live = false; };
+  }, [projectId, planDate]);
+
   // ---------- 작업 구역(BIM) ----------
   const pickArea = async () => {
     if (!cur) return;
@@ -380,7 +393,7 @@ export function Tbm() {
 
   const ctl: TbmCtl | null = cur ? {
     projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg,
-    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(),
+    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan,
   } : null;
   const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;
   const heat = heatLevel(cur?.weather.feels);

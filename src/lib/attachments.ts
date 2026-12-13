@@ -39,6 +39,38 @@ export async function listAttachments(
   return (data ?? []) as Attachment[];
 }
 
+/**
+ * 다른 메뉴의 파일(같은 docs 버킷)을 이 대상의 첨부로 복사한다 — 예: TBM 현장 사진 → 공사일보 첨부(메뉴 연계 ②).
+ * 원본을 지워도 첨부는 남도록 복사본을 만든다.
+ */
+export async function copyToAttachment(
+  projectId: string,
+  targetType: AttachTarget,
+  targetId: string,
+  fromPath: string,
+  name: string,
+): Promise<Attachment> {
+  const id = crypto.randomUUID();
+  const ext = extensionOf(name) || extensionOf(fromPath);
+  const path = ext ? `${projectId}/attach/${id}.${ext}` : `${projectId}/attach/${id}`;
+  const { error: cpErr } = await supabase.storage.from(BUCKET).copy(fromPath, path);
+  if (cpErr) throw cpErr;
+  const { data: userData } = await supabase.auth.getUser();
+  const { data, error } = await supabase
+    .from('attachments')
+    .insert({
+      id, project_id: projectId, target_type: targetType, target_id: targetId, name, storage_path: path,
+      mime_type: /\.png$/i.test(path) ? 'image/png' : 'image/jpeg', size_bytes: null, created_by: userData.user?.id ?? null,
+    })
+    .select(COLS)
+    .single();
+  if (error) {
+    await supabase.storage.from(BUCKET).remove([path]);
+    throw error;
+  }
+  return data as Attachment;
+}
+
 export async function uploadAttachment(
   projectId: string,
   targetType: AttachTarget,
