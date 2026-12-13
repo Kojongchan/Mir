@@ -775,7 +775,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const bimLocating = !!bimPick?.locate;
   useEffect(() => { if (bimPicking) setPropsOpen(false); }, [bimPicking]);
   // 글에서 위치를 찾을 때는 모델 트리도 접어 그 구간을 넓게 본다(트리는 「모델 트리」로 다시 연다).
-  useEffect(() => { if (bimLocating) setTreeOpen(false); }, [bimLocating]);
+  // 이슈 핀(번호 붙은 빨간 핀)도 끈다 — 위험 번호(①②)와 헷갈리지 않게(「이슈 핀」으로 다시 켠다).
+  useEffect(() => { if (bimLocating) { setTreeOpen(false); setPinsOn(false); } }, [bimLocating]);
   // 단면 상자(장면 좌표)를 켜고 단면 버튼도 켠 상태로 · 지형 켜고 끄기 — 위치 찾기·「3D에서 보기」가 쓴다.
   const showClip = useCallback((box: Box3) => {
     viewerRef.current?.sectionBox(box);
