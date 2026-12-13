@@ -7,7 +7,8 @@ import { listIssueCategories, type IssueCategory } from '../lib/issueCategories'
 import { addIssueViewpoint } from '../lib/issueViewpoints';
 import { MirIssueForm, MirIssuePins, MirIssuePopup, isMirView, type MirViewState } from '../components/model/MirIssueLayer';
 import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashPanel';
-import { TbmAreaBar, type TbmAreaPick } from '../components/model/TbmAreaBar';
+import { BimPickBar } from '../components/model/BimPickBar';
+import type { BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
 import { AccFilePicker, type PickedAccFile } from '../components/AccFilePicker';
@@ -137,9 +138,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 간섭 결과 보기: A 초록·B 빨강, ghost = 나머지 반투명(아니면 그대로 표시).
   const [clashView, setClashView] = useState<{ a: number; b: number; mode: ClashViewMode } | null>(null);
   const linkedView = project ? (location.state as { applyApsState?: unknown } | null)?.applyApsState : undefined;
-  // 안전·TBM(시험): 작업 구역 지정(state.tbmArea — 위 막대) · 「3D에서 보기」의 작업 부재(state.tbmShow — 열리면 선택)
-  const tbmArea = project ? (location.state as { tbmArea?: TbmAreaPick } | null)?.tbmArea ?? null : null;
-  const tbmShowIds = project ? (location.state as { tbmShow?: { objects?: string[] } } | null)?.tbmShow?.objects ?? null : null;
+  // BIM 연계(D44): 다른 메뉴가 화면을 붙이려고 넘어옴(state.bimPick — 아래 막대) · 「3D에서 보기」의 부재(state.bimShow — 열리면 선택)
+  const bimPick = project ? (location.state as { bimPick?: BimPick } | null)?.bimPick ?? null : null;
+  const bimShowIds = project ? (location.state as { bimShow?: { objects?: string[] } } | null)?.bimShow?.objects ?? null : null;
   const linkedViewRef = useRef<MirViewState | null>(isMirView(linkedView) ? linkedView : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<TilesViewer | null>(null);
@@ -764,19 +765,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, tree, settled, wantedIds, index, loadBoxes]);
 
-  // TBM 작업 구역 지정 중에는 속성 창을 접어 화면을 넓힌다(모델 트리는 부재 고르기에 쓰므로 그대로)
-  const tbmPicking = !!tbmArea;
-  useEffect(() => { if (tbmPicking) setPropsOpen(false); }, [tbmPicking]);
-  // TBM 「3D에서 보기」: 저장된 작업 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤)
-  const tbmShown = useRef(false);
+  // BIM 화면 지정 중에는 속성 창을 접어 화면을 넓힌다(모델 트리는 부재 고르기에 쓰므로 그대로)
+  const bimPicking = !!bimPick;
+  useEffect(() => { if (bimPicking) setPropsOpen(false); }, [bimPicking]);
+  // 「3D에서 보기」: 저장된 부재(GlobalId)를 찾으면 한 번 선택(시점은 applyApsState 로 이미 맞춤)
+  const bimShown = useRef(false);
   useEffect(() => {
-    if (!project || !tree || !settled || !tbmShowIds?.length || tbmShown.current) return;
-    tbmShown.current = true;
-    void findExternalKept(tbmShowIds).then(found => {
+    if (!project || !tree || !settled || !bimShowIds?.length || bimShown.current) return;
+    bimShown.current = true;
+    void findExternalKept(bimShowIds).then(found => {
       const ids = [...found.values()];
-      if (ids.length) { setSelection(ids); setStatus(`TBM 작업 부재 ${ids.length}개를 선택했습니다.`); }
+      if (ids.length) { setSelection(ids); setStatus(`연결된 부재 ${ids.length}개를 선택했습니다.`); }
     }).catch(() => {});
-  }, [project, tree, settled, tbmShowIds, findExternalKept]);
+  }, [project, tree, settled, bimShowIds, findExternalKept]);
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const focusIssue = useCallback((issue: Issue) => {
@@ -1229,8 +1230,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </div>
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
           <canvas ref={canvasRef} className="threed-test__canvas" />
-          {tbmArea && (
-            <TbmAreaBar pick={tbmArea} projectId={projectId} getViewer={() => viewerRef.current} selection={selection}
+          {bimPick && (
+            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={selection}
               externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''} />
           )}
           {missing && (

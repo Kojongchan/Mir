@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { useProjectRole } from '../auth/useProjectRole';
 import { errMessage } from '../lib/errors';
 import { getProjectViewer } from '../lib/api';
+import { openBimView, startBimPick, takeBimPicked } from '../lib/bimView';
 import { openClaude } from '../lib/claudePopup';
 import { listToolLog, type ToolLogRow } from '../lib/aiActivity';
 import { McpConnect } from '../components/sim45d/McpConnect';
@@ -95,12 +96,16 @@ export function Tbm() {
   useEffect(() => {
     if (!openId) return;
     let alive = true;
-    void getTbm(openId).then((s) => {
+    void (async () => {
+      // 통합모델에서 고른 BIM 화면(D44 공용 넘겨받기)이 있으면 이 TBM 의 작업 구역으로 저장
+      const picked = takeBimPicked('tbm', openId);
+      if (picked) await saveTbmArea(openId, picked.view, picked.image).catch((e) => setMsg(`작업 구역 저장 실패: ${errMessage(e)}`));
+      const s = await getTbm(openId).catch(() => null);
       if (!alive) return;
-      if (s) { setCur(s); setDirty(false); setTab('content'); if (s.area_view) setMsg('작업 구역을 저장했습니다 — 진행 모드·근로자 화면·일지에 함께 나옵니다.'); }
+      if (s) { setCur(s); setDirty(false); setTab('content'); if (picked && s.area_view) setMsg('작업 구역을 저장했습니다 — 진행 모드·근로자 화면·일지에 함께 나옵니다.'); }
       void refresh();
       setParams((p) => { const n = new URLSearchParams(p); n.delete('open'); return n; }, { replace: true });
-    }).catch(() => {});
+    })();
     return () => { alive = false; };
   }, [openId, refresh, setParams]);
 
@@ -348,13 +353,13 @@ export function Tbm() {
     let s: TbmSession | null = cur;
     if (dirty) s = await onSave();
     if (!s) return;
-    navigate(`/project/${projectId}/model`, { state: { tbmArea: { tbmId: s.id, title: s.title } } });
+    startBimPick(navigate, projectId, { kind: 'tbm', id: s.id, title: `TBM 「${s.title}」`, purpose: '작업 구역', returnTo: `/project/${projectId}/tbm?open=${s.id}` });
   };
   const showArea = () => {
     const v = cur?.area_view;
     if (!v) return;
     if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 3D 화면으로 넘어갈까요?')) return;
-    navigate(`/project/${projectId}/model`, { state: { applyApsState: { engine: 'mir', position: v.position, target: v.target }, tbmShow: { objects: v.objects } } });
+    openBimView(navigate, projectId, v);
   };
   const clearArea = async () => {
     if (!cur || !window.confirm('작업 구역(3D 화면)을 지울까요?')) return;

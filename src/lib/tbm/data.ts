@@ -5,6 +5,7 @@ import { supabase } from '../supabase';
 import type { Phrase } from './phrases';
 import { LANG_BY_CODE, type LangCode } from './langs';
 import type { GlossaryRow, SitePhrase, TbmLine, TbmWeather, Translations } from './core';
+import type { BimView } from '../bimView';
 
 // 순수 계산(체감온도·은어·칸 우선순위·Claude 칸 규칙)은 서버와 같이 쓰도록 core.ts 에 — 여기서 그대로 다시 내보낸다.
 export * from './core';
@@ -34,11 +35,8 @@ export interface TbmSession {
   updated_at: string;
 }
 export interface TbmPhoto { path: string; name: string; at: string }
-/**
- * 작업 구역(BIM) — 통합모델(자체 엔진)의 화면 하나. 장비 운용이 개발되면 같은 화면에 장비 배치를 이어 붙인다.
- * objects 는 부재의 GlobalId(모델을 다시 만들어도 같은 부재를 찾는 열쇠).
- */
-export interface TbmAreaView { engine: 'mir'; position: [number, number, number]; target: [number, number, number]; objects: string[]; names: string[]; count: number; at: string }
+/** 작업 구역(BIM) — 통합모델 화면 하나(공용 BimView, D44). 장비 운용이 개발되면 같은 화면에 장비 배치를 이어 붙인다. */
+export type TbmAreaView = BimView;
 export type Health = 'good' | 'bad';
 export interface AckChecks { ppe?: boolean; understood?: boolean }
 export interface TbmAck {

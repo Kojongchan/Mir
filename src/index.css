@@ -9947,30 +9947,28 @@ textarea.input {
 .tbm-panel { min-width: 0; }
 .tbm-empty-line { margin: 4px 0 8px; font-size: 14px; color: var(--color-text-tertiary); }
 
-/* 작업 구역(BIM) 카드 — 내용 탭 오른쪽 맨 위 */
-.tbm-area { background: var(--color-bg-surface); border: 1px solid var(--color-border-default); border-radius: var(--radius-xl); padding: var(--space-4); }
-.tbm-area header { display: flex; align-items: center; gap: 8px; margin-bottom: var(--space-3); }
-.tbm-area header h3 { margin: 0; font-size: 15px; font-weight: 700; }
-.tbm-area header .muted { margin-left: auto; font-size: 12px; }
-.tbm-area__img { display: block; width: 100%; padding: 0; border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); overflow: hidden; background: #0b1220; cursor: zoom-in; }
-.tbm-area__img img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-.tbm-area__ph { display: grid; place-items: center; aspect-ratio: 16 / 9; color: #64748b; }
-.tbm-area__names { margin: 8px 0 0; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
-.tbm-area__btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }
-.tbm-area__empty p { margin: 0 0 var(--space-3); font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; }
-.tbm-area__empty.muted { margin: 0; font-size: 13px; }
-
-/* 통합모델 화면 위 「TBM 작업 구역 지정」 막대(TBM 에서 들어왔을 때만) */
-.tbm3d-bar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30; width: min(820px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+/* BIM 연계 공용(D44): 메뉴에 붙은 BIM 화면 카드 · 통합모델 위 「이 화면을 ○○로」 막대 */
+.bim-card { background: var(--color-bg-surface); border: 1px solid var(--color-border-default); border-radius: var(--radius-xl); padding: var(--space-4); }
+.bim-card header { display: flex; align-items: center; gap: 8px; margin-bottom: var(--space-3); }
+.bim-card header h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.bim-card header .muted { margin-left: auto; font-size: 12px; }
+.bim-card__img { display: block; width: 100%; padding: 0; border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); overflow: hidden; background: #0b1220; cursor: zoom-in; }
+.bim-card__img img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.bim-card__ph { display: block; aspect-ratio: 16 / 9; background: linear-gradient(135deg, #0f172a, #1e293b); }
+.bim-card__names { margin: 8px 0 0; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
+.bim-card__btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }
+.bim-card__btns .btn:not(.btn--primary):not(.btn--ghost) { background: var(--color-bg-surface); border-color: var(--color-border-default); }
+.bim-card__empty p { margin: 0 0 var(--space-3); font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; }
+.bim-card__empty.muted { margin: 0; font-size: 13px; }
+.bim-pick { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30; width: min(820px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: var(--radius-xl); background: color-mix(in srgb, var(--color-bg-elevated) 94%, transparent); border: 1px solid color-mix(in srgb, var(--color-brand-primary) 40%, var(--color-border-default)); box-shadow: var(--shadow-lg); backdrop-filter: blur(6px); }
-.tbm3d-bar__text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-.tbm3d-bar__text b { font-size: 14px; color: var(--color-text-primary); }
-.tbm3d-bar__text span { color: var(--color-text-secondary); line-height: 1.45; }
-.tbm3d-bar__err { color: var(--color-error) !important; font-weight: 600; }
-.tbm3d-bar__count { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
-.tbm3d-bar__count b { color: var(--color-brand-primary); font-size: 15px; }
-.tbm3d-bar .btn { display: inline-flex; align-items: center; }
-.tbm3d-bar .btn:not(.btn--primary) { background: var(--color-bg-surface); border-color: var(--color-border-default); }
+.bim-pick__text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.bim-pick__text b { font-size: 14px; color: var(--color-text-primary); }
+.bim-pick__text span { color: var(--color-text-secondary); line-height: 1.45; }
+.bim-pick__err { color: var(--color-error) !important; font-weight: 600; }
+.bim-pick__count { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+.bim-pick__count b { color: var(--color-brand-primary); font-size: 15px; }
+.bim-pick .btn:not(.btn--primary) { background: var(--color-bg-surface); border-color: var(--color-border-default); }
 
 /* ① 내용 */
 .tbm-content { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); align-items: start; }

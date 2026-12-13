@@ -10,6 +10,7 @@ import type { ToolLogRow } from '../../lib/aiActivity';
 import { TOOL_LABEL } from '../../lib/aiActivity';
 import { errMessage } from '../../lib/errors';
 import { AckForm, type AckValue } from './AckForm';
+import { BimViewCard } from '../model/BimViewCard';
 import { TbmIcon, catIcon, type TbmIconName } from './TbmIcon';
 import { WorkerView, type WorkerLang } from './WorkerView';
 
@@ -148,27 +149,9 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
       </div>
 
       <aside className="tbm-content__side">
-        <section className="tbm-area">
-          <header><TbmIcon name="cat-bridge" size={18} /><h3>작업 구역 (BIM)</h3>{cur.area_view && <span className="muted">부재 {cur.area_view.count}개</span>}</header>
-          {cur.area_view ? (
-            <>
-              <button type="button" className="tbm-area__img" onClick={ctl.onShowArea} title="통합모델에서 이 시점으로 열기">
-                {ctl.areaImage ? <img src={ctl.areaImage} alt="작업 구역 3D 화면" /> : <span className="tbm-area__ph"><TbmIcon name="cat-bridge" size={28} /></span>}
-              </button>
-              {cur.area_view.names.length > 0 && <p className="tbm-area__names">{cur.area_view.names.slice(0, 4).join(' · ')}{cur.area_view.count > 4 ? ` 외 ${cur.area_view.count - Math.min(4, cur.area_view.names.length)}개` : ''}</p>}
-              <div className="tbm-area__btns">
-                <button type="button" className="btn btn--sm" onClick={ctl.onShowArea}><TbmIcon name="monitor" size={15} />3D에서 보기</button>
-                {canEdit && <button type="button" className="btn btn--sm" onClick={ctl.onPickArea}><TbmIcon name="refresh" size={15} />다시 지정</button>}
-                {canEdit && <button type="button" className="btn btn--sm btn--ghost" onClick={ctl.onClearArea}>지우기</button>}
-              </div>
-            </>
-          ) : ctl.bimReady ? (
-            <div className="tbm-area__empty">
-              <p>통합모델에서 오늘 작업할 곳의 시점과 부재를 고르면 <b>진행 모드·근로자 휴대폰·일지</b>에 그 화면이 함께 나옵니다. 장비 운용이 개발되면 같은 화면에 장비 배치도 겹쳐 보입니다.</p>
-              {canEdit && <button type="button" className="btn btn--sm btn--primary" onClick={ctl.onPickArea}><TbmIcon name="cat-bridge" size={15} />3D 모델에서 지정</button>}
-            </div>
-          ) : <p className="tbm-area__empty muted">이 현장의 통합모델은 Autodesk 뷰어라 작업 구역 지정은 자체 엔진 현장부터 됩니다.</p>}
-        </section>
+        <BimViewCard title="작업 구역 (BIM)" purpose="작업 구역" view={cur.area_view} image={ctl.areaImage} canEdit={canEdit} ready={ctl.bimReady}
+          icon={<TbmIcon name="cat-bridge" size={18} />} onPick={ctl.onPickArea} onShow={ctl.onShowArea} onClear={ctl.onClearArea}
+          hint={<>통합모델에서 오늘 작업할 곳의 시점과 부재를 고르면 <b>진행 모드·근로자 휴대폰·일지</b>에 그 화면이 함께 나옵니다. 장비 운용이 개발되면 같은 화면에 장비 배치도 겹쳐 보입니다.</>} />
 
         <section className={`tbm-weather tbm-weather--${heat.level}`}>
           <header><TbmIcon name="thermo" size={18} /><h3>날씨·폭염</h3><span className="tbm-weather__src">{cur.weather.source === 'api' ? '기상청' : '직접 입력'}</span></header>

@@ -35,5 +35,6 @@ npm run typecheck  # 타입체크 (= 린트 역할, 커밋 전 통과 필수)
 - DB 스키마 변경은 새 마이그레이션 파일로 추가 (기존 파일 수정 X).
 - 커밋·PR 본문에 모델 식별자/내부 정보 넣지 않기.
 - 작업 범위를 벗어나는 대규모 리팩터링은 먼저 사용자에게 확인.
+- **모든 기능은 BIM 과 연계(D44)** — 최소한 통합모델 화면(뷰) 하나라도. 공용 부품 `src/lib/bimView.ts`·`BimPickBar`·`BimViewCard` 를 쓰고, 기획 단계에 「BIM 연계」를 적는다(`docs/상세기획안_2026-12.md` 0-5).
 - 배포 화면 자동 점검 `scripts/smoke-check.mjs`(Vercel 배포마다 `.github/workflows/smoke.yml`): 화면·버튼 이름·흐름을 바꾸면 점검도 같이 고친다.
   로컬 실행: `SMOKE_BASE=<주소> MIR_TEST_USERNAME=… MIR_TEST_PASSWORD=… node scripts/smoke-check.mjs`(playwright 필요).
