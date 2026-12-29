@@ -289,6 +289,34 @@ await check('숨기기 → 다시 보이기: 되돌리기 줄 닫힘', async () 
   return '숨김 → 줄 표시, 다시 켬 → 닫힘';
 });
 
+// 가장 큰 구조물(TEST 는 부재 11만여 개) 한 줄로 숨기기·보이기·고르기 — 화면이 멈추지 않아야 하고, 선택 줄이 오른쪽 창의 탭을 가리지 않아야 한다.
+await check('구조물 통째로: 숨기기·보이기·고르기', async () => {
+  if (!(await page.locator('.model-tree__mode').count())) return { skip: '구조물 순이 꺼진 현장' };
+  if (await page.locator('.model-tree__note').count()) return { skip: '구조물 속성이 없는 모델' };
+  const counts = await page.locator('.model-tree__row').evaluateAll(l => l.map(r => Number((r.querySelector('.model-tree__count')?.textContent ?? '0').replace(/,/g, ''))));
+  const n = Math.max(...counts), row = page.locator('.model-tree__row').nth(counts.indexOf(n)), box = row.locator('input[type=checkbox]');
+  const name = (await row.locator('.model-tree__name').evaluate(e => e.firstChild?.textContent ?? '')).trim();
+  /** 누른 뒤 화면이 다시 그려질 때까지(ms). */
+  const timed = async (act) => { const t = Date.now(); await act(); await page.evaluate(() => new Promise(r => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(r)))); return Date.now() - t; };
+  const hide = await timed(() => box.uncheck());
+  expect((await toolbar('선택과 보이기').count()) === 1, '숨긴 뒤 「선택과 보이기」 줄이 없음');
+  const show = await timed(() => box.check());
+  await toolbar('선택과 보이기').waitFor({ state: 'detached', timeout: 10000 });
+  const pick = await timed(() => row.locator('.model-tree__name').click());
+  await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
+  const bar = await toolbar('선택과 보이기').boundingBox();
+  for (const label of ['오른쪽 창', '트리 순서']) {
+    const tab = await page.locator(`[role="group"][aria-label="${label}"]`).first().boundingBox().catch(() => null);
+    if (!tab) continue;
+    const over = bar.x < tab.x + tab.width && tab.x < bar.x + bar.width && bar.y < tab.y + tab.height && tab.y < bar.y + bar.height;
+    expect(!over, `선택 줄이 「${label}」 탭을 가림`);
+  }
+  const title = (await page.locator('.member-card__head strong').first().innerText({ timeout: 30000 }).catch(() => '')).trim();
+  expect(!title || title.includes(name), `카드 제목(${title})이 고른 구조물(${name})이 아님`);
+  await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
+  return `${name} ${n.toLocaleString()}개 — 숨기기 ${hide}ms · 보이기 ${show}ms · 고르기 ${pick}ms`;
+});
+
 await check('측정: 종류·스냅·방향, 끝내기', async () => {
   await barButton('측정').click();
   const bar = toolbar('측정');
