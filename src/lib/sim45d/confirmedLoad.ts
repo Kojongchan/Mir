@@ -1,8 +1,9 @@
 /** 확정 공정표 읽기(데이터층): 채택한 개략 IPS 는 다시 계산하고, 올린 공정표(XER·엑셀)는 자료관리에서 받아 읽는다. 같은 것은 한 번만. */
 import { accFileBlobUrl } from '../aps';
-import type { P6Schedule } from '../p6/schedule';
+import type { P6Activity, P6Schedule } from '../p6/schedule';
 import { readScheduleFile, type ReadFile } from '../p6/sheetFile';
 import { adoptedSchedule, confirmedSource } from './confirmed';
+import { p6Cost } from './p6Cost';
 import { splitActivities, splitQuantities, type SplitResult } from './qtySplit';
 import type { SetupData, SetupFile } from './setup';
 
@@ -55,7 +56,14 @@ export function activitySplit(data: SetupData, name: string, schedule: P6Schedul
   try { return splitQuantities(data.qtySplit, name, splitActivities(schedule, data.links?.[0]?.wbsRoot), data.site); } catch { return null; }
 }
 
-/** 작업 → 공사비(9단계 수량분개, 계약 기준). 수량분개가 없으면 빈 표. */
-export function activityCost(data: SetupData, name: string, schedule: P6Schedule): ReadonlyMap<string, number> {
-  return activitySplit(data, name, schedule)?.byCode ?? new Map();
+/** 공사비가 어디서 왔나: split = 9단계 수량분개(내역서), p6 = 공정표에 적힌 계약금액. null = 없음(공정률은 작업 기간으로). */
+export type CostBasis = 'split' | 'p6' | null;
+export interface ActivityCost { cost: ReadonlyMap<string, number>; basis: CostBasis; unpriced: P6Activity[] }
+/** 작업 → 공사비. 수량분개가 있으면 그것, 없으면 공정표의 계약금액. */
+export function activityCostOf(data: SetupData, name: string, schedule: P6Schedule): ActivityCost {
+  const split = activitySplit(data, name, schedule)?.byCode;
+  if (split?.size) return { cost: split, basis: 'split', unpriced: [] };
+  const p6 = p6Cost(schedule);
+  return p6 ? { cost: p6.byCode, basis: 'p6', unpriced: p6.unpriced } : { cost: new Map(), basis: null, unpriced: [] };
 }
+export const activityCost = (data: SetupData, name: string, schedule: P6Schedule): ReadonlyMap<string, number> => activityCostOf(data, name, schedule).cost;

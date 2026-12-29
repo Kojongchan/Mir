@@ -50,7 +50,7 @@ test('열의 뜻: 계획·실적을 가르고, 쓰면 안 되는 열은 비워 �
   const g = S.guessRole;
   assert.equal(g('계획 시작'), 'start'); assert.equal(g('실적 완료'), 'actualFinish'); assert.equal(g('act_start_date'), 'actualStart'); assert.equal(g('착공일'), 'start');
   assert.equal(g('공기(일)'), 'duration'); assert.equal(g('실적 공정률(%)'), 'pct'); assert.equal(g('선행 작업'), 'pred');
-  for (const x of ['계획 공정률', '잔여기간', '총여유', '당초 시작', '비고', '자원 이름', '완료여부', '착공후 누계', '준공 금액', '2026년', '1']) assert.equal(g(x), null, x);
+  for (const x of ['계획 공정률', '잔여기간', '총여유', '당초 시작', '비고', '자원 이름', '완료여부', '착공후 누계', '준공 금액', '단가', '2026년', '1']) assert.equal(g(x), null, x);
 });
 
 test('P6 엑셀 내보내기: TASK·TASKPRED 시트, 둘째 줄 제목은 건너뛰고 관계·실적을 읽는다', async () => {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { deleteMonthlyRecord, saveMonthlyRecord, type MonthlyRecord } from '../../lib/dashboard';
 import { errMessage } from '../../lib/errors';
 import { currentLine, monthLines, unmeasuredText, type MonthLine, type ProgressGap, type SiteProgress } from '../../lib/sim45d/siteProgress';
+import { unpricedText } from '../../lib/sim45d/p6Cost';
 import type { SiteProgressLoad } from '../../lib/sim45d/siteProgressData';
 import { TrendChart } from '../TrendChart';
 import { won } from '../sim45d/ProgressChart';
@@ -20,7 +21,11 @@ const md = (iso: string) => (iso ? iso.slice(2).replace(/-/g, '.') : '—');
 /** 이 공정률이 무엇을 잰 것인지 한 줄 — 어느 구조물·무엇으로 쟀는지 늘 밝힌다(D46). */
 export function basisText(p: SiteProgress): string {
   const names = p.targets.length === 1 ? p.targets[0].name : `구조물 ${p.targets.length}개`;
-  return `${names} · ${p.weighted ? `공사비 ${won(p.total)}원 기준` : '작업 기간 기준(공사비 배분 전)'}`;
+  const from = new Set(p.targets.map((t) => t.basis));
+  if (p.weighted) return `${names} · ${from.size === 1 && from.has('p6') ? 'P6 계약금액' : '공사비'} ${won(p.total)}원 기준${from.size > 1 && from.has('p6') ? '(수량분개 · P6 계약금액)' : ''}`;
+  // 공사비가 있는 구조물과 없는 구조물은 더할 수 없어 모두 기간으로 잰다 — 무엇이 없는지 밝힌다.
+  const without = p.targets.filter((t) => !t.basis);
+  return `${names} · 작업 기간 기준(${without.length && without.length < p.targets.length ? `「${without[0].name}」${without.length > 1 ? ` 외 ${without.length - 1}곳` : ''}에 공사비가 없음` : '공사비 배분 전'})`;
 }
 
 /**
@@ -72,6 +77,7 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
           <div className={diff === null ? '' : diff < 0 ? 'is-behind' : 'is-ahead'}><span>차이</span><b className="tabular">{diff === null ? '—' : <>{diffText(diff)}<small>%p</small></>}</b></div>
           <p className="muted">
             오늘까지 값입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
+            {p.unpriced.length > 0 && ` 계약금액이 적히지 않은 작업 ${p.unpriced.length.toLocaleString()}개(${unpricedText(p.unpriced)})는 공정률에 잡히지 않습니다.`}
             {now?.editId && ' 이번 달은 손으로 고친 값입니다.'}
           </p>
         </div>

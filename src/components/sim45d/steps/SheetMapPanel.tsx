@@ -10,7 +10,7 @@ import type { SetupData, SetupFile } from '../../../lib/sim45d/setup';
  * 엑셀 공정표 열 맞춤 — 어느 열이 작업명·시작·완료인지 짐작한 것을 보여 주고 사람이 고친다. 오른쪽에 지금 맞춤으로 읽은 작업이 바로 나온다.
  * 저장하지 않으면 짐작한 대로 읽는다(표가 단순하면 손댈 것이 없다).
  */
-const MAIN: readonly SheetRole[] = ['name', 'start', 'finish', 'duration', 'actualStart', 'actualFinish', 'pct', 'code', 'pred'];
+const MAIN: readonly SheetRole[] = ['name', 'start', 'finish', 'duration', 'actualStart', 'actualFinish', 'pct', 'amount', 'code', 'pred'];
 
 export function SheetMapPanel({ file, data, canEdit, onSave }: { file: SetupFile; data: SetupData; canEdit: boolean; onSave: (map: SheetMap) => void }) {
   const [grids, setGrids] = useState<SheetGrid[] | null>(null);

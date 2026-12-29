@@ -14,6 +14,9 @@ export interface ProgressTarget {
   source: string;
   schedule: P6Schedule;
   cost: ReadonlyMap<string, number>;
+  /** 공사비가 어디서 왔나(confirmedLoad.ts CostBasis)와 금액이 적히지 않아 무게가 0 인 작업. */
+  basis?: 'split' | 'p6' | null;
+  unpriced?: readonly P6Activity[];
 }
 export interface ProgressMonth {
   ym: string;
@@ -39,7 +42,9 @@ export interface SiteProgress {
   /** 잰 공사비 합(원) — weighted 일 때. */
   total: number;
   months: ProgressMonth[];
-  targets: (ProgressRow & { id: string; source: string; groups: ProgressRow[] })[];
+  targets: (ProgressRow & { id: string; source: string; basis: 'split' | 'p6' | null; groups: ProgressRow[] })[];
+  /** 공사비로 재는데 금액이 없어 공정률에 안 잡히는 작업(P6 계약금액 기준일 때). */
+  unpriced: P6Activity[];
   /** 계획상 끝났는데 실적 기록이 없는 작업(무거운 것 먼저). */
   missing: ProgressGap[];
   /** 시작했고 계획 끝이 지났는데 안 끝난 작업. */
@@ -96,12 +101,12 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
       if (pf && pf < today) overdue.push(gap());
       if (isUnmeasured(a, now) && w > 0) unmeasured.push(gap());
     }
-    return { id: t.id, name: t.name, source: t.source, total: Math.round(p.total), planned: pct1(p.planned), actual: p.actual === null ? null : pct1(p.actual),
+    return { id: t.id, name: t.name, source: t.source, basis: t.basis ?? null, total: Math.round(p.total), planned: pct1(p.planned), actual: p.actual === null ? null : pct1(p.actual),
       groups: [...groups].map(([name, g]): ProgressRow => ({ name, total: Math.round(g.total), planned: pct1(g.plan / g.total), actual: tKnown ? pct1(g.act / g.total) : null })) };
   });
   const heavy = (a: ProgressGap, b: ProgressGap) => b.weight - a.weight || a.plannedFinish.localeCompare(b.plannedFinish);
   const p = at(now);
-  return { weighted, known, planned: pct1(p.plan), actual: known ? pct1(p.act) : null, total: Math.round(p.total), months, targets: rows,
+  return { weighted, known, unpriced: weighted ? targets.flatMap((t) => t.unpriced ?? []) : [], planned: pct1(p.plan), actual: known ? pct1(p.act) : null, total: Math.round(p.total), months, targets: rows,
     missing: missing.sort(heavy), overdue: overdue.sort(heavy), unmeasured: unmeasured.sort(heavy), unmeasuredPct: p.total ? pct1(unmeasured.reduce((n, g) => n + g.weight, 0) / p.total) : 0 };
 }
 

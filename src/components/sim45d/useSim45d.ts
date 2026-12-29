@@ -6,6 +6,7 @@ import type { BoqLine, QtyRow } from '../../lib/sim45d/types';
 import { applyActuals, type ModelActuals } from '../../lib/sim45d/modelActuals';
 import type { LinkSet, SetupFile } from '../../lib/sim45d/setup';
 import type { ResolvedLinks } from '../../lib/sim45d/viewerLinks';
+import { p6Cost } from '../../lib/sim45d/p6Cost';
 import type { SplitResult } from '../../lib/sim45d/qtySplit';
 
 /**
@@ -59,8 +60,9 @@ export interface Sim45d {
   /** 메뉴 연계 ③: 공사일보 공정 실적으로 실적을 넣은 작업(시작·완료)과 가장 늦은 일보 날짜. */
   dailyInfo: { acts: number; done: number; latest: string | null } | null;
   setDailyInfo: (v: { acts: number; done: number; latest: string | null } | null) => void;
-  /** 작업 → 공사비(계약 기준) — 수량분개(lib/sim45d/qtySplit.ts)가 채운다. */
+  /** 작업 → 공사비(계약 기준) — 수량분개(lib/sim45d/qtySplit.ts), 없으면 공정표의 계약금액(p6Cost.ts). */
   cost: ReadonlyMap<string, number>;
+  costBasis: 'split' | 'p6' | null;
   boq: BoqLine[];
   qty: QtyRow[];
   split: SplitResult | null;
@@ -99,7 +101,6 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   // 공사비·5D 내역은 수량분개(단계 시트가 계산해 넣음), 물량 대사는 모델 수량과 비교한 것.
   const [split, setSplit] = useState<SplitResult | null>(null);
   const [qty, setQty] = useState<QtyRow[]>([]);
-  const cost = useMemo<ReadonlyMap<string, number>>(() => split?.byCode ?? new Map(), [split]);
   const boq = useMemo<BoqLine[]>(() => (split?.lines ?? []).filter(l => l.status !== 'not-target').map(l => ({
     id: l.id, path: l.row?.path?.length ? l.row.path : ['(집계표에 없는 항목)'], name: l.name, spec: l.spec, unit: l.unit,
     qty: l.targetQty, unitPrice: l.unitPrice, amount: l.targetAmount, boqQty: l.qty, basis: l.basis,
@@ -115,6 +116,10 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     try { return applyActuals(readSchedule(doc), modelActuals); } catch { return null; }
   }, [doc, modelActuals]);
   const schedule = withActuals?.schedule ?? null;
+  // 작업별 공사비: 수량분개가 있으면 그것, 없으면 공정표에 적힌 계약금액(공정현황의 activityCostOf 와 같은 순서).
+  const fromP6 = useMemo(() => (schedule && !split?.byCode.size ? p6Cost(schedule) : null), [schedule, split]);
+  const cost = useMemo<ReadonlyMap<string, number>>(() => (split?.byCode.size ? split.byCode : fromP6?.byCode ?? new Map()), [split, fromP6]);
+  const costBasis = split?.byCode.size ? 'split' as const : fromP6 ? 'p6' as const : null;
   const actualsInfo = useMemo(() => (withActuals && modelActuals && withActuals.filled
     ? { filled: withActuals.filled, dated: modelActuals.dated, linked: modelActuals.linked } : null), [withActuals, modelActuals]);
   const acts = useMemo(() => (schedule ? timedActivities(schedule) : []), [schedule]);
@@ -216,7 +221,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
     target, setTarget,
     actualsInfo, setModelActuals, dailyInfo, setDailyInfo,
-    cost, boq, qty, split, setSplit, setQty, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
+    cost, costBasis, boq, qty, split, setSplit, setQty, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
   };
 }
 

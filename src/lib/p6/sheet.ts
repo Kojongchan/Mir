@@ -13,7 +13,7 @@ export type Cell = string | number | null | undefined;
 export interface SheetGrid { name: string; rows: Cell[][]; /** 1904 날짜 체계(예전 맥 엑셀). */ date1904?: boolean }
 
 /** 열의 뜻. group(공종 열)은 여러 개라 SheetMap.groups 에 따로 둔다. */
-export type SheetRole = 'code' | 'rowId' | 'name' | 'start' | 'finish' | 'period' | 'duration' | 'actualStart' | 'actualFinish' | 'pct' | 'pred' | 'level' | 'wbs' | 'wbsName' | 'status';
+export type SheetRole = 'code' | 'rowId' | 'name' | 'start' | 'finish' | 'period' | 'duration' | 'actualStart' | 'actualFinish' | 'pct' | 'pred' | 'level' | 'wbs' | 'wbsName' | 'status' | 'amount';
 
 export const SHEET_ROLES: readonly { key: SheetRole; label: string; hint: string }[] = [
   { key: 'name', label: '작업명', hint: '꼭 필요' },
@@ -24,6 +24,7 @@ export const SHEET_ROLES: readonly { key: SheetRole; label: string; hint: string
   { key: 'actualStart', label: '실제 시작일', hint: '' },
   { key: 'actualFinish', label: '실제 완료일', hint: '' },
   { key: 'pct', label: '진도율(%)', hint: '기준일의 누계' },
+  { key: 'amount', label: '계약금액', hint: '있으면 공정률을 금액 비중으로 계산' },
   { key: 'code', label: '작업 번호(ID)', hint: '없으면 이름으로 만듦' },
   { key: 'pred', label: '선행 작업', hint: '「A1010FS+3일」 형식' },
   { key: 'rowId', label: '줄 번호', hint: '선행 작업이 줄 번호로 적힌 표(MS Project)' },
@@ -130,6 +131,7 @@ export function guessRole(label: string): Guess {
   if (/^(wbsname|wbs명|wbs이름)$/.test(t)) return 'wbsName';
   if (/^(statuscode|activitystatus)$/.test(t)) return 'status';
   if (/^(predecessors?|predecessordetails|predlist|선행|선행작업|선행공정|선행액티비티)$/.test(t)) return 'pred';
+  if (/^(계약금액|도급금액|도급액|공사금액|공사비|금액)(원|천원|백만원)?$/.test(t)) return 'amount';
   if (/후행|successor|잔여|remaining|여유|float|자원|resource|비고|remark|보할|여부|누계|금액|수량|단가|계획.*(률|율|%)|예정.*(률|율|%)/.test(t)) return null;
   if (/(진도|진척|공정|완료|달성|실적|시공)(률|율|%)|완료%|%완료|%?complete%?|completepct|percent|실적%|진도%/.test(t)) return 'pct';
   if (/당초|기준선|baseline|bl(start|finish)/.test(t)) return null;
@@ -256,6 +258,7 @@ interface Row {
   start: string | null; finish: string | null; days: number | null;
   actualStart: string | null; actualFinish: string | null; pct: number | null;
   pred: string; level: number | null; wbs: string; wbsName: string; groups: string[];
+  amount: number | null;
   /** 시작·완료가 같은 시각(엑셀 날짜 값에 시각까지 있을 때) — P6 의 마일스톤. */
   instant: boolean;
 }
@@ -339,6 +342,8 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
   const pcts = at.pct >= 0 ? body.map(r => cell(r ?? [], at.pct)).filter((v): v is number => typeof v === 'number') : [];
   const pctScale = pcts.length && Math.max(...pcts) <= 1 ? 100 : 1;
 
+  const won = /백만/.test(cols.amount ?? '') ? 1e6 : /천원/.test(cols.amount ?? '') ? 1e3 : 1;
+
   const fill: string[] = [];
   const rows: Row[] = [];
   body.forEach((r0, i) => {
@@ -363,6 +368,7 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
       actualStart: as?.date ?? (start && (start.actual || begun) ? start.date : null), actualFinish: af?.date ?? (finish && (finish.actual || done) ? finish.date : null),
       pct: pct === null ? null : Math.min(100, Math.max(0, Math.round(pct * 10) / 10)),
       pred: text(cell(r, at.pred)), level: at.level >= 0 && Number.isInteger(Number(text(r[at.level]) || NaN)) ? Number(text(r[at.level])) : null, wbs: text(cell(r, at.wbs)), wbsName: text(cell(r, at.wbsName)),
+      amount: ((v) => (Number.isFinite(v) && v > 0 ? v * won : null))(Number(text(cell(r, at.amount)).replace(/[,원₩\s]/g, '') || NaN)),
       instant: typeof s0 === 'number' && s0 === f0 && !Number.isInteger(s0),
       groups: gi.map((_, k) => fill[k] ?? '').filter(Boolean),
     });
@@ -459,7 +465,7 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
     }
     if (actualFinish && !actualStart) { actualStart = start < actualFinish ? start : actualFinish; assumedStart++; }
     return {
-      code: codes[i], name: r.name, wbs: '', durationDays: allDays ? r.days! : daysBetween(start, finish) + 1, ...(milestone ? { milestone } : {}),
+      code: codes[i], name: r.name, wbs: '', durationDays: allDays ? r.days! : daysBetween(start, finish) + 1, ...(milestone ? { milestone } : {}), ...(r.amount ? { udfs: { 계약금액: r.amount } } : {}),
       dates: { start, finish, ...(actualStart ? { actualStart } : {}), ...(actualFinish ? { actualFinish } : {}), ...(pct ? { pct } : {}) },
     };
   });

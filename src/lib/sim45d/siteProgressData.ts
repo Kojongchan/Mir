@@ -1,5 +1,5 @@
 /** 공정률 자동 계산 데이터층 — 현장의 확정 공정표·공사비·실적(모델 속성 + 공사일보)을 읽어 siteProgress(순수)에 넘긴다. */
-import { activityCost, confirmedLabel, confirmedSchedule } from './confirmedLoad';
+import { activityCostOf, confirmedLabel, confirmedSchedule } from './confirmedLoad';
 import { applyActuals, type ActualObject } from './modelActuals';
 import { ymd } from './modelDates';
 import { fetchModelObjects } from './modelObjects';
@@ -60,6 +60,6 @@ export async function loadTargets(projectId: string, until: string): Promise<{ t
 
 export async function loadSiteProgress(projectId: string, today: string): Promise<SiteProgressLoad> {
   const { targets, waiting, modelFailed } = await loadTargets(projectId, today);
-  const list = targets.map(({ record: r, base, schedule }): ProgressTarget => ({ id: r.id, name: r.name, source: confirmedLabel(r.data), schedule, cost: activityCost(r.data, r.name, base) }));
+  const list = targets.map(({ record: r, base, schedule }): ProgressTarget => ({ id: r.id, name: r.name, source: confirmedLabel(r.data), schedule, ...activityCostOf(r.data, r.name, base) }));
   return { progress: siteProgress(list, today), waiting, modelFailed };
 }

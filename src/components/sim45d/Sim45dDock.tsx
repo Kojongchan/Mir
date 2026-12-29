@@ -121,7 +121,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
           <span className="sim-dock__kpi tabular" title="기준일까지의 계획·실적 공정률(공정현황과 같은 계산) · 진행 중 작업 · 완료 작업">
             {rate && <>계획 공정률 <strong>{(rate.planned * 100).toFixed(1)}%</strong>{rate.actual !== null && <> · 실적 <strong>{(rate.actual * 100).toFixed(1)}%</strong></>}</>}
             <span className="muted"> · 진행 {progress.activeCount} · 완료 {progress.doneCount}</span>
-            {rate && sim.cost.size > 0 && <span className="muted"> · {rate.actual === null ? '계획' : '실적'} 공사비 {won((rate.actual ?? rate.planned) * rate.total)} / {won(rate.total)}</span>}
+            {rate && sim.cost.size > 0 && <span className="muted" title={sim.costBasis === 'p6' ? '수량분개가 없어 공정표(P6)에 적힌 계약금액으로 쟀습니다' : undefined}> · {rate.actual === null ? '계획' : '실적'} {sim.costBasis === 'p6' ? 'P6 계약금액' : '공사비'} {won((rate.actual ?? rate.planned) * rate.total)} / {won(rate.total)}</span>}
           </span>
         )}
         <button type="button" className="btn btn--sm btn--ghost ic-only" onClick={() => { setMaximized(m => !m); setCollapsed(false); }}
@@ -145,7 +145,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
               selected={sim.selected} onSelect={onSelectActivity ?? sim.selectActivity} linkCount={linkCount} cost={sim.cost} />
           ) : tab === 'chart' ? (
             <div className="sim-chart-wrap">
-              {onBilling && sim.cost.size > 0 && (
+              {onBilling && sim.costBasis === 'split' && (
                 <div className="sim-chart-wrap__bar">
                   <span className="muted">{billingRounds ? '이 공정표의 실적과 공사비로 기성내역에서 회차별 기성과 제출 서류를 만듭니다.' : '공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.'}</span>
                   <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>{billingRounds ? '기성 회차 보기' : '기성·공정현황으로 보내기'}</button>
