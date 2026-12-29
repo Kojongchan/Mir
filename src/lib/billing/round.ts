@@ -140,6 +140,9 @@ const decimals = (v: number) => { const s = String(v), i = s.indexOf('.'); retur
 const roundTo = (v: number, d: number) => { const k = 10 ** d; return Math.round((v + Number.EPSILON) * k) / k; };
 /** 수량 자릿수: 1식처럼 쪼개기 어려운 단위는 4자리, 나머지는 2자리(내역이 더 잘게 적었으면 그대로). */
 export const qtyDigits = (unit: string, qty: number) => Math.max(/^(식|LS|L\.S)$/i.test(unit.trim()) ? 4 : 2, Math.min(4, decimals(qty)));
+/** 낱개로 세는 단위 — 0.48회·12.3본은 검측할 수 없으므로 다 된 개수만 올린다(나머지는 다 끝났을 때). */
+const COUNTED = /^(회|본|개|개소|대|조|포|매|장|기|set|ea)$/i;
+export const isCounted = (unit: string) => COUNTED.test(unit.trim());
 const sum = (list: readonly Amt[]): Amt => list.reduce((s, a) => ({ total: s.total + a.total, prev: s.prev + a.prev, phasePrev: s.phasePrev + a.phasePrev, cum: s.cum + a.cum }), { total: 0, prev: 0, phasePrev: 0, cum: 0 });
 
 export function buildRound(i: RoundInput): RoundResult {
@@ -177,7 +180,8 @@ export function buildRound(i: RoundInput): RoundResult {
       const moneyOf = (q: number) => (q >= qty ? amt : won(q * l.unitPrice));
       const placed = l.alloc.reduce((s, a) => s + a.qty, 0), linked = Math.min(1, placed / l.targetQty);
       const done = linked > 1 - 1e-6 && l.alloc.every((a) => (pct.get(a.code) ?? 0) >= 100);
-      const auto = done ? qty : Math.min(qty, roundTo(l.alloc.reduce((s, a) => s + (a.qty * (pct.get(a.code) ?? 0)) / 100, 0), d));
+      const part = roundTo(l.alloc.reduce((s, a) => s + (a.qty * (pct.get(a.code) ?? 0)) / 100, 0), d);
+      const auto = done ? qty : Math.min(qty, isCounted(l.unit) ? Math.floor(part + 1e-6) : part);
       // 기록이 전회보다 낮으면 전회 수량을 지킨다. 사람이 작업의 누계 %를 일부러 낮췄으면(감액) 그대로 내린다.
       const lowered = l.alloc.some((a) => { const e = i.edits.acts?.[`${target.id}|${a.code}`]; return e !== undefined && e.pct < (prevActs.get(`${target.id}|${a.code}`)?.pct ?? 0); });
       const pq = was?.cq ?? 0, held = !edit && !lowered && auto < pq;

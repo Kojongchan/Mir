@@ -42,6 +42,15 @@ test('기록된 진도율 → 수량 → 금액: 금액은 늘 수량 × 단가(
   assert.equal(r.direct.total, 100 * 1001 + 10_000_000);
 });
 
+test('낱개로 세는 단위는 다 된 개수만, 다 끝나면 전부', () => {
+  const t = (acts, unit) => { const x = target(acts); x.lines = [line('40', '말뚝재하시험', unit, 3, 1000, [['A', 1.5], ['B', 1.5]])]; return x; };
+  assert.equal(build({ targets: [t(NOV, '회')] }).lines[0].cq, 1);      // 1.5 + 0.495 → 1회
+  assert.equal(build({ targets: [t(NOV, 'EA')] }).lines[0].cq, 1);
+  assert.equal(build({ targets: [t(NOV, 'm')] }).lines[0].cq, 2);        // 1.995 → 2.00 m (소수 둘째 자리)
+  const all = ['A', 'B', 'G'].map(c => act(c, c, done('2026-11-02', '2026-11-20')));
+  assert.equal(build({ targets: [t(all, '회')] }).lines[0].cq, 3);
+});
+
 test('금회 = 누계 − 마감한 전회, 마감 뒤 일보를 고쳐도 전회는 그대로', () => {
   const one = build();
   const two = build({ targets: [target(DEC)], no: 2, basis: '2026-12-31', prev: one });
@@ -185,6 +194,8 @@ test('서류 한 벌: 약식은 꼭 필요한 것만, 정식은 목차까지 —
   // 명세서: 실적 있는 항목만 고르면 거더(0)는 빠진다.
   const cut = D.roundHtml(docInput(simple, { keys: ['detail'], movedOnly: true })), all = D.roundHtml(docInput(simple, { keys: ['detail'] }));
   assert.ok(!cut.includes('거더 거치') && all.includes('거더 거치'));
+  // 줄을 줄여도 소계·계는 집계표와 같은 전체 금액.
+  for (const h of [cut, all]) assert.ok(h.includes(simple.lines.reduce((s, l) => s + l.amt, 0).toLocaleString('ko-KR')));
 });
 
 test('기성률의 분모: 차수가 여럿이면 그 차수 계약금액, 하나면 도급액', () => {

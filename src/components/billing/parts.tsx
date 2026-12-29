@@ -95,7 +95,7 @@ export function LinesTab({ result, edits, canEdit, onEdit }: TabProps) {
         <Seg label="내역 보기" value={show} onPick={setShow} options={[['now', `이번 회차 ${count.now}`], ['loose', `공정과 안 이어짐 ${count.loose}`], ['all', `전체 ${result.lines.length}`]] as const} />
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="품명·규격 찾기" aria-label="내역 찾기" />
       </div>
-      <p className="muted bill-note">수량은 작업의 진도율을 내역 수량에 곱한 값이고, 금액은 수량 × 단가(원 미만 버림)입니다. 실제 정산 수량이 다르면 「이번까지」를 고치세요.</p>
+      <p className="muted bill-note">수량은 작업의 진도율을 내역 수량에 곱한 값이고, 금액은 수량 × 단가(원 미만 버림)입니다. 회·본·개처럼 낱개로 세는 단위는 다 된 개수만 올립니다. 실제 정산 수량이 다르면 「이번까지」를 고치세요.</p>
       <div className="cde-table-wrap bill-table">
         <table className="cde-table">
           <thead><tr><th>품명 · 규격</th><th>단위</th><th className="right">단가</th><th className="right">계약 수량</th><th className="right">전회</th><th className="right">이번까지</th><th className="right">금회 수량</th><th className="right">금회 금액</th><th /></tr></thead>

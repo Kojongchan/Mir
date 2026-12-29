@@ -89,22 +89,23 @@ const add = (a: Amt, b: Amt): Amt => ({ total: a.total + b.total, prev: a.prev +
 const sourceNames = (r: RoundResult, section: string) => { const names = r.sources.filter((s) => s.section === section).map((s) => s.name); return names.length ? ` <span>${esc(names.join(' · '))} 몫</span>` : ''; };
 
 function detail(i: DocInput): string {
-  const lines = mergeLines(i.result.lines).filter((l) => !i.movedOnly || l.cq || l.pq), out: string[] = [];
+  // 소계는 늘 전체 항목으로(집계표와 같은 금액), 줄만 실적 있는 것으로 줄인다.
+  const all = mergeLines(i.result.lines), out: string[] = [];
   let section = '', group = '';
-  const money = (l: (typeof lines)[number]) => {
+  const money = (l: (typeof all)[number]) => {
     const q: [number, number][] = [[l.qty, l.amt], [l.pq, l.pa], [l.cq - l.pq, l.ca - l.pa], [l.cq, l.ca], [l.qty - l.cq, l.amt - l.ca]];
     return q.map(([a, b]) => `<td class="r">${nq(Math.round(a * 1e4) / 1e4)}</td><td class="r">${n0(b)}</td>`).join('');
   };
-  for (const g of groupRows(lines)) {
+  for (const g of groupRows(all)) {
     if (g.section !== section) { section = g.section; out.push(`<tr class="head"><td colspan="14">${esc(section)}${sourceNames(i.result, section)}</td></tr>`); }
     group = g.group;
-    const own = lines.filter((l) => l.section === section && l.group === group);
+    const own = all.filter((l) => l.section === section && l.group === group && (!i.movedOnly || l.cq || l.pq));
     out.push(`<tr class="sum"><td colspan="4">${esc(group)}</td>${[g.total, g.prev, nowOf(g), g.cum, g.total - g.cum].map((v) => `<td></td><td class="r">${n0(v)}</td>`).join('')}</tr>`);
     for (const l of own) out.push(`<tr><td>${esc(l.name)}</td><td>${esc(l.spec)}</td><td class="c">${esc(l.unit)}</td><td class="r">${n0(l.price)}</td>${money(l)}</tr>`);
   }
-  const d = groupRows(lines).reduce((s, g) => add(s, g), { total: 0, prev: 0, phasePrev: 0, cum: 0 } as Amt);
+  const d = groupRows(all).reduce((s, g) => add(s, g), { total: 0, prev: 0, phasePrev: 0, cum: 0 } as Amt);
   out.push(`<tr class="total"><td colspan="4">계</td>${[d.total, d.prev, nowOf(d), d.cum, d.total - d.cum].map((v) => `<td></td><td class="r">${n0(v)}</td>`).join('')}</tr>`);
-  return `<p class="unit">${i.movedOnly ? '실적이 있는 항목만 실었습니다. ' : ''}(단위: 원)</p><table class="grid small"><thead><tr><th rowspan="2">공종명</th><th rowspan="2">규격</th><th rowspan="2">단위</th><th rowspan="2">단가</th>${['계약', '전회', '금회', '누계', '잔여'].map((h) => `<th colspan="2">${h}</th>`).join('')}</tr><tr>${'<th>수량</th><th>금액</th>'.repeat(5)}</tr></thead><tbody>${out.join('')}</tbody></table>`;
+  return `<p class="unit">${i.movedOnly ? '실적이 있는 항목만 실었고, 소계와 계는 전체 항목의 금액입니다. ' : ''}(단위: 원)</p><table class="grid small"><thead><tr><th rowspan="2">공종명</th><th rowspan="2">규격</th><th rowspan="2">단위</th><th rowspan="2">단가</th>${['계약', '전회', '금회', '누계', '잔여'].map((h) => `<th colspan="2">${h}</th>`).join('')}</tr><tr>${'<th>수량</th><th>금액</th>'.repeat(5)}</tr></thead><tbody>${out.join('')}</tbody></table>`;
 }
 
 function status(i: DocInput): string {
