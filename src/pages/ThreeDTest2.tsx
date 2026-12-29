@@ -1490,7 +1490,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               onIssueCreated={reloadIssues} onClose={() => { setClashOpen(false); setClashView(null); }} />
           )}
           {/* Top centre: what is selected / hidden and what to do with it, then the colour legend. */}
-          <div className="threed-test2__top">
+          <div className={`threed-test2__top${tree && treeOpen ? ' has-left' : ''}${tree && propsOpen ? ' has-right' : ''}`}>
             {measuring && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="측정">
                 <strong>측정</strong>

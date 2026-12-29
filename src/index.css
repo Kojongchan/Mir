@@ -7763,6 +7763,22 @@ textarea.input {
   z-index: 30;
   pointer-events: none;
 }
+/* 넓은 화면: 열린 창(모델 트리 300 · 오른쪽 340) 사이에 서서 창의 탭·닫기를 가리지 않게. 모자라면 두 줄로. */
+@media (min-width: 1400px) {
+  .threed-test2__top.has-left,
+  .threed-test2__top.has-right {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+  }
+  .threed-test2__top.has-left {
+    left: 316px;
+  }
+  .threed-test2__top.has-right {
+    right: 356px;
+  }
+}
 .threed-test2__selbar {
   display: flex;
   flex-wrap: wrap;
