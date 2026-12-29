@@ -180,8 +180,8 @@ export function buildRound(i: RoundInput): RoundResult {
       const moneyOf = (q: number) => (q >= qty ? amt : won(q * l.unitPrice));
       const placed = l.alloc.reduce((s, a) => s + a.qty, 0), linked = Math.min(1, placed / l.targetQty);
       const done = linked > 1 - 1e-6 && l.alloc.every((a) => (pct.get(a.code) ?? 0) >= 100);
-      const part = roundTo(l.alloc.reduce((s, a) => s + (a.qty * (pct.get(a.code) ?? 0)) / 100, 0), d);
-      const auto = done ? qty : Math.min(qty, isCounted(l.unit) ? Math.floor(part + 1e-6) : part);
+      const part = l.alloc.reduce((s, a) => s + (a.qty * (pct.get(a.code) ?? 0)) / 100, 0);
+      const auto = done ? qty : Math.min(qty, isCounted(l.unit) ? Math.floor(part + 1e-6) : roundTo(part, d));
       // 기록이 전회보다 낮으면 전회 수량을 지킨다. 사람이 작업의 누계 %를 일부러 낮췄으면(감액) 그대로 내린다.
       const lowered = l.alloc.some((a) => { const e = i.edits.acts?.[`${target.id}|${a.code}`]; return e !== undefined && e.pct < (prevActs.get(`${target.id}|${a.code}`)?.pct ?? 0); });
       const pq = was?.cq ?? 0, held = !edit && !lowered && auto < pq;
