@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { STATUS_LABEL, type IssueStatus } from '../../lib/issues';
-import { MEMBER_STATE_LABEL, planNote, type MemberAct, type MemberEvent } from '../../lib/memberCard';
+import { ACTUAL_SOURCE_LABEL, MEMBER_STATE_LABEL, planNote, type MemberAct, type MemberEvent } from '../../lib/memberCard';
 import type { ModelTree } from '../../viewer/ModelTree';
 import type { MemberInfo } from './useMemberCard';
 import { won } from '../sim45d/ProgressChart';
@@ -59,6 +59,7 @@ export function MemberCard({ info, tree, selection, projectId, modelNote, today,
                 <ul className="member-card__acts">
                   {(open.acts ? acts : acts.slice(0, FIRST)).map((a) => <ActRow key={a.key} a={a} today={today} projectId={projectId} />)}
                 </ul>
+                {info.modelSkipped && <p className="member-card__none">한 번에 많이 골라 모델 속성의 실적 날짜는 읽지 않았습니다.</p>}
                 {!open.acts && acts.length > FIRST && <button type="button" className="btn btn--sm" onClick={() => setAll({ ...open, acts: true })}>작업 {acts.length - FIRST}개 더 보기</button>}
               </>
             )}
@@ -111,7 +112,11 @@ function ActRow({ a, today, projectId }: { a: MemberAct; today: string; projectI
       </div>
       <dl className="member-card__dates">
         <dt>계획</dt><dd>{day(a.planStart)} ~ {day(a.planFinish)}{note && <span className={a.state === 'late' ? 'member-card__over' : 'muted'}> · {note}</span>}</dd>
-        <dt>실적</dt><dd>{a.actualStart ? `${day(a.actualStart)} ~ ${a.actualFinish ? day(a.actualFinish) : '진행 중'}` : <span className="muted">기록 없음</span>}</dd>
+        <dt>실적</dt>
+        <dd>
+          {!a.sources.length && <span className="muted">기록 없음</span>}
+          {a.sources.map((s) => <div key={s.from}>{day(s.start)} ~ {s.finish ? day(s.finish) : '진행 중'}<span className="muted"> · {ACTUAL_SOURCE_LABEL[s.from]}</span></div>)}
+        </dd>
         {a.cost !== null && a.cost > 0 && (
           <><dt>공사비</dt><dd>{won(a.cost)}원 <span className="muted">작업 전체{a.members > 1 && ` · 부재 ${a.members.toLocaleString()}개`}</span></dd></>
         )}

@@ -102,15 +102,19 @@ export function dailyToActuals(map: ReadonlyMap<string, { start: string; finish:
   return byCode.size ? { byCode, dated: byCode.size, linked: byCode.size, latest } : null;
 }
 
-/** 모델 실적 + 일보 실적: 시작은 더 이른 날, 완료는 둘 중 있는 것(둘 다면 더 늦은 날 — 다 끝난 날). */
+/** 한 작업의 두 실적: 시작은 더 이른 날, 완료는 둘 중 있는 것(둘 다면 더 늦은 날 — 다 끝난 날). 4D 와 부재 카드가 같이 쓴다. */
+export function mergeActual<T extends { start: string; finish: string | null }>(x: T, y: T): { start: string; finish: string | null } {
+  return { start: x.start < y.start ? x.start : y.start, finish: x.finish && y.finish ? (x.finish > y.finish ? x.finish : y.finish) : x.finish ?? y.finish };
+}
+
+/** 모델 실적 + 일보 실적(작업마다 mergeActual). */
 export function mergeActuals(a: ModelActuals | null, b: ModelActuals | null): ModelActuals | null {
   if (!a) return b; if (!b) return a;
   const byCode = new Map<string, ActivityActual>(a.byCode);
   for (const [code, x] of b.byCode) {
     const y = byCode.get(code);
     if (!y) { byCode.set(code, x); continue; }
-    const finish = x.finish && y.finish ? (x.finish > y.finish ? x.finish : y.finish) : x.finish ?? y.finish;
-    byCode.set(code, { start: x.start < y.start ? x.start : y.start, finish, objects: y.objects + x.objects, done: y.done + x.done });
+    byCode.set(code, { ...mergeActual(x, y), objects: y.objects + x.objects, done: y.done + x.done });
   }
   const latest = [a.latest, b.latest].filter(Boolean).sort().at(-1) ?? null;
   return { byCode, dated: a.dated + b.dated, linked: a.linked + b.linked, latest };

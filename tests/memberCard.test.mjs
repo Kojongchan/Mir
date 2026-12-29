@@ -26,7 +26,7 @@ const schedule = {
 };
 const kids = { 1: [10, 20, 30], 10: [11, 12], 20: [21] };
 const subtree = id => [id, ...(kids[id] ?? []).flatMap(subtree)];
-const setup = { id: 's1', name: '가람교', source: '채택안', schedule, linkedAt: null,
+const setup = { id: 's1', name: '가람교', source: '채택안', schedule, linkedAt: null, modelDates: true,
   actuals: new Map([['A-COL', { start: '2026-12-01', finish: '2026-12-11' }], ['A-CAP', { start: '2026-12-16', finish: null }]]),
   cost: new Map([['A-CAP', 12_000_000]]) };
 const byAct = new Map([['s1|A-COL', [10]], ['s1|A-CAP', [20]], ['s1|A-PAINT', [10, 20]]]);
@@ -55,6 +55,18 @@ test('부재의 형상을 골라도 그 부재의 작업이 나온다(늦은 것
 test('파일을 통째로 고르면 아래 부재의 작업을 겹치지 않게 모은다, 연결 없는 부재는 비어 있다', () => {
   assert.deepEqual(acts([1]).map(a => a.code), ['A-CAP', 'A-PAINT', 'A-COL']);
   assert.deepEqual(acts([30]), []);
+});
+
+test('실적은 적힌 곳을 나눠 보여 주고, 상태는 4D 와 같은 규칙으로 합친다(P6 에 있으면 P6 만)', () => {
+  const model = new Map([['s1|A-CAP', { start: '2026-12-15', finish: '2026-12-23' }], ['s1|A-COL', { start: '2026-12-02', finish: null }]]);
+  const cap = M.memberActs([20], byAct, nodeActs, subtree, [setup], TODAY, model).find(a => a.code === 'A-CAP');
+  assert.deepEqual(cap.sources.map(s => [s.from, s.start, s.finish]), [['model', '2026-12-15', '2026-12-23'], ['log', '2026-12-16', null]]);
+  assert.deepEqual(cap.actual, { start: '2026-12-15', finish: '2026-12-23' });
+  assert.equal(cap.state, 'done');
+  const p6 = { ...setup, schedule: { ...schedule, activities: [{ ...schedule.activities[1], actualStart: '2026-12-17 08:00' }] } };
+  const one = M.memberActs([20], byAct, nodeActs, subtree, [p6], TODAY, model)[0];
+  assert.deepEqual(one.sources.map(s => s.from), ['p6']);
+  assert.equal(one.state, 'late');
 });
 
 test('이력: 작업이 적힌 일보, 작업·위치로 이어진 TBM, 부재의 이슈 — 최근 것부터', () => {

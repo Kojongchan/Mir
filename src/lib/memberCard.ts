@@ -3,13 +3,18 @@
  * 순수 계산. 부재 ↔ 작업은 6단계 BIM 연결(없으면 모델 코드)을 거꾸로 쓴다 — 새로 입력하는 것은 없다(CDE: 정보는 한 곳에, D46).
  */
 import type { P6Activity, P6Schedule } from './p6/schedule';
-import { actWhere, type DayProgress } from './sim45d/today';
+import { actWhere, mergeActual, type DayProgress } from './sim45d/today';
 
 /** plan-*: 실적 기록이 없어 계획 날짜로만 본 상태 — 실제로 끝났다고 말하지 않는다. */
 export type MemberState = 'future' | 'active' | 'late' | 'done' | 'plan-active' | 'plan-done';
 export const MEMBER_STATE_LABEL: Record<MemberState, string> = {
   future: '예정', active: '진행', late: '늦음', done: '완료', 'plan-active': '계획상 진행', 'plan-done': '계획상 완료',
 };
+
+export interface Actual { start: string; finish: string | null }
+/** 실적이 어디에 적혀 있는가 — 4D 도 같은 순서·같은 규칙(P6 에 있으면 그것, 아니면 모델 속성 + 일보). */
+export type ActualSource = 'p6' | 'model' | 'log';
+export const ACTUAL_SOURCE_LABEL: Record<ActualSource, string> = { p6: 'P6 공정표', model: '모델 속성', log: '공사일보' };
 
 /** 공정 설정(대상) 하나에서 카드가 쓰는 것. */
 export interface MemberSetup {
@@ -20,7 +25,9 @@ export interface MemberSetup {
   /** 계획 그대로의 공정표(실적을 넣기 전). */
   schedule: P6Schedule;
   /** 일보에 적힌 실적: 작업 코드 → 시작·완료. */
-  actuals: ReadonlyMap<string, { start: string; finish: string | null }>;
+  actuals: ReadonlyMap<string, Actual>;
+  /** 모델 속성의 실적(A5 실시공정)도 쓰는 대상인가(자료에 모델을 고른 대상 — 4D 와 같게). */
+  modelDates: boolean;
   /** 작업 코드 → 공사비(계약 기준). */
   cost: ReadonlyMap<string, number>;
   /** 6단계 BIM 연결을 저장한 날. */
@@ -36,8 +43,9 @@ export interface MemberAct {
   where: string;
   planStart: string;
   planFinish: string;
-  actualStart: string | null;
-  actualFinish: string | null;
+  /** 합친 실적(상태 판단용)과 적힌 곳별 실적. */
+  actual: Actual | null;
+  sources: (Actual & { from: ActualSource })[];
   state: MemberState;
   cost: number | null;
   /** 이 작업에 연결된 부재 수와 그중 지금 고른 것. */
@@ -78,6 +86,7 @@ export function nodesToActs(byAct: ReadonlyMap<string, readonly number[]>, subtr
 export function memberActs(
   selection: readonly number[], byAct: ReadonlyMap<string, readonly number[]>, nodeActs: ReadonlyMap<number, readonly string[]>,
   subtree: (id: number) => readonly number[], setups: readonly MemberSetup[], today: string,
+  modelActuals: ReadonlyMap<string, Actual> = new Map(),
 ): MemberAct[] {
   const keys = new Set<string>();
   const inside = new Set<number>();
@@ -88,23 +97,25 @@ export function memberActs(
     const at = key.indexOf('|'), setup = byId.get(key.slice(0, at)), code = key.slice(at + 1);
     const a = setup?.schedule.activities.find((x) => x.code === code);
     if (!setup || !a) continue;
-    out.push(toMemberAct(setup, a, byAct.get(key) ?? [], inside, nodeActs, key, today));
+    out.push(toMemberAct(setup, a, byAct.get(key) ?? [], inside, nodeActs, key, today, modelActuals.get(key)));
   }
   const rank: Record<MemberState, number> = { late: 0, active: 1, 'plan-active': 2, future: 3, 'plan-done': 4, done: 5 };
   return out.sort((a, b) => rank[a.state] - rank[b.state] || a.planStart.localeCompare(b.planStart) || a.code.localeCompare(b.code));
 }
 
 function toMemberAct(setup: MemberSetup, a: P6Activity, ids: readonly number[], inside: ReadonlySet<number>,
-  nodeActs: ReadonlyMap<number, readonly string[]>, key: string, today: string): MemberAct {
-  const seen = setup.actuals.get(a.code);
-  const actualStart = d10(a.actualStart) || seen?.start || null, actualFinish = d10(a.actualFinish) || seen?.finish || null;
+  nodeActs: ReadonlyMap<number, readonly string[]>, key: string, today: string, model?: Actual): MemberAct {
+  const log = setup.actuals.get(a.code);
+  const sources: MemberAct['sources'] = a.actualStart ? [{ from: 'p6', start: d10(a.actualStart), finish: d10(a.actualFinish) || null }]
+    : [...(model ? [{ from: 'model' as const, start: model.start, finish: model.finish }] : []), ...(log ? [{ from: 'log' as const, start: log.start, finish: log.finish }] : [])];
+  const actual = sources.length > 1 ? mergeActual<Actual>(sources[0], sources[1]) : sources[0] ? { start: sources[0].start, finish: sources[0].finish } : null;
   const planStart = d10(a.plannedStart ?? a.start), planFinish = d10(a.plannedFinish ?? a.finish);
   // 고른 것이 부재의 형상(아래 노드)이면 그 부재 하나를 고른 것으로 센다.
   const picked = ids.filter((id) => inside.has(id)).length || ([...inside].some((n) => nodeActs.get(n)?.includes(key)) ? 1 : 0);
   return {
     key, setup: setup.id, setupName: setup.name, code: a.code, name: a.name, where: actWhere(setup.schedule, a.wbsId),
-    planStart, planFinish, actualStart, actualFinish,
-    state: memberState(planStart, planFinish, { start: actualStart, finish: actualFinish }, today),
+    planStart, planFinish, actual, sources,
+    state: memberState(planStart, planFinish, actual ?? { start: null, finish: null }, today),
     cost: setup.cost.get(a.code) ?? null, members: ids.length, picked,
   };
 }

@@ -51,7 +51,7 @@ export async function loadMemberBase(projectId: string): Promise<MemberBase> {
     const links = (r.data.links ?? []).flatMap((l) => l.links);
     return {
       id: r.id, name: r.name, source: confirmedSource(r.data)?.label ?? '확정 공정표', schedule, links,
-      actuals: dailyActuals(logs, r.id), cost: costOf(r.data, r.name, schedule),
+      actuals: dailyActuals(logs, r.id), modelDates: !!r.data.files.model?.some((f) => f.urn), cost: costOf(r.data, r.name, schedule),
       linkedAt: (r.data.links ?? []).map((l) => l.at).sort().at(-1) ?? null,
     };
   }));

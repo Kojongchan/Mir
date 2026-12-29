@@ -852,7 +852,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const today = todayISO();
-  const member = useMemberCard({ on: cardOn && propsOpen && sideTab === 'card', projectId, tree, selection, issues, today, lookupValues, findExternal: findExternalKept });
+  const member = useMemberCard({ on: cardOn && propsOpen && sideTab === 'card', projectId, tree, selection, issues, today, lookupValues, findExternal: findExternalKept, loadProps: index.loadProps });
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map(x => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
     if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
