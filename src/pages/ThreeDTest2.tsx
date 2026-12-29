@@ -1,6 +1,6 @@
 import { Vector3, type Box3 } from 'three';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { listIssues, createIssue, logIssueEvent, type Issue } from '../lib/issues';
 import { listIssueCategories, type IssueCategory } from '../lib/issueCategories';
@@ -9,8 +9,8 @@ import { MirIssueForm, MirIssuePins, MirIssuePopup, isMirView, type MirViewState
 import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashPanel';
 import { BimPickBar } from '../components/model/BimPickBar';
 import { restoreBimView, useBimLocate } from '../components/model/useBimLocate';
-import type { BimMark } from '../lib/bimView';
-import type { BimPick } from '../lib/bimView';
+import { useGroupPaint } from '../components/model/useGroupPaint';
+import type { BimMark, BimPaint, BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
 import { AccFilePicker, type PickedAccFile } from '../components/AccFilePicker';
@@ -148,7 +148,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const linkedView = project ? (location.state as { applyApsState?: unknown } | null)?.applyApsState : undefined;
   // BIM 연계(D44): 다른 메뉴가 화면을 붙이려고 넘어옴(state.bimPick — 아래 막대) · 「3D에서 보기」의 부재(state.bimShow — 열리면 선택)
   const bimPick = project ? (location.state as { bimPick?: BimPick } | null)?.bimPick ?? null : null;
-  const bimShow = project ? (location.state as { bimShow?: { objects?: string[]; clip?: number[]; terrain?: boolean; marks?: BimMark[]; place?: string } } | null)?.bimShow ?? null : null;
+  const bimShow = project ? (location.state as { bimShow?: { objects?: string[]; clip?: number[]; terrain?: boolean; marks?: BimMark[]; place?: string; paint?: BimPaint[] } } | null)?.bimShow ?? null : null;
   const bimShowIds = bimShow?.objects ?? null;
   const linkedViewRef = useRef<MirViewState | null>(isMirView(linkedView) ? linkedView : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -299,6 +299,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 부재 카드(1단계 시험 — TBM 시험 메뉴를 켠 현장만): 오른쪽 창의 첫 탭. 「속성」은 옆 탭에 그대로.
   const { enabled: menusOn } = useProjectMenus(projectId);
   const cardOn = project && purpose === 'model' && isMenuOn(menusOn, 'tbm');
+  // 기성 회차(3단계 시험)를 쓰는 현장: 4D/5D 의 기성 버튼은 회차 화면으로.
+  const roundsOn = isMenuOn(menusOn, 'tbm'), navigate = useNavigate();
   const [sideTab, setSideTab] = useState<'card' | 'props'>('card');
   // 구조물 순 트리(같은 시험): 파일 이름 대신 구조물 › 부위 › 구간 › 부재. 고른 방식은 이 브라우저에 남는다.
   const structOn = (project || sim) && purpose !== 'clash' && isMenuOn(menusOn, 'tbm');
@@ -390,8 +392,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   useEffect(() => { viewerRef.current?.setStates(selected, highlighted, hidden); }, [selected, highlighted, hidden]);
   // Colour mode → per-object paint under the states (again for each opened model: its tree arrives after the tiles).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
+  // 다른 메뉴가 넘긴 부재 묶음 색(기성 현황도 — 이번 회차·지난 회차까지·아직). 「색 지우기」로 끈다.
+  const [groupsOff, setGroupsOff] = useState(false);
+  const groupPaint = useGroupPaint({ groups: groupsOff ? null : bimPick?.paint ?? bimShow?.paint ?? null, tree, ready: !!project, lookup: lookupValues, onError: (m) => setStatus(`기성 부재를 찾지 못했습니다: ${m}`) });
   const paintWithClash = useMemo(() => {
-    const base = fourD?.paint ?? painted?.paint ?? null;
+    const base = fourD?.paint ?? groupPaint?.paint ?? painted?.paint ?? null;
     if (!clashView) return base;
     const size = Math.max(base?.length ?? 0, (Math.max(clashView.a, clashView.b) + 1) * 4);
     const out = new Uint8Array(size);
@@ -399,7 +404,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     out.set([22, 163, 74, 255], clashView.a * 4); // A 초록
     out.set([220, 38, 38, 255], clashView.b * 4); // B 빨강
     return out;
-  }, [painted, clashView, fourD]);
+  }, [painted, clashView, fourD, groupPaint]);
   useEffect(() => { viewerRef.current?.setPaint(paintWithClash); }, [paintWithClash]);
   useEffect(() => { viewerRef.current?.setGhost(clashView && clashView.mode !== 'all' ? [clashView.a, clashView.b] : null, clashView && clashView.mode !== 'all' ? clashView.mode : 'ghost'); }, [clashView]);
   useEffect(() => { setClashView(null); setExplode(null); setMinimap(null); setLevelsOpen(false); }, [tree]);
@@ -833,7 +838,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     loadColumns: (onProgress) => loadQuantities(onProgress),
     loadBoxes, expand,
     isExcluded: (id) => !!tree?.isExcluded(id),
-    select: (ids) => setSelection(ids),
+    // 묶음 색으로 보여 줄 때는 선택 강조(파랑)가 색을 덮지 않게 고르지 않는다.
+    select: (ids) => setSelection(bimPick?.paint ? [] : ids),
     setStatus, showClip, setTerrain,
     // 4D 작업 연결 부재(중복 파일 쪽은 뺀다)
     lookup: async (entries) => {
@@ -1340,7 +1346,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
           <canvas ref={canvasRef} className="threed-test__canvas" onPointerDownCapture={() => { viewTouched.current = true; }} onWheelCapture={() => { viewTouched.current = true; }} />
           {bimPick && (
-            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={selection}
+            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={groupPaint ? groupPaint.focus : selection} busy={!!bimPick.paint && !groupPaint}
               externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''}
               located={bimLocate.located} locating={bimLocate.busy} missed={bimLocate.missed} onAlt={bimLocate.chooseAlt} />
           )}
@@ -1627,7 +1633,15 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 )}
               </div>
             )}
-            {painted && (
+            {groupPaint && (
+              <div className="threed-test2__legend" aria-label="부재 묶음 색">
+                {groupPaint.legend.map((g) => (
+                  <span key={g.name} className="threed-test2__legend-item" title={`${g.name} · 부재 ${g.count.toLocaleString()}개`}><i style={{ background: `rgb(${g.rgb.join(',')})` }} />{g.name} {g.count.toLocaleString()}</span>
+                ))}
+                {!bimPick && <button type="button" className="btn btn--sm" onClick={() => setGroupsOff(true)}>색 지우기</button>}
+              </div>
+            )}
+            {painted && !groupPaint && (
               <div className="threed-test2__legend" aria-label={`색 구분: ${COLOR_MODES[colorMode]}`}>
                 {painted.legend.map(g => (
                   <span key={g.name} className="threed-test2__legend-item" title={`${g.name} · 객체 ${g.count.toLocaleString()}개`}>
@@ -1648,7 +1662,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </div>
         {/* 공정·공사비: 3D 아래 도크(3D 영역이 줄어듦 — 패널·성능 표시는 3D 영역 안에 남음). */}
         {sim && <Sim45dDock sim={sim45} objectCount={selection.length} onSelectActivity={selectActivity} qtySource={qtySource}
-          onBilling={canEdit ? () => setBillingOpen(true) : undefined} />}
+          onBilling={roundsOn ? () => navigate(`/project/${projectId}/billing`) : canEdit ? () => setBillingOpen(true) : undefined} billingRounds={roundsOn} />}
         {sim && billingOpen && sim45.schedule && (
           <BillingExport projectId={projectId} schedule={sim45.schedule} cost={sim45.cost} time={simTime} onClose={() => setBillingOpen(false)} />
         )}

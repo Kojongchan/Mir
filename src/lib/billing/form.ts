@@ -63,7 +63,7 @@ export function parsePaste(raw: string): { name: string; total: number }[] {
   return raw.split(/\r?\n/).flatMap((line) => {
     const cells = line.split('\t').map((c) => c.trim()).filter(Boolean);
     const money = (c: string) => { const s = c.replace(/[,\s₩원]/g, ''); return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null; };
-    const at = cells.map(money).reduce((n, v, i) => (v !== null ? i : n), -1);
+    const at = cells.reduce((n, c, i) => (money(c) !== null ? i : n), -1);
     const name = cells.find((c, i) => i !== at && money(c) === null);
     return at >= 0 && name ? [{ name: name.replace(/^\(?\d+\)?[.)]?\s*/, '').replace(/\s+/g, ' ').trim(), total: Math.round(money(cells[at])!) }] : [];
   });

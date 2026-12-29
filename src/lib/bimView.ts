@@ -55,6 +55,12 @@ export interface BimMark {
   refs: string[];
 }
 
+/**
+ * 부재 묶음 색(기성 현황도: 이번 회차 · 지난 회차까지 · 아직). entries 는 속성 항목('IfcGUID …' 등)이라 모델이 바뀌어도 같은 부재를 찾는다.
+ * 한 부재가 여러 묶음에 들면 앞 묶음이 이긴다. focus = 화면을 맞추고 「고른 부재」로 셀 묶음.
+ */
+export interface BimPaint { label: string; rgb: [number, number, number]; entries: string[]; focus?: boolean }
+
 /** 어느 메뉴의 무엇에 붙일지 — 고른 뒤 returnTo 로 돌아간다. */
 export interface BimPick {
   /** 메뉴 종류(예: 'tbm', 'daily_log', 'post'). */
@@ -80,6 +86,8 @@ export interface BimPick {
      */
     entries?: string[]; label?: string;
   };
+  /** 부재 묶음을 색으로(있으면 선택 강조 대신 이 색이 사진에 남는다). */
+  paint?: BimPaint[];
 }
 
 export interface BimPicked { pick: BimPick; view: BimView; image: string | null }
@@ -101,11 +109,11 @@ export function startBimPick(navigate: NavigateFunction, projectId: string, pick
   navigate(`/project/${projectId}/model`, { state: { bimPick: pick } });
 }
 
-export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects' | 'clip' | 'terrain' | 'marks' | 'place'>): void {
+export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects' | 'clip' | 'terrain' | 'marks' | 'place'> & { paint?: BimPaint[] }): void {
   navigate(`/project/${projectId}/model`, {
     state: {
       applyApsState: { engine: 'mir', position: view.position, target: view.target },
-      bimShow: { objects: view.objects, clip: view.clip, terrain: view.terrain, marks: view.marks, place: view.place },
+      bimShow: { objects: view.objects, clip: view.clip, terrain: view.terrain, marks: view.marks, place: view.place, paint: view.paint },
     },
   });
 }

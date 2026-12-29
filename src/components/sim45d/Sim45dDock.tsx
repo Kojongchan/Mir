@@ -31,12 +31,14 @@ const stored = <T,>(key: string, fallback: T, ok: (v: string) => boolean, map: (
 };
 const remember = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* 비공개 창 */ } };
 
-export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtySource, onBilling }: {
+export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtySource, onBilling, billingRounds }: {
   sim: Sim45d;
   /** 물량 탭 「모델 물량」: 열린 3D 모델의 속성 물량(페이지가 넘김). */
   qtySource?: ModelQtySource;
   /** 차트 탭 「기성·공정현황으로 보내기」(공사비가 있을 때). */
   onBilling?: () => void;
+  /** 기성 회차(시험)를 쓰는 현장 — 버튼이 기성내역으로 간다. */
+  billingRounds?: boolean;
   /** 다른 XER 을 잠깐 여는 버튼(없으면 안 보임 — 공정·공사비 8단계는 확정 공정표만). */
   onOpenXer?: () => void;
   /** 3D 에서 선택한 객체 수(연결 현황 안내용). */
@@ -145,8 +147,8 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
             <div className="sim-chart-wrap">
               {onBilling && sim.cost.size > 0 && (
                 <div className="sim-chart-wrap__bar">
-                  <span className="muted">공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.</span>
-                  <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>기성·공정현황으로 보내기</button>
+                  <span className="muted">{billingRounds ? '이 공정표의 실적과 공사비로 기성내역에서 회차별 기성과 제출 서류를 만듭니다.' : '공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.'}</span>
+                  <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>{billingRounds ? '기성 회차 보기' : '기성·공정현황으로 보내기'}</button>
                 </div>
               )}
               <ProgressChart schedule={s} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />

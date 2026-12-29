@@ -20,6 +20,7 @@ import { countOpenIssues } from '../lib/issues';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { TodaySite } from '../components/TodaySite';
 import { basisText } from '../components/progress/AutoProgress';
+import { listRounds } from '../lib/billing/data';
 import { useSiteProgress } from '../components/progress/useSiteProgress';
 import { currentLine, monthLines, unmeasuredText } from '../lib/sim45d/siteProgress';
 import {
@@ -82,6 +83,14 @@ export function Dashboard() {
   const [loaded, setLoaded] = useState(false);
   const [edit, setEdit] = useState(false);
   const auto = useSiteProgress(projectId, tbmOn);
+  // 기성 회차(시험)를 쓰는 현장은 마지막으로 마감한 회차까지의 기성을 보여 준다.
+  const [billedRounds, setBilledRounds] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setBilledRounds(null);
+    if (tbmOn) listRounds(projectId).then((r) => { if (live) setBilledRounds(r.filter((x) => x.status === 'closed').at(-1)?.grand?.cum ?? 0); }).catch(() => { /* 한 줄만 빠진다 */ });
+    return () => { live = false; };
+  }, [projectId, tbmOn]);
   const [msg, setMsg] = useState('');
 
   // editable draft of project_info
@@ -338,7 +347,7 @@ export function Dashboard() {
           <div className="dash-chart-legend" aria-hidden>
             <span><i style={{ borderTopColor: 'var(--chart-1)' }} /> 실적</span>
             <span><i style={{ borderTopColor: 'var(--chart-2)', borderTopStyle: 'dashed' }} /> 계획</span>
-            <span className="muted">{autoP ? '누적 실적 금액' : '누적 기성'} {formatAmount(billed)}원</span>
+            <span className="muted">{autoP ? '누적 실적 금액' : '누적 기성'} {formatAmount(billed)}원{billedRounds ? ` · 마감한 기성 ${formatAmount(billedRounds)}원(부가세 포함)` : ''}</span>
           </div>
         </article>
 

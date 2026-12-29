@@ -19,8 +19,8 @@ const F = compile('src/lib/billing/form.ts');
 const act = (code, name, actuals = {}) => ({ code, name, wbsId: '2', taskType: 'TT_Task', status: '', durationDays: 10, remainingDays: 0,
   start: '2026-11-01 08:00', finish: '2026-11-30 17:00', plannedStart: '2026-11-01 08:00', plannedFinish: '2026-11-30 17:00', actualStart: null, actualFinish: null, ...actuals });
 const wbs = [{ id: '1', parentId: null, name: '가람교', code: 'B', path: 'B' }, { id: '2', parentId: '1', name: '하부공', code: 'L', path: 'B.L' }];
-const line = (id, name, unit, qty, price, alloc, o = {}) => ({ id, name, spec: '', unit, qty, amount: Math.trunc(qty * price), unitPrice: price, targetQty: qty, targetAmount: qty * price, basis: '', groups: [], status: 'allocated', path: ['1 가람교', '1-1 하부공'],
-  alloc: alloc.map(([code, q]) => ({ code, qty: q, amount: q * price, group: 'pierBody' })), row: null, ...o });
+const line = (id, name, unit, qty, price, alloc, o = {}) => ({ id, name, spec: '', unit, qty, amount: Math.trunc(qty * price), unitPrice: price, targetQty: qty, targetAmount: qty * price, basis: '', groups: [], status: 'allocated', row: { path: ['1 가람교', '1-1 하부공'] },
+  alloc: alloc.map(([code, q]) => ({ code, qty: q, amount: q * price, group: 'pierBody' })), ...o });
 const target = acts => ({ id: 's', name: '가람교', source: '채택안', section: '1. 가람교', schedule: { projectName: '', dataDate: null, wbs, activities: acts },
   lines: [line('10', '콘크리트', 'm3', 100, 1001, [['A', 50], ['B', 50]]), line('20', '거더 거치', '식', 1, 10_000_000, [['G', 1]])] });
 const done = (s, f) => ({ actualStart: `${s} 08:00`, actualFinish: `${f} 17:00` });
@@ -160,4 +160,51 @@ test('서류 설정: 빠진 칸을 채우고, 금액을 한글로, 엑셀 붙여
   assert.ok(F.docsFor(f, 'formal').includes('status'));
   assert.deepEqual(F.normalizeForm(null), F.emptyForm());
   assert.deepEqual(F.parsePaste('간접노무비\t1,234,567\n(2)일반관리비\t비고\t₩ 1000 \n제목만\n5) 이윤\t10\t20원'), [{ name: '간접노무비', total: 1234567 }, { name: '일반관리비', total: 1000 }, { name: '이윤', total: 20 }]);
+});
+
+const D = compile('src/lib/billing/docs.ts', { './form': F, './round': B });
+const X = compile('src/lib/billing/excel.ts', { './form': F, './round': B });
+const FORM = () => form({ workName: '가람교 <건설>공사', client: '○○공사 ○○사업단장', unit: 10000, phases: [{ no: 1, amount: 12_000_000, contractDate: '2026-01-05', startDate: '2026-01-10', endDate: '2027-12-31' }],
+  partners: [{ company: '가나건설', ceo: '홍길동', share: 100, advance: 0 }], items: [item('간접노무비', 1_000_000), item('안전관리비', 300_000, 'hand'), item('이윤', 500_000, 'rate', 'over')], confirmTitle: '감독조서' });
+const docInput = (r, o = {}) => ({ result: r, form: FORM(), edits: {}, keys: F.docsFor(FORM(), r.kind), logs: [{ id: 'l', date: '2026-11-28', weather: '맑음', people: 12, equipment: 3, content: '기둥 타설\n<script>alert(1)</script>' }], contract: 12_655_710, image: null, ...o });
+
+test('서류 한 벌: 약식은 꼭 필요한 것만, 정식은 목차까지 — 글은 안전하게, 금액은 계산과 같다', () => {
+  const simple = build({ form: FORM(), edits: { items: { 안전관리비: 50_000 } } }), html = D.roundHtml(docInput(simple, { draft: true }));
+  assert.deepEqual([...html.matchAll(/data-doc="(\w+)"/g)].map(m => m[1]), ['request', 'report', 'summary', 'detail', 'claim']);
+  assert.ok(html.includes('감독조서') && !html.includes('검사조서'));
+  assert.equal((html.match(/class="mark"/g) ?? []).length, 5);
+  assert.ok(html.includes('가람교 &lt;건설&gt;공사') && !html.includes('<건설>'));
+  assert.ok(html.includes(`일금 ${F.koreanWon(B.nowOf(simple.grand))}`));
+  assert.ok(html.includes('&emsp;&emsp;&emsp;년'));                      // 날짜를 비우면 손으로 적는 빈칸
+  const formal = build({ form: FORM(), kind: 'formal' }), full = D.roundHtml(docInput(formal, { edits: { inspectDate: '2026-12-03' } }));
+  assert.ok(full.includes('목 차') && full.includes('기성부분 검사조서') && full.includes('2026년 12월 03일') && !full.includes('class="mark"'));
+  assert.ok(full.includes('&lt;script&gt;') && !full.includes('<script>'));
+  // 명세서: 실적 있는 항목만 고르면 거더(0)는 빠진다.
+  const cut = D.roundHtml(docInput(simple, { keys: ['detail'], movedOnly: true })), all = D.roundHtml(docInput(simple, { keys: ['detail'] }));
+  assert.ok(!cut.includes('거더 거치') && all.includes('거더 거치'));
+});
+
+test('기성률의 분모: 차수가 여럿이면 그 차수 계약금액, 하나면 도급액', () => {
+  const r = build({ form: FORM() });
+  const one = D.rates(r, FORM(), 20_000_000);
+  assert.equal(one.cum, r.grand.cum / 20_000_000);
+  const multi = { ...FORM(), phases: [...FORM().phases, { no: 2, amount: 5_000_000, contractDate: '', startDate: '', endDate: '' }] };
+  assert.equal(D.rates(r, multi, 20_000_000).cum, B.phaseCumOf(r.grand) / 12_000_000);
+  assert.equal(D.rates(r, multi, 20_000_000).all, r.grand.cum / 20_000_000);
+});
+
+test('엑셀: 수식이 화면 금액과 같은 값을 낸다', () => {
+  const one = build({ form: FORM() }), two = build({ targets: [target(DEC)], form: FORM(), no: 2, basis: '2026-12-31', prev: one }), sheets = X.roundSheets(two, FORM());
+  assert.deepEqual(sheets.map(s => s.name), ['집계표', '명세서', '작업별 실적', '청구']);
+  const rows = sheets[1].rows, val = c => (c && typeof c === 'object' ? c.v : c);
+  const at = (col, n) => rows[n - 1][col.charCodeAt(0) - 65];
+  for (let n = 4; n < rows.length; n++) {
+    for (const cell of rows[n - 1]) {
+      if (!cell || typeof cell !== 'object') continue;
+      const js = cell.f.replace(/TRUNC/g, 'Math.trunc').replace(/([A-Z])(\d+)/g, (_, c, k) => `(${val(at(c, Number(k))) ?? 0})`);
+      assert.ok(Math.abs(new Function(`return ${js}`)() - cell.v) < 1e-6, `${cell.f} ≠ ${cell.v}`);
+    }
+  }
+  assert.equal(val(rows.at(-1)[13]), two.lines.reduce((s, l) => s + l.ca, 0));
+  assert.equal(sheets[0].rows.find(r => r[0] === '도급액 계')[6], two.grand.cum);
 });

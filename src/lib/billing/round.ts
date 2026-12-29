@@ -117,7 +117,12 @@ export interface RoundResult {
   /** 공정표 계획 누계(0~1, 이어진 공사비 기준). */
   planned: number;
   claims: PartnerClaim[];
+  /** 마감할 때 함께 남기는 것: 그때의 서류 설정·공사일보·도급액(마감 뒤에는 이것으로 서류를 만든다). */
+  form?: BillingForm;
+  logs?: RoundLog[];
+  contract?: number;
 }
+export interface RoundLog { id: string; date: string; weather: string; people: number; equipment: number; content: string }
 
 export interface RoundTarget { id: string; name: string; source: string; section: string; schedule: P6Schedule; lines: readonly SplitLine[] }
 export interface RoundInput {
@@ -177,7 +182,7 @@ export function buildRound(i: RoundInput): RoundResult {
       const lowered = l.alloc.some((a) => { const e = i.edits.acts?.[`${target.id}|${a.code}`]; return e !== undefined && e.pct < (prevActs.get(`${target.id}|${a.code}`)?.pct ?? 0); });
       const pq = was?.cq ?? 0, held = !edit && !lowered && auto < pq;
       const cq = edit ? Math.min(qty, Math.max(0, roundTo(edit.qty, d))) : held ? Math.min(pq, qty) : auto;
-      lines.push({ key, setup: target.id, item: l.id, section: target.section, group: l.path?.[1] ?? '기타', name: l.name, spec: l.spec, unit: l.unit, price: l.unitPrice, qty, amt,
+      lines.push({ key, setup: target.id, item: l.id, section: target.section, group: l.row?.path?.[1] ?? '기타', name: l.name, spec: l.spec, unit: l.unit, price: l.unitPrice, qty, amt,
         pq, pa: was?.ca ?? 0, pp: was && same ? was.ca - was.pa + was.pp : 0, cq, ca: moneyOf(cq), linked: roundTo(linked, 4),
         ...(edit ? { edited: true, ...(edit.why ? { why: edit.why } : {}) } : {}), ...(held ? { held: true } : {}) });
     }

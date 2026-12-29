@@ -4,6 +4,9 @@ import { EmptyState } from '../components/EmptyState';
 import { errMessage } from '../lib/errors';
 import { useProjectRole } from '../auth/useProjectRole';
 import { TrendChart } from '../components/TrendChart';
+import { BillingRounds } from '../components/billing/BillingRounds';
+import { getProjectViewer } from '../lib/api';
+import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { formatAmount, listMonthlyRecords, type MonthlyRecord } from '../lib/dashboard';
 import {
   createBillingItem,
@@ -22,9 +25,18 @@ import {
  */
 export function Billing() {
   const { projectId = '' } = useParams();
-  const navigate = useNavigate();
   // 도급액·기성내역 입력·수정·삭제 = 실무자(editor) 이상. RLS(0023)와 일치.
   const { canEdit } = useProjectRole(projectId);
+  // 기성 회차(D49)는 시험 메뉴를 켠 현장부터(D43). 나머지 현장은 예전 화면 그대로.
+  const menus = useProjectMenus(projectId);
+  const [bimReady, setBimReady] = useState(true);
+  useEffect(() => { void getProjectViewer(projectId).then((e) => setBimReady(e !== 'aps')).catch(() => {}); }, [projectId]);
+  if (!menus.ready) return <div className="dash" aria-busy="true" />;
+  return isMenuOn(menus.enabled, 'tbm') ? <BillingRounds key={projectId} projectId={projectId} canEdit={canEdit} bimReady={bimReady} /> : <BillingSimple projectId={projectId} canEdit={canEdit} />;
+}
+
+function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+  const navigate = useNavigate();
   const [monthly, setMonthly] = useState<MonthlyRecord[]>([]);
   const [contract, setContract] = useState(0);
   const [draft, setDraft] = useState('0');

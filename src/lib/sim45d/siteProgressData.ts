@@ -4,7 +4,8 @@ import { applyActuals, type ActualObject } from './modelActuals';
 import { ymd } from './modelDates';
 import { fetchModelObjects } from './modelObjects';
 import { setupActuals } from './setupActuals';
-import { listSetups } from './setupStore';
+import { listSetups, type SetupRecord } from './setupStore';
+import type { P6Schedule } from '../p6/schedule';
 import { siteProgress, type ProgressTarget, type SiteProgress } from './siteProgress';
 import { dailyActuals, dailyToActuals } from './today';
 import { listDailyProgress } from './todayData';
@@ -39,9 +40,12 @@ export interface SiteProgressLoad {
   modelFailed: string[];
 }
 
-export async function loadSiteProgress(projectId: string, today: string): Promise<SiteProgressLoad> {
-  const [{ records }, rows] = await Promise.all([listSetups(projectId), listDailyProgress(projectId, today)]);
-  const targets: ProgressTarget[] = [], waiting: string[] = [], modelFailed: string[] = [];
+/** 확정 공정표에 실적을 넣은 구조물 하나(공정률·기성이 같이 쓴다). */
+export interface LoadedTarget { record: SetupRecord; /** 확정 공정표 그대로(공사비 배분은 이것으로). */ base: P6Schedule; schedule: P6Schedule }
+/** until 까지의 공사일보와 모델 속성·P6 실적을 확정 공정표에 넣는다. */
+export async function loadTargets(projectId: string, until: string): Promise<{ targets: LoadedTarget[]; waiting: string[]; modelFailed: string[] }> {
+  const [{ records }, rows] = await Promise.all([listSetups(projectId), listDailyProgress(projectId, until)]);
+  const targets: LoadedTarget[] = [], waiting: string[] = [], modelFailed: string[] = [];
   await Promise.all(records.map(async (r, i) => {
     const s = await confirmedSchedule(r.data);
     if (!s) { waiting.push(r.name); return; }
@@ -49,8 +53,13 @@ export async function loadSiteProgress(projectId: string, today: string): Promis
     let objects: ActualObject[] | null = null;
     if (urns.length) { try { objects = (await Promise.all(urns.map(datedObjects))).flat(); } catch { modelFailed.push(r.name); } }
     const daily = dailyToActuals(dailyActuals(rows, r.id), new Set(s.activities.map((a) => a.code)));
-    const schedule = applyActuals(s, setupActuals(r.data, s, objects, daily).merged).schedule;
-    targets[i] = { id: r.id, name: r.name, source: confirmedLabel(r.data), schedule, cost: activityCost(r.data, r.name, s) };
+    targets[i] = { record: r, base: s, schedule: applyActuals(s, setupActuals(r.data, s, objects, daily).merged).schedule };
   }));
-  return { progress: siteProgress(targets.filter(Boolean), today), waiting, modelFailed };
+  return { targets: targets.filter(Boolean), waiting, modelFailed };
+}
+
+export async function loadSiteProgress(projectId: string, today: string): Promise<SiteProgressLoad> {
+  const { targets, waiting, modelFailed } = await loadTargets(projectId, today);
+  const list = targets.map(({ record: r, base, schedule }): ProgressTarget => ({ id: r.id, name: r.name, source: confirmedLabel(r.data), schedule, cost: activityCost(r.data, r.name, base) }));
+  return { progress: siteProgress(list, today), waiting, modelFailed };
 }

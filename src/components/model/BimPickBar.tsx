@@ -18,7 +18,7 @@ const toDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
  * 지금 시점 + 고른 부재(GlobalId)·이름 + 부재가 강조된 화면 사진을 그 메뉴로 넘기고 돌아간다(저장은 그 메뉴가).
  * 다른 사용 흐름의 통합모델 화면은 그대로다.
  */
-export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, located, locating, missed, onAlt }: {
+export function BimPickBar({ pick, getViewer, selection, busy: finding, externalOf, nameOf, located, locating, missed, onAlt }: {
   pick: BimPick;
   /** 글에서 찾은 위치(useBimLocate) — 있으면 그 위치·위험 표시를 같이 저장한다. */
   located?: Located | null;
@@ -28,6 +28,8 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, loc
   /** 지금의 3D 화면(뷰어는 화면이 열린 뒤에 생긴다). */
   getViewer: () => TilesViewer | null;
   selection: readonly number[];
+  /** 묶음 색을 칠할 부재를 아직 찾는 중 — 색 없는 사진이 저장되지 않게 기다린다. */
+  busy?: boolean;
   externalOf: (dbId: number) => Promise<string | null>;
   nameOf: (dbId: number) => string;
 }) {
@@ -90,13 +92,13 @@ export function BimPickBar({ pick, getViewer, selection, externalOf, nameOf, loc
               )}
             </>
           ) : (
-            <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
+            pick.paint ? <span>{finding ? '부재를 찾아 색을 칠하는 중입니다…' : '색으로 표시했습니다. 잘 보이게 화면을 돌려 맞춘 뒤 저장하세요.'}</span> : <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
           )}
         {err && <span className="bim-pick__err">{err}</span>}
       </div>
-      <span className="bim-pick__count">고른 부재 <b>{selection.length}</b>개</span>
+      <span className="bim-pick__count">{pick.paint ? '이번 부재' : '고른 부재'} <b>{selection.length}</b>개</span>
       <button type="button" className="btn btn--sm" disabled={busy} onClick={back}>취소</button>
-      <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
+      <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating || finding} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
     </div>
   );
 }
