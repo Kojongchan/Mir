@@ -3574,6 +3574,34 @@ button.danger:hover:not(:disabled) {
   min-height: 0;
   overflow: auto;
 }
+.model-tree__mode {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border, var(--border));
+}
+.model-tree__mode button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.model-tree__mode button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--color-brand-solid) 14%, transparent);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.model-tree__wait,
+.model-tree__note {
+  margin: 0;
+  padding: 10px 12px;
+}
+.model-tree__wait progress {
+  width: 100%;
+}
 .model-tree__row {
   position: absolute;
   left: 0;

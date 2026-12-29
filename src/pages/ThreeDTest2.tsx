@@ -30,6 +30,7 @@ import { todayISO } from '../lib/dashboard';
 import { currentDevice } from '../lib/device';
 import { MemberCard } from '../components/model/MemberCard';
 import { useMemberCard } from '../components/model/useMemberCard';
+import { useStructureTree } from '../components/model/useStructureTree';
 import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
@@ -73,7 +74,7 @@ const storedTier = (): DeviceTier | 'auto' => {
 };
 
 /** Outlines between objects (on unless turned off) and the colour mode, remembered in this browser. */
-const OUTLINE_KEY = 'mir.viewer2.outlines', COLOR_KEY = 'mir.viewer2.colorMode', STATS_KEY = 'mir.viewer2.stats';
+const OUTLINE_KEY = 'mir.viewer2.outlines', COLOR_KEY = 'mir.viewer2.colorMode', STATS_KEY = 'mir.viewer2.stats', TREE_KEY = 'mir.viewer2.tree';
 const storedOutlines = () => { try { return localStorage.getItem(OUTLINE_KEY) !== '0'; } catch { return true; } };
 const storedColorMode = (): ColorMode => {
   try { const m = localStorage.getItem(COLOR_KEY); return m && m in COLOR_MODES ? (m as ColorMode) : 'model'; } catch { return 'model'; }
@@ -299,6 +300,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const { enabled: menusOn } = useProjectMenus(projectId);
   const cardOn = project && purpose === 'model' && isMenuOn(menusOn, 'tbm');
   const [sideTab, setSideTab] = useState<'card' | 'props'>('card');
+  // 구조물 순 트리(같은 시험): 파일 이름 대신 구조물 › 부위 › 구간 › 부재. 고른 방식은 이 브라우저에 남는다.
+  const structOn = (project || sim) && purpose !== 'clash' && isMenuOn(menusOn, 'tbm');
+  const [treeMode, setTreeMode] = useState<'structure' | 'file'>(() => { try { return localStorage.getItem(TREE_KEY) === 'file' ? 'file' : 'structure'; } catch { return 'structure'; } });
   // Phones and narrow tablets: panels start closed and one at a time (side by side they cover the view).
   // 간섭검토 starts with its own window only (the tree and properties stay one click away).
   // 태블릿(D45)도 3D 가 화면을 쓰게: 트리는 닫고, 4D/5D 에서는 오른쪽 창도 닫고 시작.
@@ -778,6 +782,15 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [project, projectId, reloadIssues]);
   useEffect(() => { setAnchors(new Map()); setPinBoxes(null); setPopIssue(null); }, [tree]);
   const settled = !!stats && stats.settledMs !== null;
+  // 속성은 첫 화면이 다 뜬 뒤에(느린 PC 에서는 길어도 6초 뒤) 읽는다.
+  const [treeWaited, setTreeWaited] = useState<object | null>(null);
+  useEffect(() => { if (!tree) return; const t = setTimeout(() => setTreeWaited(tree), 6000); return () => clearTimeout(t); }, [tree]);
+  const struct = useStructureTree({ start: structOn && treeMode === 'structure' && treeOpen && (settled || treeWaited === tree), tree, load: index.quantities });
+  const structure = structOn && treeMode === 'structure' ? struct.structure : null;
+  const structHidden = useMemo(() => structure?.hiddenCounts(hiddenNodes) ?? null, [structure, hiddenNodes]);
+  /** 트리에서 고른 묶음(그 선택이 그대로일 때만). */
+  const [pickedGroups, setPickedGroups] = useState<{ of: readonly number[]; ids: readonly number[] } | null>(null);
+  const groups = structure && pickedGroups?.of === selection ? pickedGroups.ids : null;
   const wantedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const it of issues) { if (it.global_id) ids.add(it.global_id); if (it.global_id_b) ids.add(it.global_id_b); }
@@ -854,7 +867,12 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const today = todayISO();
-  const member = useMemberCard({ on: cardOn && propsOpen && sideTab === 'card', projectId, tree, selection, issues, today, lookupValues, findExternal: findExternalKept, loadProps: index.loadProps });
+  // 구조물 하나를 통째로 고르면 부재가 수만 개 — 카드 계산에는 같은 뜻의 적은 가지로.
+  const cardSelection = useMemo(() => (tree && selection.length > 500 ? tree.compress(selection) : selection), [tree, selection]);
+  const member = useMemberCard({ on: cardOn && propsOpen && sideTab === 'card', projectId, tree, selection: cardSelection, issues, today, lookupValues, findExternal: findExternalKept, loadProps: index.loadProps });
+  // 카드 제목: 고른 것의 BIM 위치(구조물 › 부위 › 구간) — 묶음을 골랐으면 그 묶음까지.
+  const placeOf = !structure || !selection.length ? '' : groups ? groups.map(g => structure.path(g).map(x => structure.name(x)).join(' › ')).join(', ')
+    : selection.length === 1 ? structure.place(selection[0]) : '';
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map(x => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
     if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
@@ -1113,6 +1131,22 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setSelection([]);
   }, [selection, changeHidden]);
   /** 선택만 보기: everything else hidden, the selection shown even if it was hidden. */
+  /** 구조물 순 트리의 줄(묶음·부재) 숨기기·보이기·고르기. 많은 부재는 같은 뜻의 적은 가지로 줄여 둔다. */
+  const toggleStructure = (id: number, visible: boolean) => {
+    if (!tree || !structure) return;
+    const ids = structure.members(id);
+    changeHidden(prev => new Set(tree.compress(visible ? tree.revealIn(prev, ids) : [...prev, ...ids])));
+  };
+  const selectStructure = (id: number, additive: boolean) => {
+    if (!structure) return;
+    setRevealDb(null);
+    if (!structure.isGroup(id)) { selectNode(id, false, additive); return; }
+    const ids = structure.members(id), was = additive ? groups ?? [] : [];
+    const drop = was.includes(id) ? new Set(ids) : null;
+    const next = !additive ? ids : drop ? selection.filter(x => !drop.has(x)) : [...new Set([...selection, ...ids])];
+    setSelection(next);
+    setPickedGroups({ of: next, ids: drop ? was.filter(x => x !== id) : [...was, id] });
+  };
   const isolateSelection = useCallback(() => {
     if (tree && selection.length) changeHidden(() => new Set(tree.hideAllBut(selection)));
   }, [tree, selection, changeHidden]);
@@ -1370,8 +1404,25 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 )}
                 <button type="button" className="ic-only" onClick={() => setTreeOpen(false)} aria-label="모델 트리 닫기">✕</button>
               </div>
-              <ModelTreePanel tree={tree} hiddenNodes={hiddenNodes} selected={primary} selection={chosen} reveal={revealDb}
-                onToggle={toggleNode} onSelect={(id, additive) => { setRevealDb(null); selectNode(id, false, additive); }} />
+              {structOn && (
+                <div className="model-tree__mode" role="group" aria-label="트리 순서">
+                  <button type="button" aria-pressed={treeMode === 'structure'} onClick={() => { setTreeMode('structure'); remember(TREE_KEY, 'structure'); }}>구조물 순</button>
+                  <button type="button" aria-pressed={treeMode === 'file'} onClick={() => { setTreeMode('file'); remember(TREE_KEY, 'file'); }}>파일 순</button>
+                </div>
+              )}
+              {structure ? (
+                <ModelTreePanel key="structure" tree={structure} hiddenNodes={hiddenNodes} selected={groups ? null : primary} selection={groups ? new Set(groups) : chosen} reveal={revealDb}
+                  stateOf={id => (structure.isGroup(id) ? structure.stateOf(id, structHidden) : hiddenNodes.size && tree.path(id).some(x => hiddenNodes.has(x)) ? 'hidden' : 'shown')}
+                  onToggle={toggleStructure} onSelect={selectStructure} />
+              ) : structOn && treeMode === 'structure' && !struct.none && !struct.error ? (
+                <div className="model-tree__wait" aria-busy="true"><progress value={struct.progress} max={1} /><p className="muted">구조물 정보를 읽는 중… 기다리지 않으려면 「파일 순」을 누르세요.</p></div>
+              ) : (
+                <>
+                  {structOn && treeMode === 'structure' && <p className="muted model-tree__note">{struct.none ? '이 모델에는 구조물 속성(A3_Level5)이 없어 파일 순으로 보여 줍니다.' : `구조물 정보를 읽지 못해 파일 순으로 보여 줍니다: ${struct.error}`}</p>}
+                  <ModelTreePanel key="file" tree={tree} hiddenNodes={hiddenNodes} selected={primary} selection={chosen} reveal={revealDb}
+                    onToggle={toggleNode} onSelect={(id, additive) => { setRevealDb(null); selectNode(id, false, additive); }} />
+                </>
+              )}
             </aside>
           )}
           {tree && propsOpen && (
@@ -1387,7 +1438,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <button type="button" className="ic-only" onClick={() => setPropsOpen(false)} aria-label="속성 닫기">✕</button>
               </div>
               {cardOn && sideTab === 'card' ? (
-                <MemberCard info={member} tree={tree} selection={selection} projectId={projectId} today={today}
+                <MemberCard info={member} tree={tree} selection={cardSelection} count={selection.length} place={placeOf} projectId={projectId} today={today}
                   modelNote={[modelName, pinnedNote].filter(Boolean).join(' · ')}
                   onIssue={id => setPopIssue(issues.find(x => x.id === id) ?? null)} />
               ) : <PropertyPanel tree={tree} selected={selection.length === 1 ? selection[0] : null} selection={selection}

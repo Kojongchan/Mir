@@ -15,8 +15,10 @@ const day = (iso: string | null) => (iso ? iso.slice(2).replace(/-/g, '.') : '�
  * 부재 카드(방향 문서 1단계): 3D 에서 고른 부재의 공정·공사비·이력(일보·TBM·이슈)·기준 자료를 한 곳에서.
  * 모두 이미 있는 자료를 모아 보여 줄 뿐, 여기서 새로 입력하지 않는다(D46).
  */
-export function MemberCard({ info, tree, selection, projectId, modelNote, today, onIssue }: {
+export function MemberCard({ info, tree, selection, count, place, projectId, modelNote, today, onIssue }: {
   info: MemberInfo; tree: ModelTree; selection: readonly number[]; projectId: string;
+  /** 고른 부재 수(selection 은 같은 뜻의 적은 가지일 수 있다)와 BIM 위치(구조물 › 부위 › 구간, 모르면 빈 글). */
+  count: number; place: string;
   /** 열린 모델의 이름·버전. */
   modelNote: string; today: string; onIssue: (id: string) => void;
 }) {
@@ -37,12 +39,12 @@ export function MemberCard({ info, tree, selection, projectId, modelNote, today,
       </div>
     );
   }
-  const title = selection.length === 1 ? tree.name(selection[0]) : `${selection.length.toLocaleString()}개 선택`;
+  const title = count === 1 ? tree.name(selection[0]) : `부재 ${count.toLocaleString()}개`;
   return (
     <div className="member-card">
       <header className="member-card__head">
-        <strong>{acts.length ? acts[0].where || acts[0].name : title}</strong>
-        <span className="muted">{acts.length ? title : selection.length === 1 ? tree.type(selection[0]) : ''}{acts.length > 1 && ` · 작업 ${acts.length}개`}</span>
+        <strong>{place || (acts.length ? acts[0].where || acts[0].name : title)}</strong>
+        <span className="muted">{place || acts.length ? title : count === 1 ? tree.type(selection[0]) : ''}{acts.length > 1 && ` · 작업 ${acts.length}개`}</span>
       </header>
 
       <section aria-label="공정">

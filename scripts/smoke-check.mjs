@@ -258,6 +258,25 @@ await check('통합모델 열기(모델 트리)', async () => {
   return `트리 ${treeSecs}s · 첫 화면(엔진) ${first}`;
 });
 
+await check('모델 트리: 구조물 순 ↔ 파일 순', async () => {
+  const mode = page.locator('.model-tree__mode');
+  if (!(await mode.count())) return '파일 순만(시험 메뉴가 꺼진 현장)';
+  const first = page.locator('.model-tree__row .model-tree__name').first();
+  const isFile = t => /\.(nwd|nwc|rvt|dwg|ifc|fbx)\b/i.test(t);
+  await first.waitFor({ timeout: 120000 }); // 구조물 정보(속성)를 읽는 동안은 줄이 없다
+  const top = (await first.innerText()).split('\n')[0];
+  if (await page.locator('.model-tree__note').count()) return `구조물 속성이 없는 모델 — 파일 순으로 표시(${top})`;
+  expect(!isFile(top), `구조물 순인데 첫 줄이 파일(${top})`);
+  await mode.locator('button', { hasText: '파일 순' }).click();
+  await sleep(500);
+  const file = (await first.innerText()).split('\n')[0];
+  expect(isFile(file), `파일 순인데 첫 줄이 파일이 아님(${file})`);
+  await mode.locator('button', { hasText: '구조물 순' }).click();
+  await sleep(500);
+  expect((await first.innerText()).split('\n')[0] === top, '구조물 순으로 돌아오지 않음');
+  return `구조물 ${await page.locator('.model-tree__row').count()}줄 ↔ 파일`;
+});
+
 await check('숨기기 → 다시 보이기: 되돌리기 줄 닫힘', async () => {
   const box = page.locator('.threed-test__panel--left input[type=checkbox]').nth(1);
   await box.uncheck();
