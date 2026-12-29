@@ -72,6 +72,7 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
           <div className={diff === null ? '' : diff < 0 ? 'is-behind' : 'is-ahead'}><span>차이</span><b className="tabular">{diff === null ? '—' : <>{diffText(diff)}<small>%p</small></>}</b></div>
           <p className="muted">
             오늘까지 값입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
+            {p.estimatedPct > 0 && <> 실적 중 <b className="auto-prog__guess">{p.estimatedPct.toFixed(1)}%p</b>는 진도율 기록이 없어 기간으로 추정한 몫입니다.</>}
             {now?.editId && ' 이번 달은 손으로 고친 값입니다.'}
           </p>
         </div>
@@ -147,7 +148,7 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
         </section>
       </div>
 
-      <section className="card" aria-label="구조물·공종별 공정률">
+      <section className="card auto-prog__sec" aria-label="구조물·공종별 공정률">
         <h3>구조물 · 공종별</h3>
         <div className="auto-prog__groups">
           {p.targets.map((t) => (

@@ -44,8 +44,9 @@ export interface SiteProgress {
   missing: ProgressGap[];
   /** 시작했고 계획 끝이 지났는데 안 끝난 작업. */
   overdue: ProgressGap[];
-  /** 시작만 적히고 진도율이 없어 기간으로 추정한 작업. */
+  /** 시작만 적히고 진도율이 없어 기간으로 추정한 작업과, 실적 % 중 그 추정이 차지하는 몫(%p). */
   estimated: ProgressGap[];
+  estimatedPct: number;
 }
 
 const pct1 = (f: number) => Math.round(f * 1000) / 10;
@@ -77,6 +78,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
   });
 
   const missing: ProgressGap[] = [], overdue: ProgressGap[] = [], estimated: ProgressGap[] = [];
+  let guessed = 0;
   const rows = targets.map((t) => {
     const cost = costOf(t), by = cost.size ? cost : null, p = progressOf(t.schedule, cost, now);
     const groupOf = groupOfActivity(t.schedule), groups = new Map<string, { total: number; plan: number; act: number }>();
@@ -93,7 +95,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
       if (a.actualFinish) continue;
       if (!a.actualStart) { if (pf && pf < today) missing.push(gap()); continue; }
       if (pf && pf < today) overdue.push(gap());
-      if (!a.marks?.length && w > 0) estimated.push(gap());
+      if (!a.marks?.length && w > 0) { estimated.push(gap()); guessed += w * fractionOf(a, now, 'actual', tKnown); }
     }
     return { id: t.id, name: t.name, source: t.source, total: Math.round(p.total), planned: pct1(p.planned), actual: p.actual === null ? null : pct1(p.actual),
       groups: [...groups].map(([name, g]): ProgressRow => ({ name, total: Math.round(g.total), planned: pct1(g.plan / g.total), actual: tKnown ? pct1(g.act / g.total) : null })) };
@@ -101,7 +103,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
   const heavy = (a: ProgressGap, b: ProgressGap) => b.weight - a.weight || a.plannedFinish.localeCompare(b.plannedFinish);
   const p = at(now);
   return { weighted, known, planned: pct1(p.plan), actual: known ? pct1(p.act) : null, total: Math.round(p.total), months, targets: rows,
-    missing: missing.sort(heavy), overdue: overdue.sort(heavy), estimated: estimated.sort(heavy) };
+    missing: missing.sort(heavy), overdue: overdue.sort(heavy), estimated: estimated.sort(heavy), estimatedPct: p.total ? pct1(guessed / p.total) : 0 };
 }
 
 /** 공정현황 표 한 줄: 자동 값, 사람이 고친 달은 고친 값(자동 값은 곁에 남긴다). */

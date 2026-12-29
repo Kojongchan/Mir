@@ -10691,7 +10691,8 @@ textarea.input {
 .daily-prog__range { flex: 0 1 160px; min-width: 100px; accent-color: #7c3aed; }
 .daily-prog__pct { display: inline-flex; align-items: center; gap: 4px; }
 .daily-prog__pct input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
-.daily-prog__done.is-on { background: color-mix(in srgb, #16a34a 18%, transparent); color: #15803d; border-color: transparent; font-weight: 700; }
+.daily-prog .daily-prog__done { border: 1px solid var(--border); }
+.daily-prog .daily-prog__done.is-on { background: color-mix(in srgb, #16a34a 18%, transparent); color: #15803d; border-color: transparent; font-weight: 700; }
 .daily-prog__blank { margin: 0; font-size: 12.5px; }
 .daily-prog__badge { padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
 .daily-prog__badge.is-done { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
@@ -10727,7 +10728,12 @@ textarea.input {
 .today-site__col li.is-done { color: #15803d; }
 
 /* 공정률 자동 계산(공정현황 · 사업개요, 방향 문서 2단계) */
+.auto-prog, .auto-prog__cols, .auto-prog__sec, .auto-prog__loading { margin-bottom: 16px; }
 .auto-prog__head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.auto-prog__head > .muted { font-size: 13px; }
+.auto-prog__gaps a, .auto-prog__more a { color: var(--color-brand-primary); }
+.auto-prog__bar-name a { color: inherit; }
+.auto-prog__kpis b.auto-prog__guess { font-size: inherit; }
 .auto-prog__head h3 { margin: 0; }
 .auto-prog__tag, .auto-prog__fixed { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--color-brand-primary) 14%, transparent); color: var(--color-brand-primary); }
 .auto-prog__fixed { margin-left: 6px; background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; }
