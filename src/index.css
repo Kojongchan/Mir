@@ -10862,6 +10862,7 @@ textarea.input {
 .bill-main.card { margin: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .bill-side { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 12px; }
 .bill-side > .card { margin: 0; }
+.bill-side .bim-card__img img { aspect-ratio: auto; object-fit: contain; }
 .bill-side h3 { margin: 0 0 8px; font-size: 15px; }
 .bill-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .bill-bar input[type='search'] { width: 200px; }

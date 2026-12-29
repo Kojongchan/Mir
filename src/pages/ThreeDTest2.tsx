@@ -12,7 +12,7 @@ import { restoreBimView, useBimLocate } from '../components/model/useBimLocate';
 import { useGroupPaint } from '../components/model/useGroupPaint';
 import { stripPicture } from '../components/model/stripPicture';
 import { planStrips } from '../lib/bimStrips';
-import { compactCodes } from '../lib/bimLocate';
+import { codesIn, compactCodes } from '../lib/bimLocate';
 import type { BimMark, BimPaint, BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
@@ -793,7 +793,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 속성은 첫 화면이 다 뜬 뒤에(느린 PC 에서는 길어도 6초 뒤) 읽는다.
   const [treeWaited, setTreeWaited] = useState<object | null>(null);
   useEffect(() => { if (!tree) return; const t = setTimeout(() => setTreeWaited(tree), 6000); return () => clearTimeout(t); }, [tree]);
-  const struct = useStructureTree({ start: structOn && treeMode === 'structure' && treeOpen && (settled || treeWaited === tree), tree, load: index.quantities });
+  const struct = useStructureTree({ start: structOn && (!!bimPick?.paint || (treeMode === 'structure' && treeOpen)) && (settled || treeWaited === tree), tree, load: index.quantities });
   const structure = structOn && treeMode === 'structure' ? struct.structure : null;
   const structHidden = useMemo(() => structure?.hiddenCounts(hiddenNodes) ?? null, [structure, hiddenNodes]);
   /** 트리에서 고른 묶음(그 선택이 그대로일 때만). */
@@ -1173,7 +1173,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     };
     const strips = planStrips(groupPaint.all.map((id) => ({ id, box: boxOf(id) })));
     if (!strips.length) throw new Error('부재의 위치를 읽지 못했습니다.');
-    const place = (ids: number[]) => compactCodes(ids.flatMap((id) => (structure?.place(id) ?? '').match(/\b[APS]\d+\b/g) ?? []));
+    // 구간 제목: 그 토막에 든 교각·교대 번호(모델 속성에서). 속성을 아직 못 읽었으면 순번만.
+    const place = (ids: number[]) => compactCodes(ids.flatMap((id) => codesIn(struct.structure?.place(id) ?? '').filter((c) => /^[AP]/.test(c))));
     return stripPicture(viewer, strips, (s, n) => `${strips.length > 1 ? `구간 ${n + 1}/${strips.length}  ` : ''}${place(s.ids)}`.trim() || '전체', (n, all) => onStep(`찍는 중 ${n}/${all}…`));
   };
   const isolateSelection = useCallback(() => {
