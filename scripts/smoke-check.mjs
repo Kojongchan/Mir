@@ -524,7 +524,6 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
 
 await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', async () => {
   // 수량분개를 저장한 대상이 있으면 물량 탭의 「산출서와 비교」에 개소별 줄이 나온다. 판정은 누르지 않는다.
-  if (FOURD_PROJECT) return { skip: '다른 현장으로 4D 를 점검하는 실행' };
   await gotoRetry(`${P()}/4d5d`);
   await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
   await page.locator('.sim-setup__mode button', { hasText: '보기' }).click();
