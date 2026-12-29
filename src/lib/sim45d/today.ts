@@ -94,8 +94,13 @@ export function plannedPct(a: Pick<TodayAct, 'plannedStart' | 'plannedFinish'>, 
 }
 
 /** 그날 할 작업: 계획 기간에 그날이 들고 아직 안 끝난 작업 + 일보로 시작했고 아직 안 끝난 작업(계획보다 늦음). */
-export function activitiesOn(s: P6Schedule, date: string, setup: { id: string; name: string }, actual: ReadonlyMap<string, { start: string; finish: string | null }> = new Map()): TodayAct[] {
-  const out: TodayAct[] = [];
+export function activitiesOn(...args: Parameters<typeof openActivities>): TodayAct[] {
+  return openActivities(...args).filter((a) => a.today);
+}
+
+/** 그날까지 안 끝난 작업 전부 — today 는 그날 할 작업. 나머지는 계획일이 아닌데 한(또는 기록을 빠뜨린) 작업을 일보에 적을 때 찾는다. */
+export function openActivities(s: P6Schedule, date: string, setup: { id: string; name: string }, actual: ReadonlyMap<string, { start: string; finish: string | null }> = new Map()): (TodayAct & { today: boolean })[] {
+  const out: (TodayAct & { today: boolean })[] = [];
   for (const a of s.activities) {
     if (NOT_WORK.has(a.taskType)) continue;
     const ps = d10(a.plannedStart ?? a.start), pf = d10(a.plannedFinish ?? a.finish);
@@ -106,12 +111,11 @@ export function activitiesOn(s: P6Schedule, date: string, setup: { id: string; n
     const started = act?.start ?? (d10(a.actualStart) || null);
     const planned = ps <= date && date <= pf;
     const running = !!started && started <= date && !finished;
-    if (!planned && !running) continue;
     const where = actWhere(s, a.wbsId);
     out.push({
       setup: setup.id, setupName: setup.name, code: a.code, name: a.name, where,
       text: `${where} ${a.name}`.trim(), plannedStart: ps, plannedFinish: pf,
-      started, late: pf < date && !finished,
+      started, late: pf < date && !finished, today: planned || running,
     });
   }
   return out.sort((a, b) => Number(b.late) - Number(a.late) || a.plannedStart.localeCompare(b.plannedStart) || a.code.localeCompare(b.code));

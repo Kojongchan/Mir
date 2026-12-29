@@ -118,7 +118,8 @@ export function DailyLogs() {
   const { canEdit } = useProjectRole(projectId);
   const [logs, setLogs] = useState<DailyLog[]>([]);
   // 통합모델(3D) 부재 카드의 이력에서 누르고 들어오면 그날 일보를 펼친다.
-  const linkedLogId = (useLocation().state as { openLogId?: string } | null)?.openLogId ?? null;
+  const linked = useLocation().state as { openLogId?: string; addProgress?: DayProgress[] } | null;
+  const linkedLogId = linked?.openLogId ?? null;
   const [openId, setOpenId] = useState<string | null>(linkedLogId);
   const linkedRow = useRef<HTMLTableRowElement>(null);
   useEffect(() => { linkedRow.current?.scrollIntoView({ block: 'center' }); }, [linkedLogId, logs]);
@@ -135,13 +136,14 @@ export function DailyLogs() {
   const [tbmOpen, setTbmOpen] = useState(false);
   const [pick, setPick] = useState({ weather: true, content: true, crews: true, safety: true, photos: true, progress: true });
   // 메뉴 연계 ③: 그날 공정(4D) 작업 — 일보 공정 실적으로 더해 4D 실적이 된다.
-  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; skipped: string[]; lastPct: (ref: ActRef) => number | null } | null>(null);
+  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; others: TodayAct[]; skipped: string[]; lastPct: (ref: ActRef) => number | null } | null>(null);
   const [actsOpen, setActsOpen] = useState(false);
+  const [find, setFind] = useState<string | null>(null);
   useEffect(() => {
-    setActs(null); setActsOpen(false);
+    setActs(null); setActsOpen(false); setFind(null);
     if (!tbmOn || !form.log_date) return;
     let live = true;
-    void todayActs(projectId, form.log_date).then((r) => { if (live) setActs({ date: form.log_date, list: r.acts, skipped: r.skipped, lastPct: r.lastPct }); }).catch(() => {});
+    void todayActs(projectId, form.log_date).then((r) => { if (live) setActs({ date: form.log_date, list: r.acts, others: r.others, skipped: r.skipped, lastPct: r.lastPct }); }).catch(() => {});
     return () => { live = false; };
   }, [tbmOn, projectId, form.log_date]);
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
@@ -158,7 +160,8 @@ export function DailyLogs() {
     return () => { live = false; };
   }, [tbmOn, projectId, form.log_date]);
 
-  const refresh = () => listDailyLogs(projectId).then(setLogs).catch(() => setLogs([]));
+  const [logsReady, setLogsReady] = useState(false);
+  const refresh = () => listDailyLogs(projectId).then(setLogs).catch(() => setLogs([])).finally(() => setLogsReady(true));
   useEffect(() => {
     void refresh();
     void getProject(projectId).then((p) => setProjectName(p?.name ?? ''));
@@ -236,6 +239,22 @@ export function DailyLogs() {
     setMsg('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  // 공정현황 「확인할 작업」에서 온 작업: 오늘 일보(있으면 그 일보를 고치는 상태)에 더해 둔다 — 진도율은 사람이 적는다.
+  const progRef = useRef<HTMLDivElement>(null);
+  const wanted = useRef(linked?.addProgress ?? null);
+  useEffect(() => {
+    if (!wanted.current?.length || !logsReady || !tbmOn || !canEdit) return;
+    const add = cleanProgress(wanted.current);
+    wanted.current = null;
+    const today = logs.find((l) => l.log_date === todayISO());
+    if (today) startEdit(today);
+    setForm((f) => ({ ...f, progress: mergeProgress(f.progress, add) }));
+    setMsg(`작업 ${add.length}개를 오늘 일보에 더했습니다. 진도율(%)을 적고 ${today ? '저장' : '등록'}하세요.`);
+    navigate('.', { replace: true, state: null });
+    requestAnimationFrame(() => progRef.current?.scrollIntoView({ block: 'center' }));
+    // 들어온 작업은 한 번만 더한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logsReady, tbmOn, canEdit]);
   const cancelEdit = () => { setEditingId(null); setForm(emptyForm()); };
 
   /** 고른 일자 바로 전 일보의 인원·장비 구성과 날씨를 불러온다(작업 내용은 비움). */
@@ -284,7 +303,17 @@ export function DailyLogs() {
     setForm((f) => ({ ...f, progress: mergeProgress(f.progress, list.map((a) => ({ setup: a.setup, code: a.code, name: a.text, state: 'work' as const }))) }));
     setActsOpen(false);
   };
-  const freshActs = (acts?.list ?? []).filter((a) => !form.progress.some((p) => p.setup === a.setup && p.code === a.code));
+  const notYet = (a: TodayAct) => !form.progress.some((p) => p.setup === a.setup && p.code === a.code);
+  const freshActs = (acts?.list ?? []).filter(notYet);
+  // 다른 작업 찾기: 띄어 쓴 말이 모두 든 작업(이름·위치·코드).
+  const words = (find ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? (acts?.others ?? []).filter((a) => notYet(a) && words.every((w) => `${a.text} ${a.code}`.toLowerCase().includes(w))) : [];
+  const actButton = (a: TodayAct) => (
+    <button key={`${a.setup}|${a.code}`} type="button" className="daily-prog__act" onClick={() => addActs([a])}>
+      <b>{a.where}</b> {a.name}
+      <small>{a.code} · 계획 {a.plannedStart.slice(2)}~{a.plannedFinish.slice(2)}{a.late ? ' · 계획보다 늦음' : ''}{a.started ? ` · ${a.started.slice(5)} 시작` : ''}</small>
+    </button>
+  );
 
   const setCrew = (i: number, patch: Partial<CrewLine>) => setForm((f) => ({ ...f, crews: f.crews.map((c, k) => (k === i ? { ...c, ...patch } : c)) }));
   const setEquip = (i: number, patch: Partial<EquipLine>) => setForm((f) => ({ ...f, equipments: f.equipments.map((c, k) => (k === i ? { ...c, ...patch } : c)) }));
@@ -401,20 +430,24 @@ export function DailyLogs() {
           <textarea rows={4} value={form.content} placeholder={'금일 작업 내용 (줄마다 하나씩)\n예: P12 교각 코핑 철근 조립'} onChange={(e) => setForm({ ...form, content: e.target.value })} />
         </label>
         {tbmOn && (
-          <div className="daily-prog">
+          <div className="daily-prog" ref={progRef}>
             <div className="daily-form__h">
               <strong>공정 실적 (4D)</strong>
               <span className="muted">그날까지의 누계 진도율(%). 4D 와 공정현황의 공정률이 이 값으로 계산됩니다</span>
               {freshActs.length > 0 && <button type="button" className="btn btn--sm" aria-expanded={actsOpen} onClick={() => setActsOpen((o) => !o)}>오늘 공정에서 더하기 ({freshActs.length})</button>}
+              {(acts?.others.length ?? 0) > 0 && <button type="button" className="btn btn--sm" aria-expanded={find !== null} onClick={() => setFind((v) => (v === null ? '' : null))}>다른 작업 찾기</button>}
             </div>
+            {find !== null && (
+              <div className="daily-prog__pick" role="group" aria-label="다른 작업 찾기">
+                <input type="search" autoFocus value={find} onChange={(e) => setFind(e.target.value)} placeholder="구조물·작업 이름·코드 (예: 거더 S1)" aria-label="작업 찾기" />
+                {words.length > 0 && !found.length && <p className="muted daily-prog__blank">맞는 작업이 없습니다(이미 완료로 적은 작업은 나오지 않습니다).</p>}
+                {found.slice(0, 12).map(actButton)}
+                {found.length > 12 && <p className="muted daily-prog__blank">{found.length - 12}개가 더 있습니다. 말을 더 넣어 좁혀 주세요.</p>}
+              </div>
+            )}
             {actsOpen && (
               <div className="daily-prog__pick" role="group" aria-label="오늘 공정 작업">
-                {freshActs.map((a) => (
-                  <button key={`${a.setup}|${a.code}`} type="button" className="daily-prog__act" onClick={() => addActs([a])}>
-                    <b>{a.where}</b> {a.name}
-                    <small>{a.code} · 계획 {a.plannedStart.slice(5)}~{a.plannedFinish.slice(5)}{a.late ? ' · 계획보다 늦음' : ''}{a.started ? ` · ${a.started.slice(5)} 시작` : ''}</small>
-                  </button>
-                ))}
+                {freshActs.map(actButton)}
                 <div className="daily-tbm__act">
                   <button type="button" className="btn btn--sm" onClick={() => setActsOpen(false)}>닫기</button>
                   <button type="button" className="btn btn--sm btn--primary" onClick={() => addActs(freshActs)}>모두 더하기</button>
@@ -424,7 +457,7 @@ export function DailyLogs() {
             {form.progress.length === 0 ? (
               <p className="muted daily-form__empty">{acts && !acts.list.length ? (acts.skipped.length ? `이 날 공정 작업이 없습니다(「${acts.skipped.join('·')}」의 공정표 파일을 읽지 못했습니다).` : '이 날 계획된 공정(4D) 작업이 없습니다.') : '오늘 한 공정 작업을 더하고 진도율을 적으면 공정률이 자동으로 계산됩니다.'}</p>
             ) : (
-              <DayProgressRows rows={form.progress} date={form.log_date} acts={acts?.list ?? []} lastPct={acts?.lastPct ?? (() => null)}
+              <DayProgressRows rows={form.progress} date={form.log_date} acts={[...(acts?.list ?? []), ...(acts?.others ?? [])]} lastPct={acts?.lastPct ?? (() => null)}
                 onChange={(progress) => setForm((f) => ({ ...f, progress }))} />
             )}
           </div>

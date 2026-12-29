@@ -8,7 +8,7 @@ import { TrendChart } from '../TrendChart';
 import { won } from '../sim45d/ProgressChart';
 
 const GAPS = [
-  { key: 'missing', label: '기록 없음', note: '계획상 끝났는데 실적이 없습니다. 실제로 했으면 공사일보에 적어 주세요 — 지금은 0 %로 계산합니다.' },
+  { key: 'missing', label: '기록 없음', note: '계획상 끝났는데 실적이 없습니다. 지금은 0 %로 셉니다. 실제로 했으면 그날 일보에 적어 주세요 — 일보 날짜가 실적 날짜가 됩니다.' },
   { key: 'overdue', label: '늦음', note: '시작했고 계획 끝이 지났는데 아직 완료가 아닙니다.' },
   { key: 'unmeasured', label: '진도율 없음', note: '시작한 기록만 있고 얼마나 했는지는 없습니다. 지금은 0 %로 셉니다. 공사일보에 진도율(%)을 적으면 그만큼 올라갑니다.' },
 ] as const;
@@ -144,7 +144,7 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
               {GAPS.map((g) => <button key={g.key} type="button" aria-pressed={openGap === g.key} onClick={() => setGap(g.key)}>{g.label} {p[g.key].length}</button>)}
             </span>
           </div>
-          <GapList projectId={projectId} rows={p[openGap]} note={GAPS.find((g) => g.key === openGap)!.note} weighted={p.weighted} />
+          <GapList projectId={projectId} rows={p[openGap]} note={GAPS.find((g) => g.key === openGap)!.note} weighted={p.weighted} canEdit={canEdit} />
         </section>
       </div>
 
@@ -163,23 +163,27 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
   );
 }
 
-function GapList({ projectId, rows, note, weighted }: { projectId: string; rows: readonly ProgressGap[]; note: string; weighted: boolean }) {
+const toLog = (g: ProgressGap) => ({ setup: g.setup, code: g.code, name: `${g.where} ${g.name}`.trim(), state: 'work' as const });
+
+function GapList({ projectId, rows, note, weighted, canEdit }: { projectId: string; rows: readonly ProgressGap[]; note: string; weighted: boolean; canEdit: boolean }) {
   const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, GAPS_SHOWN);
   if (!rows.length) return <p className="muted auto-prog__note">해당하는 작업이 없습니다.</p>;
   return (
     <>
       <p className="muted auto-prog__note">{note}</p>
       <ul className="auto-prog__gaps">
-        {(all ? rows : rows.slice(0, GAPS_SHOWN)).map((g) => (
+        {shown.map((g) => (
           <li key={`${g.setup}|${g.code}`}>
             <Link to={`/project/${projectId}/4d5d`} state={{ simFocus: { setup: g.setup, code: g.code } }} title="4D 화면에서 이 작업과 부재 보기">{g.where} {g.name}</Link>
+            {canEdit && <Link className="btn btn--sm" to={`/project/${projectId}/logs`} state={{ addProgress: [toLog(g)] }} title="오늘 공사일보에 이 작업을 더하고 진도율 적기">일보에 적기</Link>}
             <span className="muted tabular">계획 {md(g.plannedStart)} ~ {md(g.plannedFinish)}{weighted && g.weight > 0 && ` · ${won(g.weight)}원`}</span>
           </li>
         ))}
       </ul>
       <div className="auto-prog__more">
         {rows.length > GAPS_SHOWN && <button type="button" className="btn btn--sm" onClick={() => setAll((v) => !v)}>{all ? '줄이기' : `${rows.length - GAPS_SHOWN}개 더 보기`}</button>}
-        <Link to={`/project/${projectId}/logs`}>공사일보에 적기 →</Link>
+        {canEdit && <Link to={`/project/${projectId}/logs`} state={{ addProgress: shown.map(toLog) }}>보이는 {shown.length}개를 오늘 일보에 더하기 →</Link>}
       </div>
     </>
   );

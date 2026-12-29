@@ -146,3 +146,11 @@ test('4D: 완료 기록이 없으면 계획 끝이 지나도 다 된 것으로 �
   const d = withLogs([{ log_date: '2026-12-26', progress: [row('D')] }]).activities.find(a => a.code === 'D');
   assert.equal(d.finish.slice(0, 10), '2027-01-19');
 });
+
+test('일보에 적을 작업: 그날 할 작업과, 계획일이 아니어도 안 끝난 다른 작업(완료한 것은 빠진다)', () => {
+  const setup = { id: 's', name: '가람교' }, actual = T.dailyActuals(logs, 's');
+  const open = T.openActivities(schedule, '2026-12-27', setup, actual);
+  assert.deepEqual(open.filter(a => a.today).map(a => a.code), ['K']);
+  assert.deepEqual(open.filter(a => !a.today).map(a => [a.code, a.late]), [['C', true], ['D', false]]);
+  assert.deepEqual(T.activitiesOn(schedule, '2026-12-27', setup, actual).map(a => a.code), ['K']);
+});
