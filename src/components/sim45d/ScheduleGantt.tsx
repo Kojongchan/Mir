@@ -157,7 +157,7 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
                     <div className="sgantt__td tabular" style={{ width: COLS[4].width }}>{r.finish}</div>
                     <div className="sgantt__td is-num tabular" style={{ width: COLS[5].width }}>{linkCount?.get(r.code) ?? ''}</div>
                     <div className="sgantt__td is-num tabular" style={{ width: COLS[6].width }} title={cost?.has(r.code) ? formatCell(cost.get(r.code)!, 'won') : undefined}>{cost?.has(r.code) ? won(cost.get(r.code)!) : ''}</div>
-                    <div className="sgantt__td is-num tabular" style={{ width: COLS[7].width }} title={r.src.marks?.length ? '공사일보에 적은 진도율' : r.src.actualStart && !r.src.actualFinish ? '진도율 기록이 없어 기간으로 추정' : undefined}>{known && !a?.milestone && !a?.summary ? doneText(r.src, time) : ''}</div>
+                    <div className="sgantt__td is-num tabular" style={{ width: COLS[7].width }} title={r.src.marks?.length ? (r.src.marks.at(-1)!.from === 'p6' ? 'P6 진척률' : '공사일보에 적은 진도율') : r.src.actualStart && !r.src.actualFinish ? '시작 기록만 있고 진도율이 없어 0 %로 셈' : undefined}>{known && !a?.milestone && !a?.summary ? doneText(r.src, time) : ''}</div>
                   </div>
                   {a && (a.milestone
                     ? <i className={`sgantt__ms is-${phase}`} style={{ left: GRID_W + xOf(a.start) - 6 }} title={`${r.name} ${r.start}`} />
@@ -174,11 +174,9 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
   );
 }
 
-/** 기준일이 끝날 때까지의 실적(%). 기록이 없는 추정은 「~」를 붙이고, 시작 기록이 없으면 비운다. */
+/** 기준일이 끝날 때까지의 실적(%). 시작 기록이 없으면 비운다. */
 function doneText(a: P6Activity, time: number): string {
-  const f = Math.round(fractionOf(a, time + DAY - 1, 'actual', true) * 100);
-  if (!f && !a.actualStart) return '';
-  return `${a.actualFinish || a.marks?.length ? '' : '~'}${f}`;
+  return a.actualStart ? String(Math.round(fractionOf(a, time + DAY - 1, 'actual', true) * 100)) : '';
 }
 
 /** WBS 트리 순서로 묶음 행과 작업 행을 펼친다(접힌 묶음 아래는 생략). */

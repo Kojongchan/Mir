@@ -117,7 +117,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
         <div className="spacer" />
         {progress && (
           <span className="sim-dock__kpi tabular" title="기준일까지의 계획·실적 공정률(공정현황과 같은 계산) · 진행 중 작업 · 완료 작업">
-            {rate && <>계획 공정률 <strong>{(rate.planned * 100).toFixed(1)}%</strong>{rate.actual !== null && <> · 실적 <strong>{(rate.actual * 100).toFixed(1)}%</strong>{rate.guessed > 0.0005 && <span className="muted" title="시작만 적혀 있고 완료일도 진도율도 없는 작업을 기간으로 어림잡은 몫"> (추정 {(rate.guessed * 100).toFixed(1)})</span>}</>}</>}
+            {rate && <>계획 공정률 <strong>{(rate.planned * 100).toFixed(1)}%</strong>{rate.actual !== null && <> · 실적 <strong>{(rate.actual * 100).toFixed(1)}%</strong></>}</>}
             <span className="muted"> · 진행 {progress.activeCount} · 완료 {progress.doneCount}</span>
             {rate && sim.cost.size > 0 && <span className="muted"> · {rate.actual === null ? '계획' : '실적'} 공사비 {won((rate.actual ?? rate.planned) * rate.total)} / {won(rate.total)}</span>}
           </span>

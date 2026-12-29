@@ -2,7 +2,7 @@ import { plannedPct, withPct, type ActRef, type DayProgress, type TodayAct } fro
 
 /**
  * 공사일보 「공정 실적」 줄: 작업마다 그날까지의 누계 진도율(%). 지난 값과 계획 값을 곁에 두고 적는다. 100 % = 완료.
- * 비워 두면 진도율 없이 「진행」으로 저장된다(공정률은 기간으로 추정).
+ * 비워 두면 진도율 없이 「진행」으로 저장된다 — 공정률에는 지난번 값(처음이면 0 %)이 그대로 쓰인다.
  */
 export function DayProgressRows({ rows, date, acts, lastPct, onChange }: {
   rows: readonly DayProgress[]; date: string; acts: readonly TodayAct[]; lastPct: (ref: ActRef) => number | null; onChange: (rows: DayProgress[]) => void;
@@ -35,7 +35,7 @@ export function DayProgressRows({ rows, date, acts, lastPct, onChange }: {
           );
         })}
       </ul>
-      {blank > 0 && <p className="muted daily-prog__blank">진도율을 비워 둔 작업 {blank}개는 기간으로 어림잡아 공정률에 넣습니다.</p>}
+      {blank > 0 && <p className="muted daily-prog__blank">진도율을 비워 둔 작업 {blank}개는 지난번 값 그대로(처음이면 0%) 계산됩니다.</p>}
     </>
   );
 }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteMonthlyRecord, saveMonthlyRecord, type MonthlyRecord } from '../../lib/dashboard';
 import { errMessage } from '../../lib/errors';
-import { currentLine, monthLines, splitText, type MonthLine, type ProgressGap, type SiteProgress } from '../../lib/sim45d/siteProgress';
+import { currentLine, monthLines, unmeasuredText, type MonthLine, type ProgressGap, type SiteProgress } from '../../lib/sim45d/siteProgress';
 import type { SiteProgressLoad } from '../../lib/sim45d/siteProgressData';
 import { TrendChart } from '../TrendChart';
 import { won } from '../sim45d/ProgressChart';
@@ -10,7 +10,7 @@ import { won } from '../sim45d/ProgressChart';
 const GAPS = [
   { key: 'missing', label: '기록 없음', note: '계획상 끝났는데 실적이 없습니다. 실제로 했으면 공사일보에 적어 주세요 — 지금은 0 %로 계산합니다.' },
   { key: 'overdue', label: '늦음', note: '시작했고 계획 끝이 지났는데 아직 완료가 아닙니다.' },
-  { key: 'estimated', label: '추정', note: '진도율이 없어 기간으로 어림잡은 작업입니다. 공사일보에 진도율(%)을 적으면 그 값을 씁니다.' },
+  { key: 'unmeasured', label: '진도율 없음', note: '시작한 기록만 있고 얼마나 했는지는 없습니다. 지금은 0 %로 셉니다. 공사일보에 진도율(%)을 적으면 그만큼 올라갑니다.' },
 ] as const;
 type GapKey = (typeof GAPS)[number]['key'];
 const GAPS_SHOWN = 8;
@@ -68,14 +68,14 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
         </header>
         <div className="auto-prog__kpis">
           <div><span>계획</span><b className="tabular">{planned.toFixed(1)}<small>%</small></b></div>
-          <div><span>실적</span><b className="tabular">{actual === null ? '—' : <>{actual.toFixed(1)}<small>%</small></>}</b>{!now?.editId && splitText(p) && <span className="auto-prog__split tabular">{splitText(p)}</span>}</div>
+          <div><span>실적</span><b className="tabular">{actual === null ? '—' : <>{actual.toFixed(1)}<small>%</small></>}</b></div>
           <div className={diff === null ? '' : diff < 0 ? 'is-behind' : 'is-ahead'}><span>차이</span><b className="tabular">{diff === null ? '—' : <>{diffText(diff)}<small>%p</small></>}</b></div>
           <p className="muted">
             오늘까지 값입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
-            {p.estimatedPct > 0 && ' 「추정」은 시작만 적혀 있고 완료일도 진도율도 없는 작업을 기간으로 어림잡은 몫입니다. 공사일보에 진도율을 적으면 기록으로 바뀝니다.'}
             {now?.editId && ' 이번 달은 손으로 고친 값입니다.'}
           </p>
         </div>
+        {!now?.editId && p.unmeasured.length > 0 && <p className="auto-prog__warn">실적은 기록된 것만 셉니다. {unmeasuredText(p)}했습니다. <button type="button" className="cde-link" onClick={() => setGap('unmeasured')}>어떤 작업인지 보기</button></p>}
         {!p.known && <p className="auto-prog__warn">아직 실적 기록이 없어 계획만 보입니다. 공사일보 「공정 실적」에 진도율을 적으면 실적이 나타납니다.</p>}
         {load.modelFailed.length > 0 && <p className="auto-prog__warn">{load.modelFailed.join(' · ')}: 모델 속성의 실적을 읽지 못해 실적이 실제보다 낮게 보일 수 있습니다. 새로 고침해 주세요.</p>}
         {load.waiting.length > 0 && <p className="muted auto-prog__note">확정 공정표가 없어 빠진 대상: {load.waiting.join(' · ')}</p>}

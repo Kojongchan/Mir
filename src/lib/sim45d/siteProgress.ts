@@ -1,10 +1,10 @@
 /**
  * 현장 공정률 자동 계산(방향 문서 2단계): 확정 공정표(계획) + 실적(P6 · 모델 속성 A5 · 공사일보 진도율) + 작업별 공사비 → 월별 계획·실적.
  * 순수 계산. 공정현황·사업개요가 같은 값을 쓴다 — 저장하지 않고 볼 때마다 계산한다(원본은 한 곳, D46).
- * 실적은 기록된 만큼만: 계획이 지났는데 기록이 없는 작업은 0 으로 두고 「기록 빠짐」으로 알린다.
+ * 실적은 기록된 만큼만(D47): 기록이 없는 작업, 시작만 있고 진도율이 없는 작업은 0 으로 두고 「확인할 작업」으로 알린다.
  */
 import { parseXerDate, type P6Activity, type P6Schedule } from '../p6/schedule';
-import { fractionOf, groupOfActivity, hasActuals, isGuessed, monthEnd, monthsOf, prevMonth, progressOf, weightOf, ymOf } from './earned';
+import { fractionOf, groupOfActivity, hasActuals, isUnmeasured, monthEnd, monthsOf, prevMonth, progressOf, weightOf, ymOf } from './earned';
 import { actWhere } from './today';
 
 /** 공정표가 확정된 구조물 하나. schedule 은 실적을 넣은 것(applyActuals). */
@@ -44,9 +44,9 @@ export interface SiteProgress {
   missing: ProgressGap[];
   /** 시작했고 계획 끝이 지났는데 안 끝난 작업. */
   overdue: ProgressGap[];
-  /** 시작만 적히고 진도율이 없어 기간으로 추정한 작업과, 실적 % 중 그 추정이 차지하는 몫(%p). */
-  estimated: ProgressGap[];
-  estimatedPct: number;
+  /** 시작만 적히고 진도율이 없어 0 으로 센 작업과, 그 작업들이 전체에서 차지하는 무게(%) — 실적이 이만큼까지 낮게 보일 수 있다. */
+  unmeasured: ProgressGap[];
+  unmeasuredPct: number;
 }
 
 const pct1 = (f: number) => Math.round(f * 1000) / 10;
@@ -77,8 +77,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
     return { ym, planned: pct1(p.plan), actual: before ? pct1(p.act) : null, billing: before && weighted ? Math.round((p.act - before.act) * p.total) : null, current };
   });
 
-  const missing: ProgressGap[] = [], overdue: ProgressGap[] = [], estimated: ProgressGap[] = [];
-  let guessed = 0;
+  const missing: ProgressGap[] = [], overdue: ProgressGap[] = [], unmeasured: ProgressGap[] = [];
   const rows = targets.map((t) => {
     const cost = costOf(t), by = cost.size ? cost : null, p = progressOf(t.schedule, cost, now);
     const groupOf = groupOfActivity(t.schedule), groups = new Map<string, { total: number; plan: number; act: number }>();
@@ -95,7 +94,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
       if (a.actualFinish) continue;
       if (!a.actualStart) { if (pf && pf < today) missing.push(gap()); continue; }
       if (pf && pf < today) overdue.push(gap());
-      if (isGuessed(a, now) && w > 0) { estimated.push(gap()); guessed += w * fractionOf(a, now, 'actual', tKnown); }
+      if (isUnmeasured(a, now) && w > 0) unmeasured.push(gap());
     }
     return { id: t.id, name: t.name, source: t.source, total: Math.round(p.total), planned: pct1(p.planned), actual: p.actual === null ? null : pct1(p.actual),
       groups: [...groups].map(([name, g]): ProgressRow => ({ name, total: Math.round(g.total), planned: pct1(g.plan / g.total), actual: tKnown ? pct1(g.act / g.total) : null })) };
@@ -103,7 +102,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
   const heavy = (a: ProgressGap, b: ProgressGap) => b.weight - a.weight || a.plannedFinish.localeCompare(b.plannedFinish);
   const p = at(now);
   return { weighted, known, planned: pct1(p.plan), actual: known ? pct1(p.act) : null, total: Math.round(p.total), months, targets: rows,
-    missing: missing.sort(heavy), overdue: overdue.sort(heavy), estimated: estimated.sort(heavy), estimatedPct: p.total ? pct1(guessed / p.total) : 0 };
+    missing: missing.sort(heavy), overdue: overdue.sort(heavy), unmeasured: unmeasured.sort(heavy), unmeasuredPct: p.total ? pct1(unmeasured.reduce((n, g) => n + g.weight, 0) / p.total) : 0 };
 }
 
 /** 공정현황 표 한 줄: 자동 값, 사람이 고친 달은 고친 값(자동 값은 곁에 남긴다). */
@@ -126,9 +125,9 @@ export function monthLines(auto: readonly ProgressMonth[], manual: readonly { id
   return [...out.values()].sort((a, b) => a.ym.localeCompare(b.ym));
 }
 
-/** 실적이 기록과 추정으로 어떻게 나뉘는지(추정이 없으면 빈 글) — 큰 숫자 곁에 늘 붙인다. */
-export function splitText(p: Pick<SiteProgress, 'actual' | 'estimatedPct'>): string {
-  return p.actual === null || !p.estimatedPct ? '' : `기록 ${(p.actual - p.estimatedPct).toFixed(1)}% + 추정 ${p.estimatedPct.toFixed(1)}%`;
+/** 진도율이 없어 0 으로 센 작업이 있으면 한 줄로(없으면 빈 글) — 큰 숫자 곁에 늘 붙인다. */
+export function unmeasuredText(p: Pick<SiteProgress, 'unmeasured' | 'unmeasuredPct' | 'weighted'>): string {
+  return p.unmeasured.length ? `진도율 없는 작업 ${p.unmeasured.length}개(${p.weighted ? '공사비' : '기간'}의 ${p.unmeasuredPct.toFixed(1)}%)는 0%로 계산` : '';
 }
 
 /** 지금 공정률: 이번 달을 고쳤으면 고친 값, 아니면 자동 값. */

@@ -77,7 +77,8 @@ export function actualsFromModel(objects: ActualObject[], codes: ReadonlySet<str
 
 /**
  * 공정표에 모델 실적을 넣는다(실적이 비어 있는 작업만): 실적 시작·완료, 상태, 현재 일정(시작 = 실적 시작, 끝났으면 종료 = 실적 종료).
- * 진도율이 적힌 작업은 그 기록을 붙이고, 끝나지 않았으면 종료를 「데이터 기준일 + 남은 만큼(계획 기간 × 남은 %)」으로 본다.
+ * 진도율이 적힌 작업은 그 기록을 붙인다. 끝나지 않은 작업의 종료는 「데이터 기준일 + 남은 만큼(계획 기간 × 남은 %)」 — 완료 기록이 없는데
+ * 계획 끝이 지났다고 4D 가 다 된 것으로 칠하지 않게.
  * 계획 날짜(plannedStart·plannedFinish)는 그대로 — 늦음/빠름과 '실적 누락' 검토의 기준. 데이터 기준일은 가장 늦은 실적일까지 당긴다.
  */
 export function applyActuals(s: P6Schedule, m: ModelActuals | null): { schedule: P6Schedule; filled: number } {
@@ -88,22 +89,32 @@ export function applyActuals(s: P6Schedule, m: ModelActuals | null): { schedule:
   const activities = s.activities.map(a => {
     const x = m.byCode.get(a.code);
     if (!x) return a;
+    if (a.actualStart) return a.actualFinish || !x.marks?.length ? a : { ...a, marks: mergeMarks(a.marks ?? [], x.marks) };
     const marks = x.marks?.length ? { marks: x.marks } : {};
-    if (a.actualStart) return a.actualFinish ? a : { ...a, ...marks };
     filled++;
     const actualStart = `${x.start} 08:00`, actualFinish = x.finish ? `${x.finish} 17:00` : null;
-    const finish = actualFinish ?? forecastFinish(a, x.marks, dataDate) ?? (a.finish && a.finish > actualStart ? a.finish : actualStart);
+    const finish = actualFinish ?? forecastFinish(a, x, dataDate);
     return { ...a, ...marks, actualStart, actualFinish, start: actualStart, finish, status: actualFinish ? 'TK_Complete' : 'TK_Active', remainingDays: actualFinish ? 0 : a.remainingDays };
   });
   return { schedule: { ...s, activities, dataDate }, filled };
 }
 
-/** 진도율이 적힌 미완료 작업의 예상 종료 — 데이터 기준일부터 계획 기간 × 남은 비율(적어도 하루). 기록이 없으면 null. */
-function forecastFinish(a: P6Activity, marks: readonly ProgressMark[] | undefined, dataDate: string | null): string | null {
-  const last = marks?.at(-1);
-  const s = Date.parse((a.plannedStart ?? a.start ?? '').slice(0, 10)), f = Date.parse((a.plannedFinish ?? a.finish ?? '').slice(0, 10));
-  if (!last || !Number.isFinite(s) || !Number.isFinite(f)) return null;
-  const from = [last.date, (dataDate ?? '').slice(0, 10)].sort().at(-1)!;
-  const days = Math.max(1, Math.ceil((Math.max(0, f - s) / 86_400_000 + 1) * (1 - last.pct / 100)));
-  return `${new Date(Date.parse(from) + days * 86_400_000).toISOString().slice(0, 10)} 17:00`;
+/** P6 진척률과 공사일보 진도율을 날짜순으로(같은 날이면 공사일보). */
+function mergeMarks(p6: readonly ProgressMark[], log: readonly ProgressMark[]): ProgressMark[] {
+  const days = new Set(log.map((m) => m.date));
+  return [...p6.filter((m) => !days.has(m.date)), ...log].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * 끝나지 않은 작업의 예상 종료 — 데이터 기준일부터 계획 기간 × 남은 비율(적어도 하루). 진도율이 없으면 남은 것을 전부로 보되
+ * 계획 끝이 더 늦으면 계획대로.
+ */
+function forecastFinish(a: P6Activity, x: ActivityActual, dataDate: string | null): string {
+  const last = x.marks?.at(-1), plan = a.plannedFinish ?? a.finish ?? '';
+  const s = Date.parse((a.plannedStart ?? a.start ?? '').slice(0, 10)), f = Date.parse(plan.slice(0, 10));
+  const span = Number.isFinite(s) && Number.isFinite(f) ? Math.max(0, f - s) / 86_400_000 + 1 : Math.max(1, a.durationDays);
+  const from = [last?.date ?? x.start, (dataDate ?? '').slice(0, 10)].sort().at(-1)!;
+  const days = Math.max(1, Math.ceil(span * (1 - (last?.pct ?? 0) / 100)));
+  const at = `${new Date(Date.parse(from) + days * 86_400_000).toISOString().slice(0, 10)} 17:00`;
+  return !last && plan > at ? plan : at;
 }

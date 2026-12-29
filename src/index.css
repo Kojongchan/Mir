@@ -10733,7 +10733,6 @@ textarea.input {
 .auto-prog__head > .muted { font-size: 13px; }
 .auto-prog__gaps a, .auto-prog__more a { color: var(--color-brand-primary); }
 .auto-prog__bar-name a { color: inherit; }
-.auto-prog__kpis span.auto-prog__split { font-size: 12px; }
 .auto-prog__head h3 { margin: 0; }
 .auto-prog__tag, .auto-prog__fixed { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--color-brand-primary) 14%, transparent); color: var(--color-brand-primary); }
 .auto-prog__fixed { margin-left: 6px; background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; }

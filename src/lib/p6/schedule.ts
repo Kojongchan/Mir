@@ -22,8 +22,8 @@ export interface P6Wbs {
   path: string;
 }
 
-/** 공사일보에 적은 진도율(누계 %, 그날 작업을 마친 뒤). XER 에는 없고 applyActuals 가 붙인다. */
-export interface ProgressMark { date: string; pct: number }
+/** 진도율 기록 하나(누계 %, 그날 작업을 마친 뒤). 공사일보에 적은 값은 applyActuals 가 붙이고, 진행 중 작업의 P6 진척률은 from 'p6'. */
+export interface ProgressMark { date: string; pct: number; from?: 'p6' }
 
 export interface P6Activity {
   /** XER 내부 task_id(파일마다 바뀜 — 저장 키로 쓰지 않는다). */
@@ -73,6 +73,14 @@ export interface P6Schedule {
   wbs: P6Wbs[];
   activities: P6Activity[];
   relations: P6Relation[];
+}
+
+/** 진행 중 작업의 P6 진척률(데이터 기준일 값) — 물리 진척률 방식이면 그 값, 아니면 기간 진척률(1 − 잔여/원래 기간). 0 이면 없음. */
+function p6Mark(t: Record<string, string>, dataDate: string | undefined): ProgressMark | null {
+  if (!t.act_start_date || t.act_end_date || !dataDate) return null;
+  const target = num(t.target_drtn_hr_cnt);
+  const pct = t.complete_pct_type === 'CP_Phys' ? num(t.phys_complete_pct) : target > 0 ? (1 - num(t.remain_drtn_hr_cnt) / target) * 100 : 0;
+  return pct > 0 ? { date: dataDate.slice(0, 10), pct: Math.min(100, Math.round(pct * 10) / 10), from: 'p6' } : null;
 }
 
 /** XER 문서에서 프로젝트 하나를 읽는다(projectId 생략 시 첫 프로젝트). */
@@ -131,6 +139,7 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
   const codeOf = new Map(tasks.map(t => [t.task_id, t.task_code]));
   const activities: P6Activity[] = tasks.map(t => {
     const hpd = calHours.get(t.clndr_id) ?? hoursPerDay;
+    const mark = p6Mark(t, project.last_recalc_date);
     return {
       taskId: t.task_id,
       code: t.task_code,
@@ -151,6 +160,7 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
       constraint: t.cstr_type ? { type: t.cstr_type, date: t.cstr_date || null } : null,
       codes: taskCodes.get(t.task_id) ?? {},
       udfs: taskUdfs.get(t.task_id) ?? {},
+      ...(mark ? { marks: [mark] } : {}),
     };
   });
 

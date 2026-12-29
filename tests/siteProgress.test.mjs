@@ -83,9 +83,8 @@ test('현장 공정률: 계획·실적·확인할 작업', () => {
   assert.equal(p.actual, 55);             // F 400 + K 150 — 기둥은 기록이 없어 0
   assert.deepEqual(p.missing.map(g => g.code), ['C']);
   assert.deepEqual(p.overdue.map(g => g.code), []);
-  assert.deepEqual(p.estimated, []);
-  assert.equal(p.estimatedPct, 0);
-  assert.equal(S.splitText(p), '');
+  assert.deepEqual(p.unmeasured, []);
+  assert.equal(S.unmeasuredText(p), '');
   assert.equal(p.missing[0].where, '가람교 하부공');
   assert.deepEqual(p.targets[0].groups.map(g => [g.name, g.planned, g.actual]), [['하부공', 100, 68.8], ['상부공', 0, 0]]);
   const m = Object.fromEntries(p.months.map(x => [x.ym, x]));
@@ -95,11 +94,11 @@ test('현장 공정률: 계획·실적·확인할 작업', () => {
   assert.deepEqual([m['2027-01'].planned, m['2027-01'].actual, m['2027-01'].billing], [100, null, null]);
 });
 
-test('진도율 없이 시작만 적으면 「추정」, 계획 끝이 지났으면 「늦음」', () => {
+test('진도율 없이 시작만 적으면 0 으로 세고 알린다(기간으로 어림잡지 않는다), 계획 끝이 지났으면 「늦음」', () => {
   const p = S.siteProgress([target(withLogs([{ log_date: '2026-11-22', progress: [row('C')] }]))], TODAY);
-  assert.deepEqual(p.estimated.map(g => g.code), ['C']);
-  assert.equal(S.splitText(p), '기록 0.0% + 추정 9.9%');
-  assert.equal(p.estimatedPct, 9.9); // 기둥 100/1000 × 0.99 — 완료 기록이 없으면 100 % 로 치지 않는다
+  assert.equal(p.actual, 0);
+  assert.deepEqual(p.unmeasured.map(g => g.code), ['C']);
+  assert.equal(S.unmeasuredText(p), '진도율 없는 작업 1개(공사비의 10.0%)는 0%로 계산');
   assert.deepEqual(p.overdue.map(g => g.code), ['C']);
   assert.deepEqual(p.missing.map(g => g.code), ['F']);
 });
@@ -137,4 +136,13 @@ test('고친 달은 고친 값을 쓰고 자동 값을 곁에 남긴다', () => 
   assert.deepEqual(lines.map(l => [l.ym, l.actual, l.editId]), [['2026-10', 1, 'm0'], ['2026-11', 40, null], ['2026-12', 60, 'm1'], ['2027-01', null, null]]);
   assert.equal(S.currentLine(lines).auto.actual, 55);
   assert.equal(S.currentLine(S.monthLines(p.months, [])).actual, 55);
+});
+
+test('4D: 완료 기록이 없으면 계획 끝이 지나도 다 된 것으로 보지 않는다', () => {
+  const c = withLogs([{ log_date: '2026-11-22', progress: [row('C')] }, { log_date: '2026-12-26', progress: [row('K', 50)] }]).activities.find(a => a.code === 'C');
+  assert.equal(c.plannedFinish.slice(0, 10), '2026-11-30');
+  assert.equal(c.finish.slice(0, 10), '2027-01-05'); // 데이터 기준일 12-26 + 계획 10일
+  // 계획 끝이 더 늦으면 계획대로
+  const d = withLogs([{ log_date: '2026-12-26', progress: [row('D')] }]).activities.find(a => a.code === 'D');
+  assert.equal(d.finish.slice(0, 10), '2027-01-19');
 });
