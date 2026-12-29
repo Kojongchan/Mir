@@ -151,10 +151,10 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
     if (!src) throw new Error(`${NO_CONFIRMED} AI 연결로는 plan_schedule 로 안을 비교한 뒤 save_plan_settings(adopt) 로 채택.`);
     if (src.kind === 'draft') return adoptedSchedule(row.data)!;
     const f = src.file;
-    const key = `${f.accItemId}|${JSON.stringify(row.data.p6Sheet ?? null)}`; // 엑셀은 열 맞춤이 바뀌면 다시 읽는다
+    const key = `${f.accItemId}|${JSON.stringify([row.data.p6Sheet ?? null, row.data.p6Scope ?? null])}`; // 엑셀 열 맞춤·범위가 바뀌면 다시 읽는다
     const hit = schedules.get(key);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.s;
-    const s = (await readScheduleFile(await ctx.acc.fileBytes(f.accProjectId, f.accItemId), f.name, row.data.p6Sheet)).schedule;
+    const s = (await readScheduleFile(await ctx.acc.fileBytes(f.accProjectId, f.accItemId), f.name, row.data.p6Sheet, row.data.p6Scope)).schedule;
     schedules.set(key, { s, at: Date.now() });
     return s;
   };

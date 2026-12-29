@@ -33,3 +33,33 @@ export function wbsScope(s: P6Schedule, maxDepth = 6) {
   });
   return { nodes, under };
 }
+
+// --- 이 대상의 범위(노선 전체 공정표에서 한 구조물·한 공구만) ---------------------------
+
+export interface ScopeNode { /** WBS 코드 경로(저장하는 값). */ path: string; names: string[]; count: number }
+
+/** 고를 수 있는 WBS 전부(작업이 든 것) — 위에서부터. */
+export function scopeNodes(s: P6Schedule): ScopeNode[] {
+  const byId = new Map(s.wbs.map(w => [w.id, w])), counts = new Map<string, number>();
+  for (const a of s.activities) for (let w = byId.get(a.wbsId); w; w = w.parentId ? byId.get(w.parentId) : undefined) counts.set(w.id, (counts.get(w.id) ?? 0) + 1);
+  return s.wbs.filter(w => w.path && counts.has(w.id)).map(w => {
+    const names: string[] = [];
+    for (let x: typeof w | undefined = w; x && x.path; x = x.parentId ? byId.get(x.parentId) : undefined) names.unshift(x.name);
+    return { path: w.path, names, count: counts.get(w.id)! };
+  });
+}
+
+const squash = (v: string) => v.toLowerCase().replace(/[\s()[\]{}·,._~-]+/g, '');
+
+/** 대상 이름(「연제교 상선」)과 같은 WBS(「연제교(상선)」) — 작업이 많은 것부터. */
+export function suggestScope(nodes: readonly ScopeNode[], target: string): ScopeNode[] {
+  const t = squash(target);
+  return nodes.filter(n => { const k = squash(n.names[n.names.length - 1]); return k.length >= 3 && (t.includes(k) || (t.length >= 3 && k.includes(t))); }).sort((a, b) => b.count - a.count);
+}
+
+/** 찾기: 낱말이 모두 경로(이름·코드)에 든 WBS — 얕은 것·작업이 많은 것부터. */
+export function searchScope(nodes: readonly ScopeNode[], query: string): ScopeNode[] {
+  const terms = query.split(/\s+/).map(squash).filter(Boolean);
+  if (!terms.length) return [];
+  return nodes.filter(n => { const all = `${squash(n.names.join(' '))} ${squash(n.path)}`; return terms.every(t => all.includes(t)); }).sort((a, b) => a.names.length - b.names.length || b.count - a.count);
+}

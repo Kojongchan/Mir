@@ -13,7 +13,7 @@ export type Cell = string | number | null | undefined;
 export interface SheetGrid { name: string; rows: Cell[][]; /** 1904 날짜 체계(예전 맥 엑셀). */ date1904?: boolean }
 
 /** 열의 뜻. group(공종 열)은 여러 개라 SheetMap.groups 에 따로 둔다. */
-export type SheetRole = 'code' | 'rowId' | 'name' | 'start' | 'finish' | 'period' | 'duration' | 'actualStart' | 'actualFinish' | 'pct' | 'pred' | 'level' | 'wbs';
+export type SheetRole = 'code' | 'rowId' | 'name' | 'start' | 'finish' | 'period' | 'duration' | 'actualStart' | 'actualFinish' | 'pct' | 'pred' | 'level' | 'wbs' | 'wbsName' | 'status';
 
 export const SHEET_ROLES: readonly { key: SheetRole; label: string; hint: string }[] = [
   { key: 'name', label: '작업명', hint: '꼭 필요' },
@@ -29,6 +29,8 @@ export const SHEET_ROLES: readonly { key: SheetRole; label: string; hint: string
   { key: 'rowId', label: '줄 번호', hint: '선행 작업이 줄 번호로 적힌 표(MS Project)' },
   { key: 'level', label: '개요 수준', hint: '1·2·3 처럼 깊이를 적은 열' },
   { key: 'wbs', label: 'WBS 코드', hint: '「1.2.3」 또는 「현장.교량.하부」' },
+  { key: 'wbsName', label: 'WBS 이름', hint: '코드 대신 보일 이름(P6 의 WBS Name)' },
+  { key: 'status', label: '상태(P6)', hint: 'Completed 면 적힌 시작·완료가 실적' },
 ];
 
 /** 저장하는 열 맞춤 — 열은 번호가 아니라 제목으로 기억한다(다시 올린 표에 열이 늘어도 맞게). '' = 쓰지 않음. */
@@ -125,6 +127,8 @@ export function guessRole(label: string): Guess {
   if (/^(id|no|번호|순번|연번)$/.test(t)) return 'rowId';
   if (/^(outlinelevel|개요수준|수준|level|레벨|wbslevel|단계)$/.test(t)) return 'level';
   if (/^(wbs|wbsid|wbscode|wbs코드|wbs번호)$/.test(t)) return 'wbs';
+  if (/^(wbsname|wbs명|wbs이름)$/.test(t)) return 'wbsName';
+  if (/^(statuscode|activitystatus)$/.test(t)) return 'status';
   if (/^(predecessors?|predecessordetails|predlist|선행|선행작업|선행공정|선행액티비티)$/.test(t)) return 'pred';
   if (/후행|successor|잔여|remaining|여유|float|자원|resource|비고|remark|보할|여부|누계|금액|수량|단가|계획.*(률|율|%)|예정.*(률|율|%)/.test(t)) return null;
   if (/(진도|진척|공정|완료|달성|실적|시공)(률|율|%)|완료%|%완료|%?complete%?|completepct|percent|실적%|진도%/.test(t)) return 'pct';
@@ -134,7 +138,7 @@ export function guessRole(label: string): Guess {
   if (/시작|착수|착공|개시|start/.test(t)) return actual ? 'actualStart' : 'start';
   if (/완료|종료|준공|finish|end(date)?$|끝/.test(t)) return actual ? 'actualFinish' : 'finish';
   if (/^(taskname|activityname|작업이름|작업명|작업명칭|액티비티명|공정명|공정|작업내용|name|이름|task|activity|세부작업|세부공정|작업|내용)$/.test(t)) return 'name';
-  if (/^(대공종|중공종|소공종|세부공종|공종|공종명|대분류|중분류|소분류|세분류|구분|분류|구간|구조물|부위|위치|공구|노선|lv\d|level\d|wbsname|wbs명|wbs이름)$/.test(t)) return 'group';
+  if (/^(대공종|중공종|소공종|세부공종|공종|공종명|대분류|중분류|소분류|세분류|구분|분류|구간|구조물|부위|위치|공구|노선|lv\d|level\d)$/.test(t)) return 'group';
   return null;
 }
 
@@ -251,7 +255,9 @@ interface Row {
   line: number; name: string; rawName: string; code: string; rowId: string;
   start: string | null; finish: string | null; days: number | null;
   actualStart: string | null; actualFinish: string | null; pct: number | null;
-  pred: string; level: number | null; wbs: string; groups: string[];
+  pred: string; level: number | null; wbs: string; wbsName: string; groups: string[];
+  /** 시작·완료가 같은 시각(엑셀 날짜 값에 시각까지 있을 때) — P6 의 마일스톤. */
+  instant: boolean;
 }
 
 const indentOf = (v: Cell) => (typeof v === 'string' ? /^[\s\u00a0\u3000]*/.exec(v)![0].length : 0);
@@ -314,8 +320,10 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
   const at = Object.fromEntries(SHEET_ROLES.map(r => [r.key, idx(r.key)])) as Record<SheetRole, number>;
   const gi = map.groups.map(g => labels.indexOf(g));
   const body = grid.rows.slice(map.header + map.headerRows);
+  // P6 엑셀은 제목 다음 줄에 사람이 읽는 제목이 한 번 더 있다 — 첫 값 보기에서는 건너뛴다
+  const values = at.name >= 0 && guessRole(text(body[0]?.[at.name])) === 'name' ? body.slice(1) : body;
   const columns = labels.map((label, i) => {
-    const v = body.find(r => text(r?.[i]))?.[i];
+    const v = values.find(r => text(r?.[i]))?.[i];
     const d = /date|일$|시작|완료|종료|착수|착공|준공|start|finish/i.test(label) ? sheetDate(v, 'start', grid.date1904) : null;
     return { label, sample: d ? d.date : text(v).slice(0, 40) };
   });
@@ -340,6 +348,10 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
     const start = sheetDate(cell(r, at.start), 'start', d1904), finish = sheetDate(cell(r, at.finish), 'finish', d1904);
     const span = at.period >= 0 ? splitPeriod(cell(r, at.period), d1904) : null;
     const as = sheetDate(cell(r, at.actualStart), 'start', d1904), af = sheetDate(cell(r, at.actualFinish), 'finish', d1904);
+    // P6 엑셀의 「Start·Finish」 는 끝난(시작한) 작업이면 실제 날짜다 — 상태 열이 그렇다고 할 때만 실적으로.
+    const state = text(cell(r, at.status)).toLowerCase();
+    const done = /^(completed|tk_complete|완료)$/.test(state), begun = done || /^(in progress|tk_active|진행|진행\s?중)$/.test(state);
+    const s0 = cell(r, at.start), f0 = cell(r, at.finish);
     const rawPct = cell(r, at.pct);
     const pct = typeof rawPct === 'number' ? rawPct * pctScale : /^\d+(\.\d+)?\s*%?$/.test(text(rawPct)) ? parseFloat(text(rawPct)) : null;
     // 공종 열: 빈 칸은 위와 같은 공종(병합된 칸). 앞쪽 공종이 바뀌면 뒤쪽은 비운다.
@@ -348,9 +360,10 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
     rows.push({
       line: map.header + map.headerRows + i + 1, name: text(cell(r, at.name)), rawName: String(cell(r, at.name) ?? ''), code: text(cell(r, at.code)), rowId: text(cell(r, at.rowId)),
       start: start?.date ?? span?.start ?? null, finish: finish?.date ?? span?.finish ?? null, days: days === null ? null : days / perDay,
-      actualStart: as?.date ?? (start?.actual ? start.date : null), actualFinish: af?.date ?? (finish?.actual ? finish.date : null),
+      actualStart: as?.date ?? (start && (start.actual || begun) ? start.date : null), actualFinish: af?.date ?? (finish && (finish.actual || done) ? finish.date : null),
       pct: pct === null ? null : Math.min(100, Math.max(0, Math.round(pct * 10) / 10)),
-      pred: text(cell(r, at.pred)), level: at.level >= 0 && Number.isInteger(Number(text(r[at.level]) || NaN)) ? Number(text(r[at.level])) : null, wbs: text(cell(r, at.wbs)),
+      pred: text(cell(r, at.pred)), level: at.level >= 0 && Number.isInteger(Number(text(r[at.level]) || NaN)) ? Number(text(r[at.level])) : null, wbs: text(cell(r, at.wbs)), wbsName: text(cell(r, at.wbsName)),
+      instant: typeof s0 === 'number' && s0 === f0 && !Number.isInteger(s0),
       groups: gi.map((_, k) => fill[k] ?? '').filter(Boolean),
     });
   });
@@ -371,6 +384,11 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
   const levelOf: ((r: Row) => number) | null = at.level >= 0 && usable.some(r => r.level !== null) ? r => r.level ?? 99
     : byNumber ? r => (/^\d/.test(r.wbs) ? r.wbs.replace(/\.$/, '').split('.').length : 99)
     : indented ? r => indentOf(rawHead(r)) : null;
+
+  // P6 의 WBS 코드는 프로젝트 코드로 시작한다(311.31.1.C5) — 모두 같으면 뗀다(XER 로 올렸을 때와 같은 경로가 되게).
+  const heads0 = new Set(usable.filter(r => r.wbs).map(r => r.wbs.split('.')[0]));
+  const dropHead = !byNumber && heads0.size === 1 && usable.some(r => r.wbs.split('.').length > 2);
+  const codeSteps = (wbs: string) => { const c = wbs.split('.').filter(Boolean); return dropHead && c.length > 1 ? c.slice(1) : c; };
 
   const tasks: (Row & { path: string[] })[] = [];
   let undated = 0;
@@ -400,7 +418,7 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
       if (run.length) { stack = [...stack.slice(0, Math.max(0, stack.length - run.length)), ...run]; run = []; }
       const groups = [...r.groups], name = r.name || groups.pop() || '';
       if (!name) { undated++; continue; }
-      const wbs = r.wbs && !byNumber ? r.wbs.split('.').filter(Boolean) : [];
+      const wbs = r.wbs && !byNumber ? codeSteps(r.wbs) : [];
       tasks.push({ ...r, name, path: [...stack, ...wbs, ...groups] });
     }
   }
@@ -430,7 +448,7 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
     let start = r.start ?? (r.finish && r.days ? addDays(r.finish, -Math.max(0, Math.ceil(r.days) - 1)) : null) ?? r.actualStart ?? r.finish ?? r.actualFinish!;
     let finish = r.finish ?? (r.days ? addDays(start, Math.max(0, Math.ceil(r.days) - 1)) : null) ?? (r.start ? null : r.actualFinish) ?? start;
     if (finish < start) { [start, finish] = [finish, start]; swapped++; }
-    const single = r.days === 0 || (r.days === null && at.period < 0 && at.finish >= 0 && !(r.start && r.finish) && !(r.actualStart && r.actualFinish));
+    const single = r.days === 0 || (r.days === null && r.instant) || (r.days === null && at.period < 0 && at.finish >= 0 && !(r.start && r.finish) && !(r.actualStart && r.actualFinish));
     const milestone = single ? (r.start || !r.finish ? 'start' as const : 'finish' as const) : undefined;
     let { actualStart, actualFinish } = r;
     let pct = r.pct ?? undefined;
@@ -465,18 +483,30 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
 
   // WBS
   const wbs: DraftWbs[] = [];
-  const nodes = new Map<string, string>(), kids = new Map<string, number>();
+  // WBS 가 코드로만 적힌 표: 이름 열이 있으면 그 이름으로(그 WBS 에 바로 든 작업이 있는 단계만 알 수 있다)
+  const coded = !levelOf && at.wbs >= 0 && !byNumber;
+  const nameOf = new Map(coded ? tasks.filter(r => r.wbs && r.wbsName).map(r => [codeSteps(r.wbs).join('.'), r.wbsName]) : []);
+  if (coded && !nameOf.size && tasks.some(r => r.wbs)) notes.push('상위 공종이 이름 없이 코드(예: ' + tasks.find(r => r.wbs)!.wbs + ')로만 적혀 있습니다 — P6 에서 내보낼 때 「WBS Name」 열을 더하거나 XER 로 올리면 이름으로 보입니다.');
+  if (!rels.length && tasks.length > 20) notes.push('선행 관계가 없는 표입니다 — 순서 검토(선후행)는 할 수 없습니다. 관계까지 보려면 XER 로 올리세요.');
+  const nodes = new Map<string, string>(), kids = new Map<string, number>(), shorts = new Map<string, Set<string>>();
   tasks.forEach((r, i) => {
     let parent = '', key = '';
-    for (const name of r.path.length ? r.path : ['공정']) {
-      const k = `${key}\u0000${name}`;
+    const own = coded ? codeSteps(r.wbs) : [], codesAt = own.every((c, k) => r.path[k] === c) ? own : [];
+    for (const [depth, step] of (r.path.length ? r.path : ['공정']).entries()) {
+      const name = (depth < codesAt.length && nameOf.get(codesAt.slice(0, depth + 1).join('.'))) || step;
+      const k = `${key}\u0000${step}`;
       let code = nodes.get(k);
       if (!code) {
         const n = (kids.get(parent) ?? 0) + 1;
         kids.set(parent, n);
         code = parent ? `${parent}-${n}` : String(n);
         nodes.set(k, code);
-        wbs.push({ code, name, ...(parent ? { parent } : {}) });
+        // 경로(범위 고르기의 열쇠)는 줄이 늘어도 그대로: WBS 코드가 있으면 그 코드, 없으면 이름에서 만든 짧은 코드
+        let short = depth < codesAt.length ? step : `W${hashCode(step).slice(-5)}`;
+        const taken = shorts.get(parent) ?? new Set<string>();
+        for (let n = 2, own0 = short; taken.has(short); n++) short = `${own0}-${n}`;
+        shorts.set(parent, taken.add(short));
+        wbs.push({ code, short, name, ...(parent ? { parent } : {}) });
       }
       parent = code; key = k;
     }

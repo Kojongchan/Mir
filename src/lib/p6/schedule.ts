@@ -183,6 +183,37 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
   };
 }
 
+/**
+ * 공정표에서 이 대상의 범위만 남긴다 — 노선 전체(설계·용지·노반·궤도…, 수천 작업) XER 에서 한 구조물·한 공구만 쓸 때.
+ * paths = WBS 코드 경로(P6Wbs.path, 예 '31.1.C5.C') 여러 개. 그 아래 작업과, 양쪽이 모두 남은 관계만 남긴다. WBS 표는 위쪽 단계까지 둔다.
+ * 하나도 맞지 않으면 null — 전체를 대신 쓰면 노선 전체의 숫자가 이 대상 것처럼 나온다.
+ */
+export function scopeXer(doc: XerDoc, paths: readonly string[]): { doc: XerDoc; missed: string[] } | null {
+  if (!paths.length) return { doc, missed: [] };
+  const s = readSchedule(doc);
+  const byId = new Map(s.wbs.map(w => [w.id, w])), known = new Set(s.wbs.map(w => w.path));
+  const missed = paths.filter(p => !known.has(p)), want = paths.filter(p => known.has(p));
+  if (!want.length) return null;
+  const inside = (path: string) => want.some(p => path === p || path.startsWith(`${p}.`));
+  const tasks = new Set(s.activities.filter(a => inside(a.wbsPath)).map(a => a.taskId));
+  const wbs = new Set<string>();
+  for (const w of s.wbs) if (inside(w.path) || w.path === '') for (let x: P6Wbs | undefined = w; x && !wbs.has(x.id); x = x.parentId ? byId.get(x.parentId) : undefined) wbs.add(x.id);
+  const keep: Record<string, [string, ReadonlySet<string>][]> = {
+    PROJWBS: [['wbs_id', wbs]], TASK: [['task_id', tasks]], TASKACTV: [['task_id', tasks]], TASKRSRC: [['task_id', tasks]], TASKMEMO: [['task_id', tasks]],
+    TASKPRED: [['task_id', tasks], ['pred_task_id', tasks]], UDFVALUE: [['fk_id', tasks]],
+  };
+  return {
+    missed,
+    doc: {
+      header: doc.header,
+      tables: doc.tables.map(t => {
+        const rules = keep[t.name]?.map(([f, set]) => [t.fields.indexOf(f), set] as const).filter(([i]) => i >= 0);
+        return rules?.length ? { ...t, rows: t.rows.filter(r => rules.every(([i, set]) => set.has(r[i]))) } : t;
+      }),
+    },
+  };
+}
+
 /** 기존 4D 타임라인(lib/fourd.ts)이 쓰는 작업 목록으로. id = Activity ID(버전 간 안정). */
 export function toScheduleTasks(s: P6Schedule): ScheduleTask[] {
   const out: ScheduleTask[] = [];
@@ -252,6 +283,8 @@ export function diffSchedules(before: P6Schedule, after: P6Schedule): ScheduleDi
 
 export interface DraftWbs {
   code: string;
+  /** XER 의 WBS 코드(형제 안에서만 다르면 된다). 없으면 code. */
+  short?: string;
   name: string;
   /** 상위 WBS 코드(없으면 프로젝트 바로 아래). */
   parent?: string;
@@ -349,7 +382,7 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
     { ...WBS_DEFAULTS, wbs_id: ROOT_WBS, proj_id: PROJ, obs_id: obsId, seq_num: 0, proj_node_flag: 'Y', wbs_short_name: draft.project.code, wbs_name: draft.project.name, parent_wbs_id: '' },
     ...draft.wbs.map((w, i) => ({
       ...WBS_DEFAULTS, wbs_id: wbsIds.get(w.code), proj_id: PROJ, obs_id: obsId, seq_num: (i + 1) * 10, proj_node_flag: 'N',
-      wbs_short_name: w.code, wbs_name: w.name, parent_wbs_id: (w.parent && wbsIds.get(w.parent)) || ROOT_WBS,
+      wbs_short_name: w.short ?? w.code, wbs_name: w.name, parent_wbs_id: (w.parent && wbsIds.get(w.parent)) || ROOT_WBS,
     })),
   ]);
 

@@ -27,15 +27,18 @@ export function uploadedBytes(f: SetupFile): Promise<Uint8Array> {
 export function uploadedSchedule(data: SetupData): Promise<ReadFile> | null {
   const f = data.files.p6?.[0];
   if (!f) return null;
-  const key = `${f.accItemId}|${f.pickedAt}|${JSON.stringify(data.p6Sheet ?? null)}`;
+  const key = `${f.accItemId}|${f.pickedAt}|${JSON.stringify([data.p6Sheet ?? null, data.p6Scope ?? null])}`;
   let p = files.get(key);
   if (!p) {
-    p = uploadedBytes(f).then(b => readScheduleFile(b, f.name, data.p6Sheet));
+    p = uploadedBytes(f).then(b => readScheduleFile(b, f.name, data.p6Sheet, data.p6Scope));
     p.catch(() => files.delete(key));
     files.set(key, p);
   }
   return p;
 }
+
+/** 올린 공정표 전체(범위로 줄이기 전) — 범위를 고르는 화면용. */
+export const uploadedWhole = (data: SetupData): Promise<ReadFile> | null => uploadedSchedule({ ...data, p6Scope: undefined });
 
 /** 없거나(확정 전) 못 읽으면 null. */
 export function confirmedSchedule(data: SetupData): Promise<P6Schedule | null> {

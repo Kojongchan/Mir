@@ -9413,6 +9413,16 @@ textarea.input {
 .sim-ok { color: var(--color-success); }
 .sim-warn { color: var(--color-warning); font-size: 12px; }
 
+/* 이 대상의 범위 */
+.scope-picked { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-2); }
+.scope-picked .chip { padding: 4px 10px; font-size: 12.5px; border-radius: 999px; }
+.scope-search { width: min(420px, 100%); }
+.scope-hint { margin: var(--space-2) 0 2px; font-size: 12px; }
+.scope-list { margin: 4px 0 0; padding: 0; list-style: none; max-width: 760px; }
+.scope-list button { display: flex; justify-content: space-between; gap: var(--space-3); width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--color-border-subtle); border-radius: 0; background: transparent; text-align: left; white-space: normal; }
+.scope-list button:hover:not(:disabled) { background: var(--color-bg-subtle); }
+.scope-list button .muted { white-space: nowrap; }
+
 /* 엑셀 열 맞춤 — 왼쪽 맞춤, 오른쪽 지금 맞춤으로 읽은 작업 */
 .sheet-map { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 7fr); gap: var(--space-4); align-items: start; }
 .sheet-map__head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-2); }

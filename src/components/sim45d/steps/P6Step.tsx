@@ -5,6 +5,7 @@ import { CHECK_RULES, checkSchedule, type CheckRule } from '../../../lib/p6/chec
 import { diffSchedules, type P6Schedule } from '../../../lib/p6/schedule';
 import { isSheet, isXer, readScheduleFile } from '../../../lib/p6/sheetFile';
 import { SheetMapPanel } from './SheetMapPanel';
+import { ScopePanel } from './ScopePanel';
 import { AiBox, AiStatus, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 
@@ -17,7 +18,7 @@ interface DiffSum { summary: string; highlights: { code: string; change: string;
 
 const SEV_LABEL = { error: '오류', warn: '경고', info: '참고' } as const;
 
-export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, openP6, reopenP6, persist, opening }: StepProps) {
+export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderSlot, openP6, reopenP6, persist, opening }: StepProps) {
   const [dataDate, setDataDate] = useState('');
   const [open, setOpen] = useState<CheckRule | null>(null);
   const [explain, setExplain] = useState<Explain | null>(null);
@@ -57,7 +58,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
     try {
       url = await accFileBlobUrl(f.accProjectId, f.accItemId);
       const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-      setPrev({ name: f.name, schedule: (await readScheduleFile(bytes, f.name, data.p6Sheet)).schedule });
+      setPrev({ name: f.name, schedule: (await readScheduleFile(bytes, f.name, data.p6Sheet, data.p6Scope)).schedule });
       setDiffAi(null);
     } catch (e) {
       setStatus(`이전 공정표 읽기 실패: ${(e as Error).message}`);
@@ -103,6 +104,11 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
           <SheetMapPanel file={uploaded} data={data} canEdit={canEdit}
             onSave={map => { const next = { ...data, p6Sheet: map }; void persist(next).then(() => reopenP6(next)); }} />
         </section>
+      )}
+
+      {uploaded && (
+        <ScopePanel data={data} name={name} canEdit={canEdit}
+          onSave={scope => { const next = { ...data, p6Scope: scope.length ? scope : undefined }; void persist(next).then(() => reopenP6(next)); }} />
       )}
 
       <section className="sim-step__block">

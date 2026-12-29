@@ -68,7 +68,7 @@ test('P6 엑셀 내보내기: TASK·TASKPRED 시트, 둘째 줄 제목은 건너
   const { schedule: s, sheet, xer: out } = await F.readScheduleFile(bytes, '교량공정.xlsx');
   assert.equal(sheet.map.sheet, 'TASK');
   assert.deepEqual(s.activities.map(a => a.code), ['A1000', 'A1010', 'A1020']);
-  assert.deepEqual(wbsNames(s)(row(s, '거더').wbsId), ['P1', 'BR01', 'SUP']);
+  assert.deepEqual(wbsNames(s)(row(s, '거더').wbsId), ['BR01', 'SUP']); // 앞의 프로젝트 코드(P1)는 뗀다
   assert.equal(row(s, '말뚝').actualFinish, '2026-01-16 17:00');
   assert.equal(row(s, '말뚝').status, 'TK_Complete');
   assert.equal(row(s, '기초').actualFinish, null);
@@ -168,4 +168,54 @@ test('못 읽는 표는 까닭을 말하고, 사람이 고친 열 맞춤을 따�
   const ok = S.readSheet(grids, 'a', { ...bad.map, cols: { name: '이름표', start: '첫날', finish: '끝날' } });
   assert.equal(ok.problem, null);
   assert.deepEqual(ok.schedule.activities.map(a => a.name), ['가', '나']);
+});
+
+test('P6 엑셀(노선 전체에서 내보낸 것): 완료 상태는 적힌 날짜가 실적, 같은 시각이면 마일스톤, WBS 이름 열이 있으면 이름으로', async () => {
+  const s0 = serial('2026-03-02') + 8 / 24, f0 = serial('2026-03-10') + 17 / 24;
+  const rows = names => [
+    ['task_code', 'status_code', 'wbs_id', ...(names ? ['wbs_name'] : []), 'task_name', 'start_date', 'end_date'],
+    ['Activity ID', 'Activity Status', 'WBS Code', ...(names ? ['WBS Name'] : []), 'Activity Name', '(*)Start', '(*)Finish'],
+    ['A1', 'Completed', '700.31.C5.C', ...(names ? ['가람교'] : []), '용지 인수', s0, s0],
+    ['A2', 'Completed', '700.31.C5.C', ...(names ? ['가람교'] : []), '기초', s0, f0],
+    ['A3', 'Not Started', '700.31.C5.F', ...(names ? ['나래터널'] : []), '굴착', s0, f0],
+    ['A4', 'Not Started', '700.31.C5.F', ...(names ? ['나래터널'] : []), '개통', null, f0],
+  ];
+  const { schedule: s, sheet } = await F.readScheduleFile(book({ TASK: rows(false) }), '전체.xlsx');
+  assert.deepEqual([row(s, '용지 인수').taskType, row(s, '용지 인수').actualFinish], ['TT_Mile', '2026-03-02 17:00']);
+  assert.deepEqual([row(s, '기초').actualStart, row(s, '기초').actualFinish], ['2026-03-02 08:00', '2026-03-10 17:00']);
+  assert.deepEqual([row(s, '굴착').actualStart, row(s, '개통').taskType], [null, 'TT_FinMile']);
+  assert.equal(row(s, '기초').wbsPath, '31.C5.C'); // 프로젝트 코드(700)를 떼어 XER 과 같은 경로
+  assert.ok(sheet.notes.some(n => /WBS Name/.test(n)));
+  const named = await F.readScheduleFile(book({ TASK: rows(true) }), '전체.xlsx');
+  assert.deepEqual(wbsNames(named.schedule)(row(named.schedule, '굴착').wbsId), ['31', 'C5', '나래터널']);
+  assert.ok(!named.sheet.notes.some(n => /WBS Name/.test(n)));
+});
+
+test('이 대상의 범위: 고른 WBS 아래 작업과 그 안의 관계만, 없는 범위면 전체로 대신하지 않고 까닭을 말한다', async () => {
+  const draft = {
+    project: { code: 'LINE', name: '노선 전체', start: '2026-01-01' },
+    wbs: [{ code: 'L', short: '21', name: '용지' }, { code: 'L1', short: 'C', name: '가람교(상선)', parent: 'L' }, { code: 'N', short: '31', name: '노반' }, { code: 'N5', short: 'C5', name: '5공구', parent: 'N' },
+      { code: 'N5C', short: 'C', name: '가람교(상선)', parent: 'N5' }, { code: 'N5F', short: 'F', name: '나래터널', parent: 'N5' }],
+    activities: [['L1', '매수'], ['N5C', '기초'], ['N5C', '기둥'], ['N5C', '거더'], ['N5F', '굴착']].map(([wbs, name], i) => ({ code: `T${i}`, name, wbs, durationDays: 5, udfs: { 금액: i } })),
+    relations: [{ pred: 'T0', succ: 'T1' }, { pred: 'T1', succ: 'T2' }, { pred: 'T3', succ: 'T4' }],
+  };
+  const bytes = xer.encodeXer(xer.serializeXer(p6.buildXer(draft)), 'cp949');
+  const one = await F.readScheduleFile(bytes, '노선.xer', null, ['31.C5.C']);
+  assert.deepEqual(one.schedule.activities.map(a => a.name), ['기초', '기둥', '거더']);
+  assert.deepEqual(one.schedule.relations.map(r => `${r.pred}>${r.succ}`), ['T1>T2']);
+  assert.deepEqual([one.total, one.missed], [5, []]);
+  assert.equal(one.schedule.activities[2].udfs['금액'], 3);
+  assert.deepEqual(wbsNames(one.schedule)(one.schedule.activities[0].wbsId), ['노반', '5공구', '가람교(상선)']);
+  assert.deepEqual(p6.readSchedule(xer.parseXer(xer.decodeXer(one.xer).text)).activities, one.schedule.activities); // 4D 가 여는 파일도 같은 범위
+  const two = await F.readScheduleFile(bytes, '노선.xer', null, ['31.C5.F', '없음']);
+  assert.deepEqual([two.schedule.activities.length, two.missed], [1, ['없음']]);
+  await assert.rejects(F.readScheduleFile(bytes, '노선.xer', null, ['없음']), /범위/);
+  assert.equal((await F.readScheduleFile(bytes, '노선.xer')).xer, bytes); // 범위가 없으면 원본 그대로
+  // 이름으로 추천·찾기
+  const W = compile('src/lib/sim45d/wbsScope.ts');
+  const nodes = W.scopeNodes((await F.readScheduleFile(bytes, '노선.xer')).schedule);
+  assert.deepEqual(W.suggestScope(nodes, '가람교 상선').map(n => n.path), ['31.C5.C', '21.C']);
+  assert.deepEqual(W.searchScope(nodes, '5공구 나래').map(n => n.names.join('>')), ['노반>5공구>나래터널']);
+  assert.deepEqual(W.searchScope(nodes, '31.C5.F').map(n => n.path), ['31.C5.F']);
+  assert.deepEqual(W.searchScope(nodes, ' '), []);
 });

@@ -345,3 +345,10 @@ test('model sync: rows from confirmed schedule + links, compare with model, CSV,
   assert.ok(!S.syncCsv(r.rows, false).includes('A5_계획공정시작일'), '날짜 끄면 A5 칸 없음(스크립트가 안 넣음)');
   assert.ok(!S.DYNAMO_SCRIPT.includes('A5_실시공정시작일') && S.DYNAMO_SCRIPT.includes('IfcGUID'));
 });
+
+test('올린 공정표의 열 맞춤·범위는 아는 모양만 남긴다', () => {
+  const d = s.normalizeSetup({ p6Scope: ['31.1.C5', 3, ''], p6Sheet: { sheet: 'TASK', header: 0, headerRows: 5, cols: { name: '작업명', start: 3 }, groups: ['가', null], dataDate: '어제' } });
+  assert.deepEqual(d.p6Scope, ['31.1.C5']);
+  assert.deepEqual(d.p6Sheet, { sheet: 'TASK', header: 0, headerRows: 1, cols: { name: '작업명' }, groups: ['가'] });
+  assert.equal(s.normalizeSetup({ p6Scope: [], p6Sheet: { sheet: 1 } }).p6Scope, undefined);
+});

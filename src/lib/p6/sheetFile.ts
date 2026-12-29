@@ -1,7 +1,7 @@
 /** 공정표 파일 → 공정표. XER 은 그대로, 엑셀(xls·xlsx)·CSV 는 시트를 풀어 sheet.ts 로 읽는다. 브라우저와 서버(AI 연결)가 같이 쓴다. */
-import { readSchedule, type P6Schedule } from './schedule.js';
+import { readSchedule, scopeXer, type P6Schedule } from './schedule.js';
 import { readSheet, type Cell, type SheetGrid, type SheetMap, type SheetResult } from './sheet.js';
-import { decodeXer, encodeXer, parseXer, serializeXer } from './xer.js';
+import { decodeXer, encodeXer, parseXer, serializeXer, type XerDoc } from './xer.js';
 
 export const isXer = (name: string) => /\.xer$/i.test(name);
 export const isSheet = (name: string) => /\.(xlsx?|xlsm|csv)$/i.test(name);
@@ -41,13 +41,21 @@ export async function sheetGrids(bytes: Uint8Array, name: string): Promise<Sheet
 /** 'B3:K90' → 'A1:K90' (줄·열 번호가 엑셀과 같게). */
 const fromTop = (ref: string) => `A1:${ref.split(':')[1] ?? ref}`;
 
-export interface ReadFile { schedule: P6Schedule; /** 엑셀이면 읽은 결과(열 맞춤·알림). */ sheet: SheetResult | null; /** 4D 화면·P6 로 넘길 XER(엑셀이면 만든 것). */ xer: Uint8Array }
+export interface ReadFile { schedule: P6Schedule; /** 범위로 줄이기 전 작업 수 · 이 파일에 없는 범위. */ total: number; missed: string[]; /** 엑셀이면 읽은 결과(열 맞춤·알림). */ sheet: SheetResult | null; /** 4D 화면·P6 로 넘길 XER(엑셀이면 만든 것). */ xer: Uint8Array }
 
-/** 공정표 파일 하나를 읽는다. 못 읽으면 까닭을 담아 던진다. */
-export async function readScheduleFile(bytes: Uint8Array, name: string, map?: SheetMap | null): Promise<ReadFile> {
-  if (isXer(name)) return { schedule: readSchedule(parseXer(decodeXer(bytes).text)), sheet: null, xer: bytes };
+/** 공정표 파일 하나를 읽는다(scope = 이 대상의 WBS 코드 경로, 비면 전체). 못 읽으면 까닭을 담아 던진다. */
+export async function readScheduleFile(bytes: Uint8Array, name: string, map?: SheetMap | null, scope: readonly string[] = []): Promise<ReadFile> {
+  const finish = (full: XerDoc, sheet: SheetResult | null, whole: () => Uint8Array): ReadFile => {
+    const all = readSchedule(full), scoped = scopeXer(full, scope);
+    if (!scoped) throw new Error('고른 범위(WBS)가 이 공정표에 없습니다 — 5단계 「공정표 검토」에서 이 대상의 범위를 다시 골라 주세요.');
+    const { doc, missed } = scoped;
+    return doc === full ? { schedule: all, sheet, xer: whole(), total: all.activities.length, missed }
+      : { schedule: readSchedule(doc), sheet, xer: encodeXer(serializeXer(doc), 'utf-8'), total: all.activities.length, missed };
+  };
+  if (isXer(name)) return finish(parseXer(decodeXer(bytes).text), null, () => bytes);
   if (!isSheet(name)) throw new Error(`공정표로 읽을 수 없는 형식입니다(${name}) — XER·엑셀·CSV 로 올려 주세요.`);
   const sheet = readSheet(await sheetGrids(bytes, name), name, map);
   if (!sheet.schedule || !sheet.xer) throw new Error(`엑셀 공정표를 읽지 못했습니다 — ${sheet.problem}`);
-  return { schedule: sheet.schedule, sheet, xer: encodeXer(serializeXer(sheet.xer), 'utf-8') };
+  const made = sheet.xer;
+  return finish(made, sheet, () => encodeXer(serializeXer(made), 'utf-8'));
 }

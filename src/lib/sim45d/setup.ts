@@ -181,6 +181,8 @@ export interface SetupData {
   modelSync?: ModelSyncCheck;
   /** 올린 공정표가 엑셀일 때 사람이 확인한 열 맞춤(p6/sheet.ts). 없으면 짐작한 대로 읽는다. */
   p6Sheet?: SheetMap;
+  /** 올린 공정표에서 이 대상이 쓰는 범위 — WBS 코드 경로(예 '31.1.C5.C'). 없으면 공정표 전체. */
+  p6Scope?: string[];
 }
 
 export interface ModelSyncCheck {
@@ -286,6 +288,10 @@ export function normalizeSetup(raw: unknown): SetupData {
       groups: Array.isArray(sm.groups) ? sm.groups.filter(g => typeof g === 'string') : [],
       ...(/^\d{4}-\d{2}-\d{2}$/.test(sm.dataDate ?? '') ? { dataDate: sm.dataDate } : {}),
     };
+  }
+  if (Array.isArray(r.p6Scope)) {
+    const ok = (r.p6Scope as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 50);
+    if (ok.length) out.p6Scope = ok;
   }
   const ms = r.modelSync as ModelSyncCheck | undefined;
   if (ms && typeof ms.at === 'string' && typeof ms.modelItemId === 'string' && [ms.rows, ms.same, ms.missing].every(Number.isFinite)) out.modelSync = ms;
