@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { STATUS_LABEL, type IssueStatus } from '../../lib/issues';
-import { MEMBER_STATE_LABEL, planPosition, type MemberAct, type MemberEvent } from '../../lib/memberCard';
+import { MEMBER_STATE_LABEL, planNote, type MemberAct, type MemberEvent } from '../../lib/memberCard';
 import type { ModelTree } from '../../viewer/ModelTree';
 import type { MemberInfo } from './useMemberCard';
 import { won } from '../sim45d/ProgressChart';
@@ -102,16 +102,15 @@ function FragmentRow({ label, value, note }: { label: string; value: string; not
 }
 
 function ActRow({ a, today, projectId }: { a: MemberAct; today: string; projectId: string }) {
-  const at = planPosition(a.planStart, a.planFinish, today);
+  const note = planNote(a, today);
   return (
     <li className="member-card__act">
       <div className="member-card__act-h">
         <Link to={`/project/${projectId}/4d5d`} state={{ simFocus: { setup: a.setup, code: a.code } }} title="공정·공사비(4D/5D)에서 이 작업 보기">{a.name}</Link>
         <span className={`member-card__state member-card__state--${a.state}`}>{MEMBER_STATE_LABEL[a.state]}</span>
       </div>
-      <div className="member-card__bar" aria-hidden="true"><i style={{ width: `${Math.round((a.state === 'done' ? 1 : at) * 100)}%` }} className={`is-${a.state}`} /></div>
       <dl className="member-card__dates">
-        <dt>계획</dt><dd>{day(a.planStart)} ~ {day(a.planFinish)}</dd>
+        <dt>계획</dt><dd>{day(a.planStart)} ~ {day(a.planFinish)}{note && <span className={a.state === 'late' ? 'member-card__over' : 'muted'}> · {note}</span>}</dd>
         <dt>실적</dt><dd>{a.actualStart ? `${day(a.actualStart)} ~ ${a.actualFinish ? day(a.actualFinish) : '진행 중'}` : <span className="muted">기록 없음</span>}</dd>
         {a.cost !== null && a.cost > 0 && (
           <><dt>공사비</dt><dd>{won(a.cost)}원 <span className="muted">작업 전체{a.members > 1 && ` · 부재 ${a.members.toLocaleString()}개`}</span></dd></>

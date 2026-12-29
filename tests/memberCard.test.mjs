@@ -75,8 +75,10 @@ test('이력: 작업이 적힌 일보, 작업·위치로 이어진 TBM, 부재�
   assert.equal(events[3].note, 'P2 코핑 진행');
 });
 
-test('계획 막대: 기간 안의 오늘 자리', () => {
-  assert.equal(M.planPosition('2026-12-19', '2027-01-08', TODAY), 0.5);
-  assert.equal(M.planPosition('2027-01-10', '2027-01-20', TODAY), 0);
-  assert.equal(M.planPosition('2026-12-01', '2026-12-10', TODAY), 1);
+test('계획 날짜 안내: 진척이 아니라 남은·지난 날', () => {
+  const n = (state, planStart, planFinish) => M.planNote({ state, planStart, planFinish }, TODAY);
+  assert.equal(n('active', '2026-12-19', '2027-01-08'), '10일 남음');
+  assert.equal(n('late', '2026-12-15', '2026-12-24'), '계획 끝에서 5일 지남');
+  assert.equal(n('future', '2027-01-10', '2027-01-20'), '12일 뒤 시작');
+  assert.equal(n('plan-done', '2026-12-01', '2026-12-10'), '');
 });

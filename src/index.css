@@ -3486,6 +3486,7 @@ button.danger:hover:not(:disabled) {
   margin-top: 12px;
 }
 .member-card__act-h {
+  margin-bottom: 4px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -3494,6 +3495,7 @@ button.danger:hover:not(:disabled) {
 }
 .member-card__act-h a {
   overflow-wrap: anywhere;
+  color: var(--color-brand-primary);
 }
 .member-card__state {
   flex: none;
@@ -3513,23 +3515,9 @@ button.danger:hover:not(:disabled) {
 .member-card__state--done {
   background: color-mix(in srgb, var(--color-success) 26%, transparent);
 }
-.member-card__bar {
-  height: 4px;
-  margin: 5px 0 6px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--color-text-tertiary) 22%, transparent);
-}
-.member-card__bar i {
-  display: block;
-  height: 100%;
-  background: var(--color-brand-solid);
-}
-.member-card__bar i.is-late {
-  background: var(--color-brand-accent);
-}
-.member-card__bar i.is-done {
-  background: var(--color-success);
+.member-card__over {
+  font-weight: 600;
+  color: var(--color-error);
 }
 .member-card__dates,
 .member-card__source {
@@ -3570,8 +3558,13 @@ button.danger:hover:not(:disabled) {
   background: transparent;
   text-align: left;
   font: inherit;
-  color: var(--color-brand-solid);
+  color: var(--color-brand-primary);
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+.member-card__link:hover {
+  background: transparent;
+  text-decoration: underline;
 }
 .member-card .btn {
   margin-top: 8px;

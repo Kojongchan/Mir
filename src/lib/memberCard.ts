@@ -133,9 +133,12 @@ export function memberEvents(input: {
   return out.sort((a, b) => b.date.localeCompare(a.date) || a.kind.localeCompare(b.kind));
 }
 
-/** 계획 기간에서 오늘의 자리(0~1) — 막대 표시용. */
-export function planPosition(start: string, finish: string, today: string): number {
-  const s = Date.parse(start), f = Date.parse(finish), t = Date.parse(today);
-  if (!Number.isFinite(s) || !Number.isFinite(f) || f <= s) return t >= s ? 1 : 0;
-  return Math.min(1, Math.max(0, (t - s) / (f - s)));
+/** 계획 날짜 기준으로 남은·지난 날(진척이 아니라 날짜). 끝난 작업은 빈 글. */
+export function planNote(a: Pick<MemberAct, 'state' | 'planStart' | 'planFinish'>, today: string): string {
+  const days = (iso: string) => Math.round((Date.parse(iso) - Date.parse(today)) / 86_400_000);
+  if (a.state === 'future') return a.planStart ? `${days(a.planStart)}일 뒤 시작` : '';
+  if (a.state === 'late') return `계획 끝에서 ${-days(a.planFinish)}일 지남`;
+  if (a.state !== 'active' && a.state !== 'plan-active') return '';
+  const left = days(a.planFinish);
+  return left > 0 ? `${left}일 남음` : left === 0 ? '오늘 끝' : '';
 }
