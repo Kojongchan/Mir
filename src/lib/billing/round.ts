@@ -313,7 +313,7 @@ export function roundChecks(r: RoundResult, x: { contract: number; today: string
   if (!x.logs) add('info', 'docs', '이 기간에 쓴 공사일보가 없습니다.');
   if (r.kind !== 'opening') {
     const miss = [!x.form.workName && '공사명', !x.form.client && '발주처', !x.form.partners.some((p) => p.company) && '계약상대자'].filter(Boolean);
-    if (miss.length) add('warn', 'docs', `서류에 들어갈 ${miss.join('·')}이(가) 비어 있습니다.`);
+    if (miss.length) add('warn', 'docs', `서류에 들어갈 것을 아직 넣지 않았습니다: ${miss.join(', ')}`);
   }
   return out.sort((a, b) => 'swi'.indexOf(a.level[0]) - 'swi'.indexOf(b.level[0]));
 }

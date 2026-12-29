@@ -24,6 +24,8 @@ export interface DocInput {
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const n0 = (v: number) => (v ? Math.round(v).toLocaleString('ko-KR') : '-');
+/** 글 속 금액(0 도 0 으로 적는다). */
+const sign = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
 const nq = (v: number) => (v ? v.toLocaleString('ko-KR', { maximumFractionDigits: 4 }) : '-');
 const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
 const kdate = (s: string | undefined) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s ?? ''); return m ? `${m[1]}년 ${m[2]}월 ${m[3]}일` : '&emsp;&emsp;&emsp;년&emsp;&emsp;월&emsp;&emsp;일'; };
@@ -43,9 +45,9 @@ function facts(i: DocInput, withClaims: boolean): string {
   const work = `${esc(form.workName || '(공사명)')}${q.multi ? `(제${r.phase}차)` : ''}`;
   const rows: [string, string][] = [
     ['공사명', work],
-    ['계약금액', `일금 ${koreanWon(q.base)} (₩${n0(q.base)})`],
+    ['계약금액', `일금 ${koreanWon(q.base)} (${sign(q.base)})`],
     ['계약연월일', kdate(q.phase?.contractDate)], ['착공연월일', kdate(q.phase?.startDate)], ['준공예정일', kdate(q.phase?.endDate)],
-    ['기성금액', `일금 ${koreanWon(nowOf(r.grand))} (₩${n0(nowOf(r.grand))})<br><span>누계 ₩${n0(q.multi ? phaseCumOf(r.grand) : r.grand.cum)}</span>`],
+    ['기성금액', `일금 ${koreanWon(nowOf(r.grand))} (${sign(nowOf(r.grand))})<br><span>누계 ${sign(q.multi ? phaseCumOf(r.grand) : r.grand.cum)}</span>`],
     ['기성률', `금회 ${pct(q.now)} · 누계 ${pct(q.cum)}${q.multi ? ` · 전체 공사 ${pct(q.all)}` : ''}`],
   ];
   if (withClaims) rows.push(['계약상대자', form.partners.filter((p) => p.company).map((p) => `${esc(p.company)} 대표 ${esc(p.ceo)}`).join('<br>') || '&nbsp;']);
@@ -172,6 +174,8 @@ export function roundHtml(i: DocInput): string {
 const CSS = `
 *{box-sizing:border-box}body{margin:0;background:#e7e9ee;color:#111;font:12px/1.55 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
 .pg{position:relative;width:210mm;min-height:297mm;margin:10px auto;padding:16mm 15mm;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.18)}.pg.land{width:297mm;min-height:210mm;padding:12mm}
+/* 미리보기 창 폭에 맞춘 배율(DocsTab 이 넣는다). 인쇄는 늘 1. */
+.pg{zoom:var(--z,1)}.pg.land{zoom:var(--zl,1)}
 h1{margin:0 0 7mm;text-align:center;font-size:20px;letter-spacing:.12em}h1.serif{font-family:"Batang","바탕","Noto Serif KR",serif;font-size:24px;text-decoration:underline;text-underline-offset:6px;margin:6mm 0 12mm}h3{margin:6mm 0 2mm;font-size:13px}
 table{border-collapse:collapse;width:100%}.grid th,.grid td{border:1px solid #555;padding:3px 5px;vertical-align:middle}.grid th{background:#eef1f6;font-weight:600;text-align:center}.grid thead{display:table-header-group}.grid tr{break-inside:avoid}
 .grid.small{font-size:9px}.grid.small th,.grid.small td{padding:2px 3px}.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.c{text-align:center}.pre{white-space:pre-line}
@@ -186,5 +190,5 @@ table{border-collapse:collapse;width:100%}.grid th,.grid td{border:1px solid #55
 .n{background:#16a34a}.b{background:#64789b}.z{background:#d6dae1}.bar{display:flex;height:9px;background:#e4e7ec}.bar i{display:block;height:100%}
 .foot{position:absolute;right:15mm;bottom:8mm;margin:0;font-size:10px;color:#777}.mark{position:absolute;inset:0;display:grid;place-items:center;font-size:96px;font-weight:800;color:rgba(200,60,60,.09);transform:rotate(-28deg);pointer-events:none}
 @page{size:A4 portrait;margin:14mm 13mm}@page land{size:A4 landscape;margin:10mm}
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}.pg,.pg.land{width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page}.pg:last-child{break-after:auto}.land{page:land}.foot{position:static;text-align:right;margin-top:3mm}.cover{height:250mm}}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}.pg,.pg.land{zoom:1;width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page}.pg:last-child{break-after:auto}.land{page:land}.foot{position:static;text-align:right;margin-top:3mm}.cover{height:250mm}}
 `;

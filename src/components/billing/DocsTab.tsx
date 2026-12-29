@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DOCS, docsFor, roundName, type DocKey } from '../../lib/billing/form';
 import { roundHtml } from '../../lib/billing/docs';
 import { downloadExcel } from '../../lib/billing/excel';
@@ -16,6 +16,20 @@ export function DocsTab({ result, form, edits, logs, contract, image, place, dra
   const html = useMemo(() => roundHtml({ result, form, edits, keys, logs, contract, image, place, movedOnly, draft }), [result, form, edits, keys, logs, contract, image, place, movedOnly, draft]);
   const name = `${form.workName || '기성'} ${roundName(form, result)}`.replace(/[\\/:*?"<>|]/g, ' ').trim();
   const toggle = (k: DocKey) => onDocs(keys.includes(k) ? keys.filter((x) => x !== k) : DOCS.map((d) => d.key).filter((x) => x === k || keys.includes(x)));
+  // A4 쪽이 창 폭에 맞게 보이도록 배율만 바꾼다(인쇄 크기는 그대로).
+  const fit = useCallback(() => {
+    const f = frame.current, root = f?.contentDocument?.documentElement;
+    if (!f || !root) return;
+    const w = f.clientWidth - 40;
+    root.style.setProperty('--z', String(Math.min(1, w / 794))); root.style.setProperty('--zl', String(Math.min(1, w / 1123)));
+  }, []);
+  useEffect(() => {
+    const f = frame.current;
+    if (!f) return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(f);
+    return () => watch.disconnect();
+  }, [fit, keys.length]);
   if (result.kind === 'opening') return <p className="muted bill-note">이월은 MIR 을 쓰기 전까지 받은 기성을 옮겨 적는 회차라 제출 서류가 없습니다. 실적과 금액을 맞춘 뒤 마감하면 다음 회차의 「전회」가 됩니다.</p>;
   return (
     <div className="bill-docs">
@@ -31,7 +45,7 @@ export function DocsTab({ result, form, edits, logs, contract, image, place, dra
         {err && <p className="bill-err" role="alert">{err}</p>}
         {draft && <p className="muted bill-note">마감 전에는 서류에 「작성 중」이 찍힙니다.</p>}
       </aside>
-      {keys.length ? <iframe ref={frame} title="기성 서류 미리보기" srcDoc={html} sandbox="allow-same-origin allow-modals" /> : <p className="muted bill-note">왼쪽에서 서류를 골라 주세요.</p>}
+      {keys.length ? <iframe ref={frame} title="기성 서류 미리보기" srcDoc={html} onLoad={fit} sandbox="allow-same-origin allow-modals" /> : <p className="muted bill-note">왼쪽에서 서류를 골라 주세요.</p>}
     </div>
   );
 }

@@ -462,6 +462,30 @@ await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async
   return /WebGPU 를 쓸 수 없습니다/.test(text) ? 'WebGPU 없음 안내 표시(헤드리스)' : /열지 못했습니다/.test(text) ? `열기 실패 안내: ${text.split('\n').slice(-1)[0].slice(0, 80)}` : '시험 화면 열림';
 });
 
+// ── 6. 기성 회차(시험 메뉴를 켠 현장) — 읽기만: 만들거나 마감하지 않는다 ─────────────
+await check('기성 회차: 단계 탭·서류 미리보기·금액 일치', async () => {
+  await gotoRetry(`${P()}/billing`);
+  await page.locator('.dash-h1', { hasText: '기성내역' }).waitFor({ timeout: 40000 });
+  await sleep(1500);
+  if (!(await page.locator('.bill').count())) return { skip: '예전 기성 화면(시험 메뉴가 꺼진 현장)' };
+  if (!(await page.locator('.bill-round').count())) return '회차 없음 — 시작 안내만 확인';
+  await page.locator('.bill-kpis').waitFor({ timeout: 120000 }); // 모델 속성의 실적을 읽는 동안
+  const now = (await page.locator('.bill-kpis b').first().innerText()).replace(/[^\d-]/g, '');
+  for (const t of ['실적 확인', '내역 수량', '집계']) {
+    await page.locator('.bill-main .tbm-tab', { hasText: t }).click();
+    await page.locator('.bill-main table').first().waitFor({ timeout: 10000 });
+  }
+  const at = (await page.locator('.bill-main thead th').allInnerTexts()).findIndex(t => t.trim() === '금회');
+  const total = (await page.locator('.bill-total td').nth(at).innerText()).replace(/[^\d-]/g, '');
+  expect(total === now, `집계표 도급액 계(금회 ${total})가 위 금회 기성(${now})과 다름`);
+  await page.locator('.bill-main .tbm-tab', { hasText: '서류' }).click();
+  const doc = page.frameLocator('iframe[title="기성 서류 미리보기"]');
+  await doc.locator('section.pg').first().waitFor({ timeout: 20000 });
+  const text = await doc.locator('body').innerText(), won = Number(now).toLocaleString('ko-KR');
+  expect(text.includes(`₩${won}`), `서류에 금회 기성 ${won}원이 없음`);
+  return `${(await page.locator('.bill-round__title h2').innerText()).trim()} 금회 ${won}원 · 서류 ${await doc.locator('section.pg').count()}쪽 묶음`;
+});
+
 await check('페이지 오류 없음', async () => {
   expect(pageErrors.length === 0, `페이지 오류 ${pageErrors.length}건: ${pageErrors.slice(0, 2).join(' / ')}`);
   return '없음';
