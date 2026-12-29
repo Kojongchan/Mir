@@ -206,7 +206,7 @@ export function ProjectMembers() {
                     </td>
                     <td className="right nowrap">
                       {sys ? (
-                        <span className="muted" title="시스템 관리자는 Supabase에서만 관리">🔒</span>
+                        <span className="muted" title="시스템 관리자는 Supabase에서만 관리">시스템 관리자</span>
                       ) : (
                         <>
                           <button onClick={() => rename(u!)} disabled={!u}>아이디 변경</button>

@@ -51,3 +51,14 @@ test('바로 「보기」: 확정 공정표와 BIM 연결이 있을 때만, 엑�
   assert.equal(S.readyToView(p6('a.xlsx')), false);
   assert.equal(S.readyToView({ ...p6('a.xer'), links: [] }), false);
 });
+
+test('메뉴 묶음(D50): 모든 메뉴가 묶음 하나에만 들어가고, 시험 메뉴를 켠 현장만 묶는다', () => {
+  const keys = P.MENU_GROUPS.flatMap(g => g.menus);
+  assert.deepEqual([...keys].sort(), P.PROJECT_MENUS.map(m => m.key).sort());
+  const g = P.groupMenus(P.visibleMenus(null, false));
+  assert.deepEqual(g.map(x => x.label), ['오늘', '모델', '공무', '자료·관리']);
+  assert.deepEqual(g[0].items.map(m => m.key), ['dashboard', 'logs', 'issues']);
+  assert.deepEqual(P.groupMenus(P.visibleMenus(['model', 'board'], false)).map(x => x.key), ['model', 'files']);
+  assert.equal(P.menusGrouped(null), false);
+  assert.equal(P.menusGrouped(['model', 'tbm']), true);
+});

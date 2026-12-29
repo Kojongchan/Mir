@@ -1,4 +1,5 @@
 import type { FileRecord } from '../../lib/files';
+import { UiIcon } from '../icons/UiIcon';
 
 /**
  * Office 문서(워드/엑셀/파워포인트) 미리보기 — Microsoft Office Online 전체 뷰어.
@@ -26,7 +27,7 @@ export function OfficeViewer({ url, file }: { url: string; file: FileRecord }) {
       >
         <span>Microsoft Office Online</span>
         <a href={view} target="_blank" rel="noopener noreferrer">↗ 새 탭에서 열기</a>
-        <a href={url} download={file.name}>⬇ 원본 다운로드</a>
+        <a href={url} download={file.name}><UiIcon name="download" size={16} className="ui-inline" />원본 다운로드</a>
       </div>
     </div>
   );

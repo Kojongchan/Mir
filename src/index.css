@@ -3988,6 +3988,11 @@ button.danger:hover:not(:disabled) {
   /* 어두운 표면 위 brand 텍스트 대비 확보 — 한 단계 밝은 blue */
   color: var(--color-brand-primary-hover);
 }
+/* 메뉴 묶음(D50) — 줄 높이를 조금 줄여 14개 메뉴와 묶음 이름이 노트북 화면에 스크롤 없이 들어간다 */
+.nav-group { display: flex; flex-direction: column; gap: 1px; }
+.nav-group + .nav-group { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--color-border-default); }
+.nav-group__label { margin: 0; padding: 2px var(--space-3); font-size: 11.5px; font-weight: var(--fw-semibold); color: var(--color-text-tertiary); white-space: nowrap; }
+.app-sidebar--grouped .nav-item { height: 36px; }
 .nav-item__ico {
   flex-shrink: 0;
   display: inline-flex;
@@ -4011,7 +4016,8 @@ button.danger:hover:not(:disabled) {
   justify-content: center;
   padding: 0;
 }
-.portal-body[data-sidebar='collapsed'] .nav-item__label {
+.portal-body[data-sidebar='collapsed'] .nav-item__label,
+.portal-body[data-sidebar='collapsed'] .nav-group__label {
   display: none;
 }
 
@@ -6471,6 +6477,29 @@ button.issue-block__h,
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* ---- 입력칸·선택상자 기본 모양 ----
+   화면마다 따로 꾸미지 않은 칸이 브라우저 기본 모양으로 나오지 않게 한다. :where 라 세기가 0 — 화면별 규칙이 항상 이긴다. */
+:where(select, textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])) {
+  padding: 6px 9px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: 13px;
+}
+:where(select, textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])):where(:focus-visible) {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 0;
+}
+/* 글 앞에 붙는 작은 그림 */
+.ui-inline {
+  vertical-align: -3px;
+  margin-right: 5px;
+  color: var(--color-text-tertiary);
+}
+button.primary .ui-inline { color: inherit; }
 
 /* ---- Form Field (.field / .input) ---- */
 .field {

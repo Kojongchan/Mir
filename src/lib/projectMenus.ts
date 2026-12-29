@@ -63,6 +63,29 @@ export function visibleMenus(enabled: EnabledMenus, canManage: boolean): Project
   return PROJECT_MENUS.filter((m) => isMenuOn(enabled, m.key) && (!m.manageOnly || canManage));
 }
 
+/** 왼쪽 메뉴 묶음(D50): 매일 보는 것 → 모델 → 공무 → 자료·관리. 메뉴를 더하면 여기에도 넣는다(테스트가 빠진 것을 잡는다). */
+export const MENU_GROUPS: readonly { key: string; label: string; menus: readonly string[] }[] = [
+  { key: 'today', label: '오늘', menus: ['dashboard', 'tbm', 'logs', 'issues'] },
+  { key: 'model', label: '모델', menus: ['model', 'viewer', 'clash', 'drawings', 'lab'] },
+  { key: 'office', label: '공무', menus: ['schedule', 'billing'] },
+  { key: 'files', label: '자료·관리', menus: ['docs', 'board', 'members'] },
+];
+
+export interface MenuGroup { key: string; label: string; items: ProjectMenu[] }
+
+/** 보이는 메뉴를 묶음으로(빈 묶음은 뺀다). 묶음에 없는 메뉴는 마지막 묶음 뒤에 붙는다. */
+export function groupMenus(menus: readonly ProjectMenu[]): MenuGroup[] {
+  const out: MenuGroup[] = MENU_GROUPS.map((g) => ({
+    key: g.key, label: g.label, items: g.menus.flatMap((k) => menus.filter((m) => m.key === k)),
+  }));
+  const placed = new Set(MENU_GROUPS.flatMap((g) => g.menus));
+  out[out.length - 1].items.push(...menus.filter((m) => !placed.has(m.key)));
+  return out.filter((g) => g.items.length > 0);
+}
+
+/** 묶음 메뉴를 쓰는 현장인가 — 시험(D43): 안전·TBM 시험 메뉴를 켠 현장만. 나머지는 지금까지의 한 줄 목록. */
+export const menusGrouped = (enabled: EnabledMenus) => isMenuOn(enabled, 'tbm');
+
 /** /project/:id 아래 경로 → 메뉴. 카탈로그에 없는 경로는 null(메뉴 설정과 무관). */
 export function menuForPath(sub: string): ProjectMenu | null {
   const seg = sub.replace(/^\/+/, '').split('/')[0] ?? '';

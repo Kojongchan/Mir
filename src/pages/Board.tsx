@@ -11,6 +11,7 @@ import {
 import { listProjectMembers, type ProjectMember } from '../lib/members';
 import { formatDate } from '../lib/dashboard';
 import { Attachments } from '../components/Attachments';
+import { UiIcon } from '../components/icons/UiIcon';
 
 type Form = { title: string; body: string; pinned: boolean };
 const EMPTY: Form = { title: '', body: '', pinned: false };
@@ -157,9 +158,9 @@ export function Board() {
             <article key={p.id} className={`card board-item${p.pinned ? ' is-pinned' : ''}`}>
               <button type="button" className="board-head" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
                 <span className="board-title">
-                  {p.pinned && <span className="board-pin">📌</span>}
+                  {p.pinned && <span className="board-pin" title="맨 위 고정"><UiIcon name="bookmark" size={15} /></span>}
                   {p.title}
-                  {nComments > 0 && <span className="board-count" title="댓글">💬 {nComments}</span>}
+                  {nComments > 0 && <span className="board-count" title="댓글">댓글 {nComments}</span>}
                   {unreadMe && <span className="board-new" title="아직 읽지 않은 글">새 글</span>}
                 </span>
                 <span className="muted board-meta">

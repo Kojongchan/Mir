@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import { useProjectRole } from '../auth/useProjectRole';
 import type { Device } from '../lib/device';
-import { splitMenus, useProjectMenus, visibleMenus, type ProjectMenu } from '../lib/projectMenus';
+import { groupMenus, menusGrouped, splitMenus, useProjectMenus, visibleMenus, type ProjectMenu } from '../lib/projectMenus';
 import { Icon } from './icons/Icon';
 import { UiIcon } from './icons/UiIcon';
 
@@ -42,7 +42,12 @@ export function FieldMenu({ device, onClose }: { device: Device; onClose: () => 
         {rest.length > 0 && (
           <>
             <p className="field-menu__label">PC 화면 <span className="muted">입력·표가 많아 PC 에서 보기 좋습니다</span></p>
-            {rest.map(item)}
+            {menusGrouped(enabled) ? groupMenus(rest).map((g) => (
+              <div key={g.key} role="group" aria-label={g.label}>
+                <p className="nav-group__label">{g.label}</p>
+                {g.items.map(item)}
+              </div>
+            )) : rest.map(item)}
           </>
         )}
       </nav>

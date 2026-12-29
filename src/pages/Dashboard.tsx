@@ -44,6 +44,7 @@ import {
   type MonthlyRecord,
   type ProjectInfo,
 } from '../lib/dashboard';
+import { UiIcon } from '../components/icons/UiIcon';
 
 
 /** D-day 임박도 → KPI 컬러 시맨틱 클래스(DESIGN_SYSTEM §6.3):
@@ -341,7 +342,7 @@ export function Dashboard() {
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <EmptyState compact icon="📊" title="월별 기성 데이터가 없습니다" desc="편집에서 월별 계획·실적을 입력하세요." />
+              <EmptyState compact icon={<UiIcon name="columns" size={26} />} title="월별 기성 데이터가 없습니다" desc="편집에서 월별 계획·실적을 입력하세요." />
             )}
           </div>
           <div className="dash-chart-legend" aria-hidden>

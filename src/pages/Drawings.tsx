@@ -16,6 +16,7 @@ import {
 } from '../lib/drawings';
 import { DrawingSheet } from '../components/DrawingSheet';
 import { formatDate } from '../lib/dashboard';
+import { UiIcon } from '../components/icons/UiIcon';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -109,7 +110,7 @@ export function Drawings() {
   return (
     <div className="dash draw-page">
       <div className="dash-head">
-        <h1 className="dash-h1">📐 도면 (2D)</h1>
+        <h1 className="dash-h1">도면 (2D)</h1>
       </div>
       <p className="muted draw-intro">
         PDF·DXF 도면을 열람하고 이슈 핀·거리·면적 측정, 개정본 겹쳐 비교를 합니다. DWG 는 자료관리(ACC)에 올린 뒤
@@ -144,7 +145,7 @@ export function Drawings() {
           {list.length === 0 ? (
             <EmptyState
               compact
-              icon="📐"
+              icon={<UiIcon name="ruler" size={26} />}
               title="등록된 도면이 없습니다"
               desc={canEdit ? '상단에서 PDF/DXF를 업로드하세요.' : undefined}
             />

@@ -561,7 +561,7 @@ export function Issues() {
                   />
                 ))}
                 {shown.length === 0 && (
-                  <tr><td colSpan={9}><EmptyState compact icon="🗂" title="이슈가 없습니다" desc="새 이슈를 등록하면 여기에 표시됩니다." /></td></tr>
+                  <tr><td colSpan={9}><EmptyState compact icon={<UiIcon name="list" size={26} />} title="이슈가 없습니다" desc="새 이슈를 등록하면 여기에 표시됩니다." /></td></tr>
                 )}
               </tbody>
             </table>

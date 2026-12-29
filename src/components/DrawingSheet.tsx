@@ -16,6 +16,7 @@ import {
 import { renderDxfToCanvas } from '../lib/dxfRender';
 import { createIssue } from '../lib/issues';
 import { errMessage } from '../lib/errors';
+import { UiIcon } from './icons/UiIcon';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -413,7 +414,7 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
             onClick={() => { setPts([]); setTool((t) => (t === 'pin' ? 'none' : 'pin')); }}
             title="클릭하여 도면 위에 핀 추가"
           >
-            📌 {addMode ? '핀 추가 중…' : '핀 추가'}
+            <UiIcon name="pin" size={16} className="ui-inline" />{addMode ? '핀 추가 중…' : '핀 추가'}
           </button>
         )}
         <span className="draw-pincount muted">핀 {pins.filter(pageOf).length}</span>
@@ -534,7 +535,7 @@ function PinEditor({
   return (
     <div className="draw-pin-editor">
       <div className="draw-pin-editor-head">
-        <strong>📌 핀</strong>
+        <strong><UiIcon name="pin" size={16} className="ui-inline" />핀</strong>
         <button className="clash-x" onClick={onClose} title="닫기">
           ✕
         </button>
