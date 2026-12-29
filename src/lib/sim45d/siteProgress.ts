@@ -4,7 +4,7 @@
  * 실적은 기록된 만큼만: 계획이 지났는데 기록이 없는 작업은 0 으로 두고 「기록 빠짐」으로 알린다.
  */
 import { parseXerDate, type P6Activity, type P6Schedule } from '../p6/schedule';
-import { fractionOf, groupOfActivity, hasActuals, monthEnd, monthsOf, prevMonth, progressOf, weightOf, ymOf } from './earned';
+import { fractionOf, groupOfActivity, hasActuals, isGuessed, monthEnd, monthsOf, prevMonth, progressOf, weightOf, ymOf } from './earned';
 import { actWhere } from './today';
 
 /** 공정표가 확정된 구조물 하나. schedule 은 실적을 넣은 것(applyActuals). */
@@ -95,7 +95,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
       if (a.actualFinish) continue;
       if (!a.actualStart) { if (pf && pf < today) missing.push(gap()); continue; }
       if (pf && pf < today) overdue.push(gap());
-      if (!a.marks?.length && w > 0) { estimated.push(gap()); guessed += w * fractionOf(a, now, 'actual', tKnown); }
+      if (isGuessed(a, now) && w > 0) { estimated.push(gap()); guessed += w * fractionOf(a, now, 'actual', tKnown); }
     }
     return { id: t.id, name: t.name, source: t.source, total: Math.round(p.total), planned: pct1(p.planned), actual: p.actual === null ? null : pct1(p.actual),
       groups: [...groups].map(([name, g]): ProgressRow => ({ name, total: Math.round(g.total), planned: pct1(g.plan / g.total), actual: tKnown ? pct1(g.act / g.total) : null })) };
@@ -124,6 +124,11 @@ export function monthLines(auto: readonly ProgressMonth[], manual: readonly { id
     out.set(r.ym, { ym: r.ym, planned: Number(r.planned_pct), actual: Number(r.actual_pct), billing: Number(r.billing_amount), current: base?.current ?? false, editId: r.id, auto: base?.auto ?? null });
   }
   return [...out.values()].sort((a, b) => a.ym.localeCompare(b.ym));
+}
+
+/** 실적이 기록과 추정으로 어떻게 나뉘는지(추정이 없으면 빈 글) — 큰 숫자 곁에 늘 붙인다. */
+export function splitText(p: Pick<SiteProgress, 'actual' | 'estimatedPct'>): string {
+  return p.actual === null || !p.estimatedPct ? '' : `기록 ${(p.actual - p.estimatedPct).toFixed(1)}% + 추정 ${p.estimatedPct.toFixed(1)}%`;
 }
 
 /** 지금 공정률: 이번 달을 고쳤으면 고친 값, 아니면 자동 값. */

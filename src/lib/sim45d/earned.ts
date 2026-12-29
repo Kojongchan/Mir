@@ -52,16 +52,25 @@ export function weightOf(a: P6Activity, cost: ReadonlyMap<string, number> | null
   return cost ? cost.get(a.code) ?? 0 : Math.max(0, a.durationDays) || (parseXerDate(a.finish)! - parseXerDate(a.start)!) / DAY || 0;
 }
 
-/** t 시점의 계획·실적 공정률(0~1)과 무게 합. 실적 기록이 하나도 없으면 actual 은 null. */
-export function progressOf(s: P6Schedule, cost: ReadonlyMap<string, number>, t: number): { planned: number; actual: number | null; total: number } {
+/** 시작만 적혀 있고 끝도 진도율도 없는 작업 — t 시점의 실적은 기록이 아니라 기간으로 어림잡은 값이다. */
+export function isGuessed(a: P6Activity, t: number): boolean {
+  const as = parseXerDate(a.actualStart), af = parseXerDate(a.actualFinish);
+  return as !== null && as <= t && !(af !== null && af <= t) && !a.marks?.length;
+}
+
+/** t 시점의 계획·실적 공정률(0~1)과 무게 합. guessed 는 실적 중 추정이 차지하는 몫. 실적 기록이 하나도 없으면 actual 은 null. */
+export function progressOf(s: P6Schedule, cost: ReadonlyMap<string, number>, t: number): { planned: number; actual: number | null; guessed: number; total: number } {
   const known = hasActuals(s), by = cost.size ? cost : null;
-  let total = 0, plan = 0, act = 0;
+  let total = 0, plan = 0, act = 0, guess = 0;
   for (const a of s.activities) {
     const w = weightOf(a, by);
     if (!(w > 0)) continue;
-    total += w; plan += w * fractionOf(a, t, 'plan', known); if (known) act += w * fractionOf(a, t, 'actual', known);
+    total += w; plan += w * fractionOf(a, t, 'plan', known);
+    if (!known) continue;
+    const f = w * fractionOf(a, t, 'actual', known);
+    act += f; if (isGuessed(a, t)) guess += f;
   }
-  return { planned: total ? plan / total : 0, actual: known ? (total ? act / total : 0) : null, total };
+  return { planned: total ? plan / total : 0, actual: known ? (total ? act / total : 0) : null, guessed: total ? guess / total : 0, total };
 }
 
 /** 작업 하나의 t 시점 진척(0~1). */

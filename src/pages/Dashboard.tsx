@@ -21,7 +21,7 @@ import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { TodaySite } from '../components/TodaySite';
 import { basisText } from '../components/progress/AutoProgress';
 import { useSiteProgress } from '../components/progress/useSiteProgress';
-import { currentLine, monthLines } from '../lib/sim45d/siteProgress';
+import { currentLine, monthLines, splitText } from '../lib/sim45d/siteProgress';
 import {
   addMilestone,
   daysSince,
@@ -231,7 +231,7 @@ export function Dashboard() {
             {auto.loading ? '…' : autoP ? (autoP.known || nowLine?.editId ? progress.toFixed(1) : '—') : progress.toFixed(0)}<span className="unit">%</span>
           </div>
           <progress className="progress-bar" value={Math.min(100, progress)} max={100} />
-          {autoP && <button type="button" className="kpi__meta bento-hero__link" onClick={() => navigate(`/project/${projectId}/schedule`)}>계획 {plannedNow.toFixed(1)}% · {basisText(autoP)} →</button>}
+          {autoP && <button type="button" className="kpi__meta bento-hero__link" onClick={() => navigate(`/project/${projectId}/schedule`)}>계획 {plannedNow.toFixed(1)}%{!nowLine?.editId && splitText(autoP) && ` · 실적은 ${splitText(autoP)}`}<br />{basisText(autoP)} →</button>}
           {info?.summary && <div className="kpi__meta">{info.summary}</div>}
         </article>
 

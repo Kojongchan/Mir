@@ -1,6 +1,7 @@
 /** 공정률 자동 계산 데이터층 — 현장의 확정 공정표·공사비·실적(모델 속성 + 공사일보)을 읽어 siteProgress(순수)에 넘긴다. */
 import { activityCost, confirmedLabel, confirmedSchedule } from './confirmedLoad';
 import { applyActuals, type ActualObject } from './modelActuals';
+import { ymd } from './modelDates';
 import { fetchModelObjects } from './modelObjects';
 import { setupActuals } from './setupActuals';
 import { listSetups } from './setupStore';
@@ -19,7 +20,7 @@ async function readDated(urn: string): Promise<ActualObject[]> {
   const box = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
   const kept = await box?.match(cacheUrl(urn)).then((r) => r?.json() as Promise<ActualObject[]> | undefined).catch(() => undefined);
   if (Array.isArray(kept)) return kept;
-  const list = (await fetchModelObjects(urn, () => {})).filter((o) => o.actualStart)
+  const list = (await fetchModelObjects(urn, () => {})).filter((o) => ymd(o.actualStart)) // 빈 양식 글자(YYYY-MM-DD)는 뺀다
     .map((o): ActualObject => ({ id: o.id, ext: o.ext, ifcGuid: o.ifcGuid, code: o.code, label: o.label, name: o.name, type: o.type, comment: o.comment, ifcClass: o.ifcClass, actualStart: o.actualStart, actualFinish: o.actualFinish }));
   await box?.put(cacheUrl(urn), new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json' } })).catch(() => { /* 보관 공간 없음 */ });
   return list;

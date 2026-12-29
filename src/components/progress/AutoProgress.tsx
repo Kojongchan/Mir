@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteMonthlyRecord, saveMonthlyRecord, type MonthlyRecord } from '../../lib/dashboard';
 import { errMessage } from '../../lib/errors';
-import { currentLine, monthLines, type MonthLine, type ProgressGap, type SiteProgress } from '../../lib/sim45d/siteProgress';
+import { currentLine, monthLines, splitText, type MonthLine, type ProgressGap, type SiteProgress } from '../../lib/sim45d/siteProgress';
 import type { SiteProgressLoad } from '../../lib/sim45d/siteProgressData';
 import { TrendChart } from '../TrendChart';
 import { won } from '../sim45d/ProgressChart';
@@ -68,11 +68,11 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
         </header>
         <div className="auto-prog__kpis">
           <div><span>계획</span><b className="tabular">{planned.toFixed(1)}<small>%</small></b></div>
-          <div><span>실적</span><b className="tabular">{actual === null ? '—' : <>{actual.toFixed(1)}<small>%</small></>}</b></div>
+          <div><span>실적</span><b className="tabular">{actual === null ? '—' : <>{actual.toFixed(1)}<small>%</small></>}</b>{!now?.editId && splitText(p) && <span className="auto-prog__split tabular">{splitText(p)}</span>}</div>
           <div className={diff === null ? '' : diff < 0 ? 'is-behind' : 'is-ahead'}><span>차이</span><b className="tabular">{diff === null ? '—' : <>{diffText(diff)}<small>%p</small></>}</b></div>
           <p className="muted">
             오늘까지 값입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
-            {p.estimatedPct > 0 && <> 실적 중 <b className="auto-prog__guess">{p.estimatedPct.toFixed(1)}%p</b>는 진도율 기록이 없어 기간으로 추정한 몫입니다.</>}
+            {p.estimatedPct > 0 && ' 「추정」은 시작만 적혀 있고 완료일도 진도율도 없는 작업을 기간으로 어림잡은 몫입니다. 공사일보에 진도율을 적으면 기록으로 바뀝니다.'}
             {now?.editId && ' 이번 달은 손으로 고친 값입니다.'}
           </p>
         </div>

@@ -85,6 +85,7 @@ test('현장 공정률: 계획·실적·확인할 작업', () => {
   assert.deepEqual(p.overdue.map(g => g.code), []);
   assert.deepEqual(p.estimated, []);
   assert.equal(p.estimatedPct, 0);
+  assert.equal(S.splitText(p), '');
   assert.equal(p.missing[0].where, '가람교 하부공');
   assert.deepEqual(p.targets[0].groups.map(g => [g.name, g.planned, g.actual]), [['하부공', 100, 68.8], ['상부공', 0, 0]]);
   const m = Object.fromEntries(p.months.map(x => [x.ym, x]));
@@ -97,6 +98,7 @@ test('현장 공정률: 계획·실적·확인할 작업', () => {
 test('진도율 없이 시작만 적으면 「추정」, 계획 끝이 지났으면 「늦음」', () => {
   const p = S.siteProgress([target(withLogs([{ log_date: '2026-11-22', progress: [row('C')] }]))], TODAY);
   assert.deepEqual(p.estimated.map(g => g.code), ['C']);
+  assert.equal(S.splitText(p), '기록 0.0% + 추정 9.9%');
   assert.equal(p.estimatedPct, 9.9); // 기둥 100/1000 × 0.99 — 완료 기록이 없으면 100 % 로 치지 않는다
   assert.deepEqual(p.overdue.map(g => g.code), ['C']);
   assert.deepEqual(p.missing.map(g => g.code), ['F']);
