@@ -98,11 +98,12 @@ export default async function handler(req: Request): Promise<Response> {
   const hash = v2 ? Object.fromEntries(files.map((f) => [f, hashOf(f)])) : null;
   // 모델 트리·속성 색인(<model>/meta/current.json)과 부재 상자(가벼운 타일 objects.bin) — 읽기만.
   const [metaText, liteText] = await Promise.all([getText(`${prefix}/meta/current.json`), getText(`${prefix}/tiles3d-lite/current.json`)]);
-  let meta: { tree: string; shardSize: number; shardCount: number; objects: number; alias?: string } | null = null;
+  let meta: { tree: string; shardSize: number; shardCount: number; objects: number; alias?: string; quick?: { cols: string; find: string } } | null = null;
   try {
-    const m = JSON.parse(metaText ?? 'null') as { v?: number; gen?: string; shardSize?: number; shardCount?: number; objects?: number; alias?: string } | null;
+    const m = JSON.parse(metaText ?? 'null') as { v?: number; gen?: string; shardSize?: number; shardCount?: number; objects?: number; alias?: string; quick?: number } | null;
     if (m && m.v === 1 && /^runs\/[a-zA-Z0-9-]+$/.test(m.gen ?? '') && Number.isSafeInteger(m.shardSize) && Number.isSafeInteger(m.shardCount)) {
       meta = { tree: await sign(objUrl(`${prefix}/meta/${m.gen}/tree.json`), SIGNED_FOR_S), shardSize: m.shardSize as number, shardCount: m.shardCount as number, objects: m.objects ?? 0 };
+      if (m.quick === 1) meta.quick = { cols: await sign(objUrl(`${prefix}/meta/${m.gen}/cols.json`), SIGNED_FOR_S), find: await sign(objUrl(`${prefix}/meta/${m.gen}/find.json`), SIGNED_FOR_S) };
       if (typeof m.alias === 'string' && /^alias\/[a-zA-Z0-9-]+\.json$/.test(m.alias)) meta.alias = await sign(objUrl(`${prefix}/meta/${m.alias}`), SIGNED_FOR_S);
     }
   } catch { meta = null; }

@@ -1,6 +1,7 @@
 // Publish the model tree + property shards (scripts/meta-index.mjs) for one cached model:
 //   <prefix>/meta/runs/<gen>/tree.json      parents, names, types (gzip)
 //   <prefix>/meta/runs/<gen>/p/<k>.json     properties of dbIds [k*S, (k+1)*S) (gzip)
+//   <prefix>/meta/runs/<gen>/{cols,find}.json  small prebuilt indexes (scripts/meta-quick.mjs; pointer quick: 1)
 //   <prefix>/meta/current.json              { v, gen, shardSize, shardCount } — written last, read by api/aps-convert.ts
 // Reads the existing SVF derivative's property database through APS (read-only, no new APS job).
 // Older generations are deleted after the pointer moves. Geometry and the tile manifest are untouched.
@@ -10,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { buildMetaIndex } from './meta-index.mjs';
+import { quickFiles } from './meta-quick.mjs';
 import { checkStorageBudget } from './storage-budget.mjs';
 import { cacheKey } from './cache-key.mjs';
 
@@ -97,6 +99,9 @@ for (const [k, shard] of shards) {
   files.push([`${prefix}/meta/${gen}/p/${k}.json`, gzipSync(JSON.stringify(shard), { level: 9 })]);
   shardCount = Math.max(shardCount, k + 1);
 }
+let quick = [];
+try { quick = quickFiles([...shards].sort((a, b) => a[0] - b[0]).map(([, s]) => s), tree.parent); } catch (e) { console.warn(`작은 색인을 만들지 못함: ${e.message}`); } // 없어도 화면은 열린다
+for (const [name, body] of quick) files.push([`${prefix}/meta/${gen}/${name}`, body]);
 const total = files.reduce((n, [, b]) => n + b.length, 0);
 console.log(`Upload ${files.length} files, ${(total / 1048576).toFixed(1)} MB (tree ${(files[0][1].length / 1048576).toFixed(1)} MB)`);
 if (total > maxBytes) throw new Error(`Index ${(total / 1048576).toFixed(0)} MB exceeds META_MAX_MB`);
@@ -108,7 +113,7 @@ for (let i = 0; i < files.length; i += 16) await Promise.all(files.slice(i, i + 
 const previous = await getJson(`${prefix}/meta/current.json`).catch(() => null);
 const kept = typeof previous?.alias === 'string' ? { alias: previous.alias, aliasBuiltAt: previous.aliasBuiltAt } : {};
 await client.send(new PutObjectCommand({ Bucket, Key: `${prefix}/meta/current.json`, ContentType: 'application/json',
-  Body: JSON.stringify({ v: 1, gen, shardSize, shardCount, objects: stats.objects, builtAt: new Date().toISOString(), ...kept }) }));
+  Body: JSON.stringify({ v: 1, gen, shardSize, shardCount, objects: stats.objects, builtAt: new Date().toISOString(), ...(quick.length ? { quick: 1 } : {}), ...kept }) }));
 console.log(`Published ${prefix}/meta/${gen}`);
 
 // Remove superseded generations (the pointer no longer references them).

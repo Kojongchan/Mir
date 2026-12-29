@@ -797,10 +797,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [project, projectId, reloadIssues]);
   useEffect(() => { setAnchors(new Map()); setPinBoxes(null); setPopIssue(null); }, [tree]);
   const settled = !!stats && stats.settledMs !== null;
-  // 속성은 첫 화면이 다 뜬 뒤에(느린 PC 에서는 길어도 6초 뒤) 읽는다.
+  // 속성 조각은 첫 화면이 다 뜬 뒤에(느린 PC 에서는 길어도 6초 뒤) 읽는다. 미리 만든 작은 색인이 있으면 바로.
   const [treeWaited, setTreeWaited] = useState<object | null>(null);
   useEffect(() => { if (!tree) return; const t = setTimeout(() => setTreeWaited(tree), 6000); return () => clearTimeout(t); }, [tree]);
-  const struct = useStructureTree({ start: structOn && (!!bimPick?.paint || (treeMode === 'structure' && treeOpen)) && (settled || treeWaited === tree), tree, load: index.quantities });
+  const struct = useStructureTree({ start: structOn && (!!bimPick?.paint || (treeMode === 'structure' && treeOpen)) && (index.fast || settled || treeWaited === tree), tree, load: index.quantities });
   const structure = structOn && treeMode === 'structure' ? struct.structure : null;
   const structHidden = useMemo(() => structure?.hiddenCounts(hiddenNodes) ?? null, [structure, hiddenNodes]);
   /** 트리에서 고른 묶음(그 선택이 그대로일 때만). */

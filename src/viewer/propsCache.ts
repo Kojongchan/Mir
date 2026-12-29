@@ -5,8 +5,8 @@
  */
 const MARKER = 'https://props-cache.mir.invalid/__gen';
 
-/** Cache key of shard k. */
-export const propsKey = (k: number) => `https://props-cache.mir.invalid/p/${k}`;
+/** Cache key of shard k, or of a small prebuilt index ('cols' · 'find', QuickIndex.ts). */
+export const propsKey = (k: number | string) => `https://props-cache.mir.invalid/p/${k}`;
 
 /** Cache name and index generation of a model, from its signed tree URL (null: not a model index URL). */
 export function propsCacheOf(treeUrl: string): { name: string; gen: string } | null {

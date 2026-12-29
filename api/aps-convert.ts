@@ -219,8 +219,14 @@ type Focus = { center: [number, number, number]; half: [number, number, number] 
 type MotionTile = { url: string; byteLength: number; policy: string; members?: number };
 type Tile = { url: string; aabb: number[]; byteLength?: number; motion?: MotionTile; far?: MotionTile };
 /** Model tree + property shards (scripts/build-meta-index.mjs), when built for this model. */
-type MetaIndex = { tree: string; shardSize: number; shardCount: number; objects: number; alias?: string };
-type MetaPointer = { v: number; gen: string; shardSize: number; shardCount: number; objects?: number; alias?: string };
+type MetaIndex = { tree: string; shardSize: number; shardCount: number; objects: number; alias?: string; quick?: { cols: string; find: string } };
+type MetaPointer = { v: number; gen: string; shardSize: number; shardCount: number; objects?: number; alias?: string; quick?: number };
+/** 미리 만든 작은 색인(src/viewer/QuickIndex.ts) — 구조물 순 트리·물량·4D 연결용. */
+async function quickFiles(dir: string, m: MetaPointer, expires: number): Promise<{ quick?: { cols: string; find: string } }> {
+  if (m.quick !== 1) return {};
+  const [cols, find] = await Promise.all([r2PresignGet(`${dir}/meta/${m.gen}/cols.json`, expires), r2PresignGet(`${dir}/meta/${m.gen}/find.json`, expires)]);
+  return { quick: { cols, find } };
+}
 async function readMetaPointer(dir: string): Promise<MetaPointer | null> {
   const text = await r2GetText(`${dir}/meta/current.json`);
   if (!text) return null;
@@ -236,7 +242,7 @@ async function metaIndex(dir: string, expires = 3600, pointer?: MetaPointer | nu
   // Owners of fragments the converter renamed `entity-N` (scripts/build-entity-alias.mjs), when built.
   const alias = typeof m.alias === 'string' && /^alias\/[a-zA-Z0-9-]+\.json$/.test(m.alias)
     ? { alias: await r2PresignGet(`${dir}/meta/${m.alias}`, expires) } : {};
-  return { tree: await r2PresignGet(`${dir}/meta/${m.gen}/tree.json`, expires), shardSize: m.shardSize, shardCount: m.shardCount, objects: m.objects ?? 0, ...alias };
+  return { tree: await r2PresignGet(`${dir}/meta/${m.gen}/tree.json`, expires), shardSize: m.shardSize, shardCount: m.shardCount, objects: m.objects ?? 0, ...alias, ...await quickFiles(dir, m, expires) };
 }
 /** A tileset's signed file list kept beside it in R2 (`<model>/<tiles3d folder>/signed.json`), see the tiles3d answer. */
 type SignedTileset = { v: 1; run: string; metaKey: string; expiresAt: number; urls: Record<string, string>; meta?: MetaIndex };
@@ -457,7 +463,9 @@ export default async function handler(req: Request): Promise<Response> {
       let kept: SignedTileset | null;
       try { kept = JSON.parse(keptText ?? 'null') as SignedTileset | null; } catch { kept = null; }
       if (kept?.v === 1 && kept.run === current.run && kept.metaKey === metaKey && kept.expiresAt - now > SIGNED_REUSE_S * 1000 && kept.urls)
-        return json({ run: current.run, builtAt: current.builtAt, expiresIn: Math.floor((kept.expiresAt - now) / 1000), urls: kept.urls, meta: kept.meta });
+        // 보관한 목록에는 작은 색인이 없을 수 있다(그 뒤에 만든 색인) — 두 주소만 새로 서명한다.
+        return json({ run: current.run, builtAt: current.builtAt, expiresIn: Math.floor((kept.expiresAt - now) / 1000), urls: kept.urls,
+          meta: kept.meta && pointer ? { ...kept.meta, ...await quickFiles(dir, pointer, SIGNED_FOR_S) } : kept.meta });
       // Every other tile file on the second host name (tileset.json and objects.bin stay on the first). One signer for
       // the whole list (api/_presign.ts: the day's key imported once — aws4fetch imported it again for each file).
       const sign = await presigner({ accessKeyId: R2_ACCESS_KEY_ID as string, secretAccessKey: R2_SECRET_ACCESS_KEY as string });

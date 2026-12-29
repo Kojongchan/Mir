@@ -22,6 +22,7 @@ export interface QtyColumns {
   strings: string[];
 }
 
+const GUID_LABEL = /^(ifcguid|uniqueid)$/i, GUID_ENTRY = /^(ifcguid|uniqueid) (.*)$/i;
 const ELEMENT_GROUP = /^(요소|element|item 요소)$/i;
 const QTY_LABEL: Record<string, QtyTextField> = {
   '범주': 'cat', 'category': 'cat', '패밀리': 'fam', 'family': 'fam', '유형': 'type', 'type': 'type',
@@ -59,6 +60,8 @@ export class PropSearchIndex {
   private objects: number[] | Int32Array = [];
   private starts: number[] | Int32Array = [0];
   private entries: number[] | Int32Array = [];
+  /** GUID 는 대소문자가 다르면 다른 부재라 따로 원래 글자로 둔다(위 vocab 은 검색용으로 소문자). 'ifcguid 1YtB…' → 객체. */
+  private guids = new Map<string, number[]>();
   /** External id (Revit UniqueId / IFC GlobalId — what issues and clashes are anchored to) → object. */
   private externals = new Map<string, number[]>();
   /** Level / storey value → objects (층 필터). */
@@ -93,6 +96,7 @@ export class PropSearchIndex {
         const lab = String(label).trim();
         if (level === null && LEVEL_LABEL.test(lab) && value !== '' && value != null) level = String(value).trim();
         if (value === '' || value == null) continue;
+        if (GUID_LABEL.test(lab)) { const g = `${lab.toLowerCase()} ${String(value)}`, l = this.guids.get(g); if (!l) this.guids.set(g, [id]); else if (l[l.length - 1] !== id) l.push(id); }
         const inElement = ELEMENT_GROUP.test(String(group).trim());
         if (inElement) {
           isElement = true;
@@ -163,17 +167,22 @@ export class PropSearchIndex {
   }
 
   /**
-   * Objects having one of these exact "label value" entries (case-insensitive), per entry — e.g. 'IfcGUID 1YtB3…' to find the
+   * Objects having one of these exact "label value" entries (case-insensitive, but GUID values by exact case), per entry — e.g. 'IfcGUID 1YtB3…' to find the
    * objects of another model's links (4D/5D) in this one.
    */
   lookup(wanted: string[]): Record<string, number[]> {
-    const pos = new Map(wanted.map((w, i) => [w.toLowerCase(), i]));
+    const out: number[][] = wanted.map(() => []), pos = new Map<string, number[]>();
+    wanted.forEach((w, i) => {
+      const g = GUID_ENTRY.exec(w), low = w.toLowerCase();
+      if (g) out[i] = [...(this.guids.get(`${g[1].toLowerCase()} ${g[2]}`) ?? [])];
+      else { const l = pos.get(low); if (l) l.push(i); else pos.set(low, [i]); }
+    });
     const slot = new Int32Array(this.vocab.length).fill(-1);
-    for (let v = 0; v < this.vocab.length; v++) { const i = pos.get(this.vocab[v]); if (i !== undefined) slot[v] = i; }
-    const out: number[][] = wanted.map(() => []);
+    for (let v = 0; v < this.vocab.length; v++) { const l = pos.get(this.vocab[v]); if (l) slot[v] = l[0]; }
     for (let o = 0; o < this.objects.length; o++) {
       for (let i = this.starts[o]; i < this.starts[o + 1]; i++) { const k = slot[this.entries[i]]; if (k >= 0) out[k].push(this.objects[o]); }
     }
+    for (const l of pos.values()) for (const i of l.slice(1)) out[i] = out[l[0]]; // 대소문자만 다른 같은 물음
     return Object.fromEntries(wanted.map((w, i) => [w, out[i]]));
   }
 
