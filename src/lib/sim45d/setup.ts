@@ -275,9 +275,13 @@ export function normalizeSetup(raw: unknown): SetupData {
         ...(l.cols && typeof l.cols === 'object' ? { cols: Object.fromEntries(Object.entries(l.cols).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))) } : {}),
         ...(typeof l.page === 'number' ? { page: l.page } : {}), ...(Array.isArray(l.path) ? { path: l.path.filter(p => typeof p === 'string') } : {}),
         ...(typeof l.note === 'string' && l.note ? { note: l.note } : {}),
+        ...(l.at && typeof l.at === 'object' ? { at: l.at, by: l.by && typeof l.by === 'object' ? l.by : {} } : {}),
       })),
       shares: qs.shares && typeof qs.shares === 'object' ? Object.fromEntries(Object.entries(qs.shares).filter(([, v]) => v && Number.isFinite(v.share) && v.share >= 0 && v.share <= 1)) : {},
       ...(qs.overrides && typeof qs.overrides === 'object' ? { overrides: qs.overrides } : {}),
+      ...(qs.base === '상선' || qs.base === '하선' ? { base: qs.base } : {}),
+      ...(num(qs.total) > 0 ? { total: qs.total } : {}),
+      ...(qs.place && typeof qs.place.source === 'string' && qs.place.lines && typeof qs.place.lines === 'object' ? { place: qs.place } : {}),
     };
   }
   const sm = r.p6Sheet as SheetMap | undefined;

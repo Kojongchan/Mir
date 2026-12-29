@@ -62,6 +62,7 @@ export function compareWithModel(r: SplitResult, objects: ModelQtyObject[], link
     for (const l of r.lines) {
       if (!keep(l)) continue;
       for (const a of l.alloc) {
+        if (a.group === 'extra') continue; // 부대공(벤트·피난계단 기초)은 모델에 없다
         const d = out.get(a.group) ?? { qty: 0, codes: new Set<string>(), lines: new Map<SplitLine, number>() };
         d.qty += a.qty; d.codes.add(a.code); d.lines.set(l, (d.lines.get(l) ?? 0) + a.qty);
         out.set(a.group, d);

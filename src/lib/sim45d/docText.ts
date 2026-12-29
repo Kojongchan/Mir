@@ -4,8 +4,9 @@ import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { accFileBlobUrl } from '../aps';
 import { pageLines, parsePageRange, type PageText } from './pages';
+import type { Cell } from './qtyTable';
 
-export { boqLines, boqSections, guessBoqSection, type BoqLine } from './boq';
+export { boqLines, boqSections, boqTotal, guessBoqSection, type BoqLine } from './boq';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -49,6 +50,29 @@ export function chunkPages(pages: PageText[], maxChars = 200_000): PageText[][] 
   return out;
 }
 
+
+/** ACC PDF 의 쪽 글을 위치와 함께(표 읽기: placeTable.ts). keep 에 맞는 글이 든 쪽만 — 두꺼운 산출서에서 집계표 쪽을 찾을 때. */
+export async function accPdfCells(accProjectId: string, accItemId: string, keep: RegExp, onProgress?: (done: number, total: number) => void): Promise<{ page: number; cells: Cell[] }[]> {
+  const url = await accFileBlobUrl(accProjectId, accItemId);
+  try {
+    const doc = await pdfjsLib.getDocument({ url }).promise;
+    const out: { page: number; cells: Cell[] }[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const items = (await page.getTextContent()).items as { str: string; transform: number[]; width: number }[];
+      // 제목은 쪽 위쪽에 있다 — 앞 조각만 이어 본다
+      if (keep.test(items.slice(0, 40).map(i => i.str).join(' '))) {
+        out.push({ page: n, cells: items.filter(i => i.str.trim()).map(i => [i.transform[4], i.transform[5], i.width, i.str] as Cell) });
+      }
+      page.cleanup();
+      if (n % 20 === 0 || n === doc.numPages) onProgress?.(n, doc.numPages);
+    }
+    await doc.destroy();
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 /** 산출내역서(xls/xlsx)의 '내역서' 시트 행(없으면 이름에 '내역'이 든 시트, 그것도 없으면 첫 시트). */
 export async function accBoqSheet(accProjectId: string, accItemId: string): Promise<unknown[][]> {

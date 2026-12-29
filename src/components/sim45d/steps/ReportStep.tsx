@@ -8,7 +8,7 @@ import { progressOf } from '../../../lib/sim45d/earned';
 import { AiBox, AiStatus, fmtWon, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 import { codeMapOf } from '../../../lib/sim45d/setup';
-import { reviewItems } from '../../../lib/sim45d/qtySplit';
+import { SplitPanel } from './SplitPanel';
 
 /**
  * 9단계 검증·질의: 공정표 검토·연결 결과 요약, 그리고 AI 활용 6·7·8 —
@@ -23,7 +23,8 @@ const CLS_LABEL = { A: 'A 형상 직접', B: 'B 형상 파생', C: 'C 모델 없
 const DAY = 86_400_000;
 const ymd = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export function ReportStep({ projectId, canEdit, data, name, sim, openP6, opening }: StepProps) {
+export function ReportStep(props: StepProps) {
+  const { projectId, canEdit, data, name, sim, openP6, opening } = props;
   const s = sim.schedule;
   const confirmed = confirmedSource(data);
   const ai = useAi(projectId);
@@ -36,8 +37,6 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
   const [classes, setClasses] = useState<Classified | null>(null);
   const [note, setNote] = useState('');
   const check = useMemo(() => (s ? checkSchedule(s) : null), [s]);
-  const qtySplit = data.qtySplit;
-  const review = useMemo(() => (qtySplit ? reviewItems(qtySplit) : []), [qtySplit]);
   const linkCount = (data.links ?? []).reduce((n, l) => n + l.links.length, 0);
   const aiConnect = useContext(AiConnectContext);
 
@@ -155,41 +154,7 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
         )}
       </section>
 
-      <section className="sim-step__block">
-        <h4>수량분개(5D)</h4>
-        {data.qtySplit ? (
-          <>
-            <p className="muted">
-              {data.qtySplit.section} · {data.qtySplit.sheet} · 집계표와 맞춘 항목 {data.qtySplit.lines.filter(l => l.cols).length}/{data.qtySplit.lines.length}
-              {data.qtySplit.lines.some(l => l.note) && ` (표기 다른 것 ${data.qtySplit.lines.filter(l => l.note).length})`}
-            </p>
-            {review.length > 0 && (
-              <div className="sim-review">
-                <strong>검토 필요 {review.length}건</strong> — 집계표와 품명·규격이 다른데 단위·수량으로 맞춘 항목 {review.filter(r => r.reason === 'renamed').length}건,
-                집계표에서 못 찾은 항목 {review.filter(r => r.reason === 'unmatched').length}건. 설계사·내역 담당과 확인할 것(금액 큰 순):
-                <ul className="sim-list">
-                  {review.slice(0, 8).map(r => (
-                    <li key={r.id}>{r.name} {r.spec} ({r.qty.toLocaleString()} {r.unit}, {fmtWon(r.amount)}) — {r.detail}</li>
-                  ))}
-                  {review.length > 8 && <li className="muted">나머지 {review.length - 8}건은 8단계 「5D 내역」의 「검토 필요」로 봅니다.</li>}
-                </ul>
-              </div>
-            )}
-            {sim.split ? (
-              <ul className="sim-list">
-                <li>내역 {fmtWon(sim.split.totals.boq)} 중 이 대상 <strong>{fmtWon(sim.split.totals.target)}</strong> · 작업 배분 {fmtWon(sim.split.totals.allocated)}
-                  {sim.split.totals.noActivity > 0 && ` · 맞는 작업 없음 ${fmtWon(sim.split.totals.noActivity)}`}{sim.split.totals.unmatched > 0 && ` · 집계표 못 맞춤 ${fmtWon(sim.split.totals.unmatched)}`}</li>
-                {Object.entries(sim.split.shares).filter(([, v]) => v.share > 0 && v.share < 1 || v.assumed).map(([col, v]) => (
-                  <li key={col}>{col} 몫 {(v.share * 100).toFixed(1)}% — <span className={v.assumed ? 'sim-error' : 'muted'}>{v.source}</span></li>
-                ))}
-              </ul>
-            ) : <p className="muted">공정표를 열면 작업별 공사비로 나눕니다(8단계 S-curve·5D 내역).</p>}
-          </>
-        ) : <p className="muted">산출내역서(구조물 묶음)를 수량산출서 개소별 집계표와 맞춰 이 대상 몫을 작업별로 나눕니다 — AI 도우미가 집계표를 읽고, 함께 쓰는 열(교대공·상부공 등)의 몫은 근거와 함께 정합니다.</p>}
-        <div className="sim-step__actions">
-          <button className="btn btn--sm" disabled={!canEdit || !aiConnect} onClick={() => aiConnect?.askClaude('qtySplit')}>AI 로 수량분개</button>
-        </div>
-      </section>
+      <SplitPanel {...props} askAi={aiConnect ? () => aiConnect.askClaude('qtySplit') : null} />
 
       <section className="sim-step__block">
         <h4>질의(AI 활용 8)</h4>

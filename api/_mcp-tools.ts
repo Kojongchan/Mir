@@ -19,11 +19,13 @@ import { LINK_PART_LABEL } from '../src/lib/sim45d/autolink.js';
 import { linkWithCodes } from '../src/lib/sim45d/codeMatch.js';
 import { actualsFromModel, applyActuals } from '../src/lib/sim45d/modelActuals.js';
 import { parseSheetPages } from '../src/lib/sim45d/qtyTable.js';
-import { buildSplitData, GROUP_LABEL, splitActivities, splitQuantities, type QtySplitData, type SplitResult } from '../src/lib/sim45d/qtySplit.js';
+import { buildSplitData, GROUP_LABEL, HOW_LABEL, lineOf, splitActivities, splitQuantities, type QtySplitData, type SplitHow, type SplitResult } from '../src/lib/sim45d/qtySplit.js';
+import { parsePlaceTables } from '../src/lib/sim45d/placeTable.js';
+import { attachPlaces } from '../src/lib/sim45d/qtyPlace.js';
 import { compareWithModel } from '../src/lib/sim45d/qtyCompare.js';
 import { QTY_TOLERANCE, qtyVariance } from '../src/lib/sim45d/types.js';
 import { wbsScope } from '../src/lib/sim45d/wbsScope.js';
-import { boqLines, boqSections, guessBoqSection } from '../src/lib/sim45d/boq.js';
+import { boqLines, boqSections, boqTotal, guessBoqSection } from '../src/lib/sim45d/boq.js';
 import { appendLog, codeMapOf, emptyPlan, SLOTS, STEPS, stepStatus, type LinkSet, type SetupData, type SlotKey } from '../src/lib/sim45d/setup.js';
 import { applyClaudeTranslations, applyGlossary, claudeMayWrite, claudeTodo, effectiveCell, heatLevel, TBM_TRANSLATE_RULES } from '../src/lib/tbm/core.js';
 import { LANG_BY_CODE } from '../src/lib/tbm/langs.js';
@@ -306,7 +308,7 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
    * 수량분개 원자료: 내역서 구간 항목 + 수량산출서 개소별 집계표(위치로 읽은 열 값)를 맞춘 것. 집계표 쪽은 주거나(sheet_pages) 앞 160쪽에서
    * 제목('개 소 별 집 계 표')으로 찾는다(수량산출서 → 개소별 집계표 칸 순).
    */
-  const splitData = async (row: SetupRow, opts: { section?: string; sheetPages?: string; file?: string }) => {
+  const splitData = async (row: SetupRow, opts: { section?: string; sheetPages?: string; placePages?: string; file?: string }) => {
     const bf = fileOf(row, 'boq');
     const sheetRows = await ctx.sheetRows(await ctx.acc.fileBytes(bf.accProjectId, bf.accItemId));
     const section = opts.section ?? row.data.qtySplit?.section ?? guessBoqSection(boqSections(sheetRows), row.name);
@@ -325,7 +327,16 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
       const rows = parseSheetPages(cells);
       if (!rows.length) continue;
       const sheet = `${f.name} ${pages[0]}~${pages[pages.length - 1]}쪽`;
-      return { data: buildSplitData(section, sheet, boq, rows, row.data.qtySplit?.section === section ? row.data.qtySplit : null), rows: rows.length };
+      let data = buildSplitData(section, sheet, boq, rows, row.data.qtySplit?.section === section ? row.data.qtySplit : null, boqTotal(sheetRows, section));
+      // 개소별 수량(교각·교대 수량집계표) — 쪽을 주면 새로 읽고, 안 주면 저장된 것을 이어 쓴다
+      if (opts.placePages) {
+        const want = parsePages(opts.placePages), got: { page: number; cells: [number, number, number, string][] }[] = [];
+        for (let i = 0; i < want.length; i += 24) got.push(...(await ctx.acc.pdfCells(f.accProjectId, f.accItemId, want.slice(i, i + 24))).pages);
+        const placed = attachPlaces(data, parsePlaceTables(got), f.name);
+        if (!placed) throw new Error('place_pages 에서 교각·교대 수량집계표를 읽지 못했습니다 — 쪽을 확인해 주세요.');
+        data = placed.data;
+      }
+      return { data, rows: rows.length };
     }
     throw new Error('개소별 집계표 쪽을 찾지 못했습니다 — 수량산출서(또는 개소별·자재 집계표 칸)의 집계표 쪽을 sheet_pages 로 주세요(예 "19-34").');
   };
@@ -341,6 +352,10 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
         section: data.section, sheet: data.sheet, items: data.lines.length, matched: data.lines.filter(l => l.cols).length,
         totals: { boqWon: won(r.totals.boq), targetWon: won(r.totals.target), allocatedWon: won(r.totals.allocated), unmatchedWon: won(r.totals.unmatched), noActivityWon: won(r.totals.noActivity) },
         columns: Object.entries(r.shares).map(([column, v]) => ({ column, share: v.share, source: v.source, assumed: !!v.assumed })),
+        /** 내역서 구간 합계 − 항목 합계(0 이 아니면 빠뜨린 항목이 있다). */
+        missingWon: r.missing, assumedWon: won(r.assumed),
+        dividedBy: Object.fromEntries(Object.entries(r.how).map(([k, v]) => [HOW_LABEL[k as SplitHow], won(v)])),
+        places: data.place?.source ?? '개소별 수량 없음 — place_pages(교각 수량집계표·교대 총괄수량집계 쪽)를 주면 개소마다 실제 산출 수량으로 나눔',
         byGroup,
         topActivities: [...r.byCode].sort((x, y) => y[1] - x[1]).slice(0, 15).map(([code, w]) => ({ code, name: names.get(code), won: won(w) })),
         unmatched: r.lines.filter(l => l.status === 'unmatched').sort((x, y) => y.amount - x.amount).slice(0, 40).map(l => ({ id: l.id, name: l.name, spec: l.spec, unit: l.unit, qty: l.qty, won: won(l.amount) })),
@@ -373,10 +388,11 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
       + '구하고 작업(개소·부위)에 배분해 작업별 공사비를 낸다(금액 = 수량 × 내역 단가, 엔진 계산). 함께 쓰는 열(교대공·상부공·공동구 등)의 몫은 저장된 값, 없으면 교각공 비율로 가정 — '
       + '근거(예: 집계표의 "토압분리형 접속부 상선 A1·하선 A1·A2" → 교대 상선 1/3)를 찾아 save_quantity_split(shares)로 정한다. 저장하지 않는다.',
     input: { target: z.string(), section: z.string().optional().describe('내역서 구간(예 "2-1. 연제교")'), sheet_pages: z.string().optional().describe('집계표 쪽(예 "19-34") — 없으면 찾음'), file: z.string().optional(),
+      place_pages: z.string().optional().describe('개소별 수량표 쪽(교각 수량집계표 · 교대 총괄수량집계, 예 "452-458,535-599") — 주면 작업을 개소마다 실제 산출 수량으로 나눔'),
       lines: z.boolean().optional().describe('true 면 함께 쓰는 열이 있는 항목마다 열 값·이 대상 수량·고침을 함께(세부 산출서로 항목별 몫을 정할 때)') },
   }, async a => {
     const row = await target(a.target);
-    const { data, rows } = await splitData(row, { section: a.section, sheetPages: a.sheet_pages, file: a.file });
+    const { data, rows } = await splitData(row, { section: a.section, sheetPages: a.sheet_pages, placePages: a.place_pages, file: a.file });
     const s = await schedule(row);
     const { out, result } = splitSummary(row, data, s);
     const shared = (cols: Record<string, number>) => Object.keys(cols).some(k => !/\((상선|하선)\)|^(계|합계|소계)$/.test(k));
@@ -392,24 +408,27 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
     title: '수량분개 저장(5D)',
     description: 'quantity_split 결과를 저장한다(내역 항목 ↔ 집계표 행 값 + 함께 쓰는 열의 이 대상 몫과 근거 + 항목별 고침). 저장하면 4D/5D 의 작업별 공사비·S-curve·5D 내역이 이것으로 계산된다. 저장 전 사용자 확인.',
     input: {
-      target: z.string(), section: z.string().optional(), sheet_pages: z.string().optional(), file: z.string().optional(),
-      shares: z.array(z.object({ column: z.string(), share: z.number().min(0).max(1), source: z.string().min(2) })).max(20).optional(),
+      target: z.string(), section: z.string().optional(), sheet_pages: z.string().optional(), place_pages: z.string().optional().describe('quantity_split 과 같음 — 안 주면 저장된 개소별 수량을 이어 씀'), file: z.string().optional(),
+      shares: z.array(z.object({ column: z.string().describe('집계표 열 이름. 집계표에 없는 부대공 항목은 "부대공"'), share: z.number().min(0).max(1), source: z.string().min(2),
+        assumed: z.boolean().optional().describe('문서 근거 없이 가정한 몫이면 true') })).max(20).optional(),
       overrides: z.array(z.object({ line: z.string().describe('내역 항목 id'), share: z.number().min(0).max(1).optional().describe('모든 열에 같은 몫'),
         columns: z.array(z.object({ column: z.string(), share: z.number().min(0).max(1) })).max(10).optional().describe('열별 몫(예 교대공 0.315) — (상선)·(하선) 열이 섞인 항목은 이것으로'),
-        group: z.enum(['abut', 'pierFoundation', 'pierBody', 'girder', 'deck', 'special']).optional(), source: z.string().min(2) })).max(400).optional(),
+        group: z.enum(['abut', 'pierFoundation', 'pierBody', 'girder', 'deck', 'special', 'extra']).optional(), source: z.string().min(2) })).max(400).optional(),
     },
     write: true,
   }, async a => {
     const row = await target(a.target);
-    const { data } = await splitData(row, { section: a.section, sheetPages: a.sheet_pages, file: a.file });
+    const { data } = await splitData(row, { section: a.section, sheetPages: a.sheet_pages, placePages: a.place_pages, file: a.file });
+    // 몫은 '이 대상'의 몫으로 받는다. 저장된 근거가 반대 노선 것이면(그 대상의 분개를 가져온 것) 그 노선의 몫으로 바꿔 적는다
+    const line = lineOf(row.name), base = data.base ?? line ?? undefined, own = (v: number) => (base && line && base !== line ? 1 - v : v);
     const shares = { ...data.shares };
-    for (const x of a.shares ?? []) shares[x.column.replace(/\s+/g, '')] = { share: x.share, source: x.source };
+    for (const x of a.shares ?? []) shares[x.column.replace(/\s+/g, '')] = { share: own(x.share), source: x.source, ...(x.assumed ? { assumed: true } : {}) };
     const overrides = { ...(data.overrides ?? {}) };
     for (const x of a.overrides ?? []) {
-      overrides[x.line] = { ...(x.share != null ? { share: x.share } : {}), ...(x.columns?.length ? { cols: Object.fromEntries(x.columns.map(c => [c.column.replace(/\s+/g, ''), c.share])) } : {}),
+      overrides[x.line] = { ...(x.share != null ? { share: own(x.share) } : {}), ...(x.columns?.length ? { cols: Object.fromEntries(x.columns.map(c => [c.column.replace(/\s+/g, ''), own(c.share)])) } : {}),
         ...(x.group ? { group: x.group } : {}), source: x.source };
     }
-    const next: QtySplitData = { ...data, shares, ...(Object.keys(overrides).length ? { overrides } : {}) };
+    const next: QtySplitData = { ...data, ...(base ? { base } : {}), shares, ...(Object.keys(overrides).length ? { overrides } : {}) };
     const { out } = splitSummary(row, next, await schedule(row));
     await save(row, { ...row.data, qtySplit: next }, `수량분개 ${out.matched}/${out.items}항목 · 대상 ${Math.round(out.totals.targetWon / 1e8)}억`);
     return { setupId: row.id, out: { saved: true, ...out }, summary: `${out.matched}/${out.items}` };

@@ -9611,6 +9611,10 @@ textarea.input {
 .sim-error { color: var(--color-error); }
 .sim-bad { color: var(--color-error); font-weight: 700; }
 /* 수량분개 검토 필요(집계표와 표기 다름·못 맞춤) */
+.sim-facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 6px 0; }
+.sim-facts dt { font-size: 12px; color: var(--color-text-secondary); }
+.sim-facts dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sim-facts dd small { font-size: 12px; font-weight: 400; color: var(--color-text-secondary); }
 .sim-review {
   margin: 6px 10px;
   padding: 6px 10px;
