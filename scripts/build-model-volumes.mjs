@@ -4,7 +4,9 @@
 // placed at the object's own origin for precision, summed up the object tree (an element's geometry may sit on child
 // nodes), scaled by the model's distance unit. Tested 10-23 on the 연제교 RVT: median 0.008 % from Revit's 체적, 92 %
 // within ±1 % (docs/IPS_4D5D.md section 9). Read-only on APS; writes <prefix>/volumes/current.json (prefix = cacheKey(URN),
-// the same key api/aps-props.ts reads): { v, urn, unit, scale, builtAt, objects, fragments, volumes: { externalId: m³ } }.
+// the same key api/aps-props.ts reads): { v, urn, unit, scale, builtAt, objects, fragments, volumes: { externalId: m³ },
+// centers: { externalId: [x, y] } }. Centers (plan position of the object's box, metres) place unnamed objects between
+// named piers (lib/sim45d/spanPlace.ts: a girder without a span name belongs to the span it lies in).
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
@@ -77,6 +79,8 @@ const { tree } = buildMetaIndex(db, { shardSize: 1 << 30 });
 // shared by an even number of them. An object with open geometry gets no volume (null upstream): an open surface's sum
 // depends on where the origin is (10-27 연제교 IFC: girders 10× their 체적 when summed fragment by fragment).
 const own = new Float64Array(tree.n);
+const box = new Map(); // dbId → [minX, minY, maxX, maxY] of its own geometry (model units), then of everything below it
+const grow = (id, b) => { const c = box.get(id); if (!c) box.set(id, [...b]); else { c[0] = Math.min(c[0], b[0]); c[1] = Math.min(c[1], b[1]); c[2] = Math.max(c[2], b[2]); c[3] = Math.max(c[3], b[3]); } };
 const openObject = new Uint8Array(tree.n);
 const { byDb, boxes } = source.fragments;
 let closed = 0, opened = 0, fragments = 0;
@@ -85,6 +89,7 @@ await source.prefetch([...byDb.values()].flat(), 16);
 for (let k = 0; k < objects.length; k++) {
   const dbId = objects[k], list = byDb.get(dbId).filter(f => source.visible(f));
   if (!list.length || dbId <= 0 || dbId >= tree.n) continue;
+  for (const f of list) grow(dbId, [boxes[f * 6], boxes[f * 6 + 1], boxes[f * 6 + 3], boxes[f * 6 + 4]]);
   const origin = [boxes[list[0] * 6], boxes[list[0] * 6 + 1], boxes[list[0] * 6 + 2]];
   const meshes = await source.pieces(list, origin);
   const weld = new Map(), edges = new Map();
@@ -129,6 +134,7 @@ for (let id = 1; id < tree.n; id++) {
   if (!own[id] && !openObject[id]) continue;
   for (let p = tree.parent[id], guard = 0; p > 0 && guard < 64; p = tree.parent[p], guard++) { total[p] += own[id]; if (openObject[id]) openBelow[p] = 1; }
 }
+for (const [id, b] of [...box]) for (let p = tree.parent[id], guard = 0; p > 0 && guard < 64; p = tree.parent[p], guard++) grow(p, b);
 // Keys: the external IDs api/aps-props.ts joins on — those of the Model Derivative properties of the first 3D view.
 // They are not always the property database's own: an IFC translation stores path IDs there ('0/0/0/3/7') while the
 // properties give the element's IfcGUID. Object → dbId: the same external ID in the database (Revit — the properties'
@@ -144,7 +150,7 @@ if (guidAttrs.size) {
     for (let i = 2 * db.offs[id]; i < end; i += 2) if (guidAttrs.has(db.avs[i])) { byGuid.set(String(db.vals[db.avs[i + 1]]), id); break; }
   }
 }
-const volumes = {};
+const volumes = {}, centers = {};
 let named = 0;
 const how = { ext: 0, guid: 0, none: 0 };
 const meta = await (await fetch(`${APS}/modelderivative/v2/designdata/${urn}/metadata`, { headers: await apsHeaders() })).json();
@@ -159,13 +165,15 @@ for (const o of collection) {
   if (id) how.ext++;
   else if ((id = byGuid.get(String(o.externalId)))) how.guid++;
   else { how.none++; continue; }
+  const b = box.get(id);
+  if (b) centers[String(o.externalId)] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2].map(n => Math.round(n * scale * 100) / 100);
   if (!total[id] || openBelow[id]) continue;
   volumes[String(o.externalId)] = Math.round(total[id] * scale ** 3 * 1e4) / 1e4;
   named++;
 }
 console.log(`Join: ${collection.length} property objects — by external ID ${how.ext}, by IfcGUID ${how.guid}, unmatched ${how.none}; ${named} with a volume`);
-const body = JSON.stringify({ v: 1, urn, unit, scale, builtAt: new Date().toISOString(), objects: named, fragments, volumes });
-console.log(`Volumes: ${named} objects, unit ${unit}, ${(body.length / 1024).toFixed(0)} KB, ${Math.round((Date.now() - t0) / 1000)} s`);
+const body = JSON.stringify({ v: 1, urn, unit, scale, builtAt: new Date().toISOString(), objects: named, fragments, volumes, centers });
+console.log(`Volumes: ${named} objects, centers ${Object.keys(centers).length}, unit ${unit}, ${(body.length / 1024).toFixed(0)} KB, ${Math.round((Date.now() - t0) / 1000)} s`);
 const client = new S3Client({ region: 'auto', endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   credentials: { accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY } });
 await client.send(new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: `${prefix}/volumes/current.json`, Body: body, ContentType: 'application/json' }));
