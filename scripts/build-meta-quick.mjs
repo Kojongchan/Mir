@@ -2,6 +2,7 @@
 //   MODEL_CACHE_PREFIX=<모델> 또는 'all'(색인이 있는 모델 모두). 쓰는 것: cols.json · find.json 추가, meta/current.json 에 quick:1.
 // 이미 있으면 건너뛴다(FORCE=1 이면 다시).
 import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { gunzipSync } from 'node:zlib';
 import { checkStorageBudget } from './storage-budget.mjs';
 import { quickFiles } from './meta-quick.mjs';
 
@@ -12,7 +13,10 @@ const client = new S3Client({ region: 'auto', endpoint: `https://${env.R2_ACCOUN
 const missing = (e) => e?.name === 'NoSuchKey' || e?.name === 'NotFound' || e?.$metadata?.httpStatusCode === 404;
 const getJson = async (Key) => {
   for (let attempt = 1; ; attempt++) {
-    try { return JSON.parse(Buffer.from(await (await client.send(new GetObjectCommand({ Bucket, Key }))).Body.transformToByteArray()).toString()); } catch (e) {
+    try {
+      const b = Buffer.from(await (await client.send(new GetObjectCommand({ Bucket, Key }))).Body.transformToByteArray());
+      return JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString()); // 조각은 gzip 으로 들어 있다
+    } catch (e) {
       if (missing(e)) return null;
       if (attempt === 4) throw e;
       await new Promise((r) => setTimeout(r, attempt * 1000));
