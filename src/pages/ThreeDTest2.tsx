@@ -27,6 +27,7 @@ import { ModelTreePanel } from '../components/model/ModelTreePanel';
 import { PropertyPanel } from '../components/model/PropertyPanel';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { todayISO } from '../lib/dashboard';
+import { currentDevice } from '../lib/device';
 import { MemberCard } from '../components/model/MemberCard';
 import { useMemberCard } from '../components/model/useMemberCard';
 import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
@@ -300,8 +301,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [sideTab, setSideTab] = useState<'card' | 'props'>('card');
   // Phones and narrow tablets: panels start closed and one at a time (side by side they cover the view).
   // 간섭검토 starts with its own window only (the tree and properties stay one click away).
-  const [treeOpen, setTreeOpen] = useState(() => !narrowScreen() && purpose !== 'clash');
-  const [propsOpen, setPropsOpen] = useState(() => !narrowScreen() && purpose !== 'clash');
+  // 태블릿(D45)도 3D 가 화면을 쓰게: 트리는 닫고, 4D/5D 에서는 오른쪽 창도 닫고 시작.
+  const [treeOpen, setTreeOpen] = useState(() => !narrowScreen() && purpose !== 'clash' && currentDevice() === 'pc');
+  const [propsOpen, setPropsOpen] = useState(() => !narrowScreen() && purpose !== 'clash' && !(sim && currentDevice() !== 'pc'));
 
   /** Where this screen is, for the performance record (read once when the viewer starts). */
   const perfWhere = useRef({ projectId, screen: sim ? '4d5d' : project ? purpose : 'test' });
