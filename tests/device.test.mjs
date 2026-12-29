@@ -42,13 +42,13 @@ test('첫 화면: 휴대폰·태블릿은 통합모델, 꺼 둔 현장과 PC 는
   assert.equal(P.landingPath(['dashboard', 'logs'], 'tablet'), null);
 });
 
-test('바로 「보기」: 확정 공정표와 BIM 연결이 있을 때만, 엑셀 공정표는 아직 못 읽으므로 준비로', () => {
+test('바로 「보기」: 확정 공정표와 BIM 연결이 있을 때만, 올린 공정표는 XER·엑셀 모두', () => {
   const base = S.emptySetup();
   const links = [{ links: [{ rule: 'x' }] }];
   const p6 = name => ({ ...base, links, files: { ...base.files, p6: [{ name }] } });
   assert.equal(S.readyToView(base), false);
   assert.equal(S.readyToView(p6('a.xer')), true);
-  assert.equal(S.readyToView(p6('a.xlsx')), false);
+  assert.equal(S.readyToView(p6('a.xlsx')), true);
   assert.equal(S.readyToView({ ...p6('a.xer'), links: [] }), false);
 });
 

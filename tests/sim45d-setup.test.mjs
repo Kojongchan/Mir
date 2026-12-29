@@ -253,7 +253,7 @@ test('confirmed schedule: adopted draft IPS counts without a P6 upload; an uploa
   // P6 에서 고쳐 올리면 그것이 확정
   const up = s.addFile(d, 'p6', file('x', '311.xer'));
   assert.equal(C.confirmedSource(up).kind, 'p6');
-  assert.equal(C.confirmedSource(up).label, '올린 P6 공정표 311.xer');
+  assert.equal(C.confirmedSource(up).label, '올린 공정표 311.xer');
 });
 
 test('skip: an already-made schedule skips design and draft; done wins over skipped; unknown keys dropped', () => {

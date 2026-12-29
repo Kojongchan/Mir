@@ -1,27 +1,47 @@
-/** 확정 공정표 읽기(데이터층): 채택한 개략 IPS 는 다시 계산하고, 올린 P6(XER)는 자료관리에서 받아 읽는다. 같은 것은 한 번만. */
+/** 확정 공정표 읽기(데이터층): 채택한 개략 IPS 는 다시 계산하고, 올린 공정표(XER·엑셀)는 자료관리에서 받아 읽는다. 같은 것은 한 번만. */
 import { accFileBlobUrl } from '../aps';
-import { readSchedule, type P6Schedule } from '../p6/schedule';
-import { decodeXer, parseXer } from '../p6/xer';
+import type { P6Schedule } from '../p6/schedule';
+import { readScheduleFile, type ReadFile } from '../p6/sheetFile';
 import { adoptedSchedule, confirmedSource } from './confirmed';
 import { splitActivities, splitQuantities, type SplitResult } from './qtySplit';
 import type { SetupData, SetupFile } from './setup';
 
-const files = new Map<string, Promise<P6Schedule | null>>();
+const bytes = new Map<string, Promise<Uint8Array>>(), files = new Map<string, Promise<ReadFile>>();
 
-async function readXer(f: SetupFile): Promise<P6Schedule> {
-  const url = await accFileBlobUrl(f.accProjectId, f.accItemId);
-  try { return readSchedule(parseXer(decodeXer(new Uint8Array(await (await fetch(url)).arrayBuffer())).text)); } finally { URL.revokeObjectURL(url); }
+/** 올린 공정표 파일 내용(같은 파일은 한 번만 받는다). */
+export function uploadedBytes(f: SetupFile): Promise<Uint8Array> {
+  const key = `${f.accItemId}|${f.pickedAt}`;
+  let p = bytes.get(key);
+  if (!p) {
+    p = (async () => {
+      const url = await accFileBlobUrl(f.accProjectId, f.accItemId);
+      try { return new Uint8Array(await (await fetch(url)).arrayBuffer()); } finally { URL.revokeObjectURL(url); }
+    })();
+    p.catch(() => bytes.delete(key));
+    bytes.set(key, p);
+  }
+  return p;
 }
 
-/** 없거나(확정 전·엑셀) 못 읽으면 null. */
-export function confirmedSchedule(data: SetupData): Promise<P6Schedule | null> {
+/** 올린 공정표(XER·엑셀) 읽기 — 엑셀은 저장한 열 맞춤으로. 못 읽으면 까닭을 던진다. */
+export function uploadedSchedule(data: SetupData): Promise<ReadFile> | null {
   const f = data.files.p6?.[0];
-  if (!f) { try { return Promise.resolve(adoptedSchedule(data)); } catch { return Promise.resolve(null); } }
-  if (!/\.xer$/i.test(f.name)) return Promise.resolve(null);
-  const key = `${f.accItemId}|${f.pickedAt}`;
+  if (!f) return null;
+  const key = `${f.accItemId}|${f.pickedAt}|${JSON.stringify(data.p6Sheet ?? null)}`;
   let p = files.get(key);
-  if (!p) { p = readXer(f).catch(() => { files.delete(key); return null; }); files.set(key, p); }
+  if (!p) {
+    p = uploadedBytes(f).then(b => readScheduleFile(b, f.name, data.p6Sheet));
+    p.catch(() => files.delete(key));
+    files.set(key, p);
+  }
   return p;
+}
+
+/** 없거나(확정 전) 못 읽으면 null. */
+export function confirmedSchedule(data: SetupData): Promise<P6Schedule | null> {
+  const p = uploadedSchedule(data);
+  if (!p) { try { return Promise.resolve(adoptedSchedule(data)); } catch { return Promise.resolve(null); } }
+  return p.then(r => r.schedule, () => null);
 }
 
 export const confirmedLabel = (data: SetupData): string => confirmedSource(data)?.label ?? '확정 공정표';

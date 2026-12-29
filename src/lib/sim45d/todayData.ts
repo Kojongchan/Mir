@@ -17,7 +17,7 @@ export async function listDailyProgress(projectId: string, upTo?: string): Promi
 }
 
 /**
- * 그날 할 공정 작업(현장의 모든 공정 설정). 올린 P6(XER)는 자료관리에서 받아 읽고, 못 읽으면(엑셀·받기 실패) skipped.
+ * 그날 할 공정 작업(현장의 모든 공정 설정). 올린 공정표(XER·엑셀)는 자료관리에서 받아 읽고, 못 읽으면 skipped.
  * others: 그날 계획은 아니지만 안 끝난 작업(계획보다 먼저 했거나 기록을 빠뜨린 작업을 일보에 적을 때).
  * lastPct: 그날 전까지 마지막으로 적은 진도율(없으면 null).
  * 「끝남」은 그 전날까지의 일보 실적으로 판단한다(그날 아침 TBM 이 먼저라).

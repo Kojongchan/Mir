@@ -2,6 +2,7 @@
 // 순서는 실제 업무 순서: 설계현황 → AI 개략 IPS → P6 보완 → 확정 IPS 로 BIM 속성 부여 → 4D/5D.
 // 자료는 자료관리(ACC) 파일을 가리킨다(파일 자체는 ACC 에, 여기에는 어느 파일인지만).
 import type { BridgeSite, CriticalPoint, Levers, RateKey, Support } from '../p6/bridgePlan';
+import type { SheetMap } from '../p6/sheet';
 import type { QtySplitData } from './qtySplit';
 
 export type StepKey = 'target' | 'files' | 'design' | 'draft' | 'p6' | 'link' | 'export' | 'sim' | 'report';
@@ -54,7 +55,7 @@ export const SLOTS: SlotDef[] = [
   { key: 'model', step: 'files', label: 'BIM 모델', hint: 'ACC 에 올린 모델(상선·하선처럼 여러 개 가능) — 6단계 연결·물량 대사', need: 'required', accept: MODELS, multiple: true },
   { key: 'viewModel', step: 'files', label: '4D 화면 모델', hint: '3D 화면이 준비된 현장 통합 모델(예: 5공구_통합모델.nwd) — 8단계 4D 를 이 모델로 봄. 비우면 BIM 모델을 엶', need: 'optional', accept: MODELS, multiple: false },
   { key: 'ipsStandard', step: 'files', label: 'IPS 구성 표준·WBS 정의서', hint: '공단 표준(개략 IPS 의 틀)', need: 'recommended', accept: [...DOCS, ...SHEETS, 'pptx'], multiple: true },
-  { key: 'p6', step: 'p6', label: 'P6 공정표 올리기', hint: '사람이 이미 짠 공정표가 있거나 P6 에서 고쳤을 때 — 올리면 이것이 확정 공정표, 안 올리면 4단계 채택안', need: 'optional', accept: ['xer', ...SHEETS], multiple: false },
+  { key: 'p6', step: 'p6', label: '공정표 올리기', hint: '사람이 이미 짠 공정표(P6 XER · 엑셀)가 있거나 P6 에서 고쳤을 때 — 올리면 이것이 확정 공정표, 안 올리면 4단계 채택안', need: 'optional', accept: ['xer', ...SHEETS], multiple: false },
 ];
 
 export const STEPS: StepDef[] = [
@@ -178,6 +179,8 @@ export interface SetupData {
   skipped?: StepKey[];
   /** 7단계 마지막 반영 확인(모델 현재 값 ↔ 반영할 값). */
   modelSync?: ModelSyncCheck;
+  /** 올린 공정표가 엑셀일 때 사람이 확인한 열 맞춤(p6/sheet.ts). 없으면 짐작한 대로 읽는다. */
+  p6Sheet?: SheetMap;
 }
 
 export interface ModelSyncCheck {
@@ -275,6 +278,15 @@ export function normalizeSetup(raw: unknown): SetupData {
       ...(qs.overrides && typeof qs.overrides === 'object' ? { overrides: qs.overrides } : {}),
     };
   }
+  const sm = r.p6Sheet as SheetMap | undefined;
+  if (sm && typeof sm.sheet === 'string' && Number.isInteger(sm.header) && sm.header >= 0 && sm.cols && typeof sm.cols === 'object') {
+    out.p6Sheet = {
+      sheet: sm.sheet, header: sm.header, headerRows: sm.headerRows === 2 ? 2 : 1,
+      cols: Object.fromEntries(Object.entries(sm.cols).filter(([, v]) => typeof v === 'string')),
+      groups: Array.isArray(sm.groups) ? sm.groups.filter(g => typeof g === 'string') : [],
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(sm.dataDate ?? '') ? { dataDate: sm.dataDate } : {}),
+    };
+  }
   const ms = r.modelSync as ModelSyncCheck | undefined;
   if (ms && typeof ms.at === 'string' && typeof ms.modelItemId === 'string' && [ms.rows, ms.same, ms.missing].every(Number.isFinite)) out.modelSync = ms;
   if (Array.isArray(r.skipped)) {
@@ -330,10 +342,9 @@ const isAdopted = (v: unknown): v is AdoptedPlan => {
 export const hasConfirmedSchedule = (data: SetupData): boolean =>
   filled(data, 'p6') || (!!data.site && !!data.plan?.start && !!data.plan.adopted);
 
-/** 바로 「보기」(4D/5D)로 열 수 있는 대상: 확정 공정표(채택안 또는 읽을 수 있는 XER)와 BIM 연결이 있다. */
+/** 바로 「보기」(4D/5D)로 열 수 있는 대상: 확정 공정표(채택안 또는 올린 XER·엑셀)와 BIM 연결이 있다. */
 export const readyToView = (data: SetupData): boolean => {
-  const p6 = data.files.p6?.[0];
-  return hasConfirmedSchedule(data) && (!p6 || /\.xer$/i.test(p6.name)) && !!data.links?.some(l => l.links.length > 0);
+  return hasConfirmedSchedule(data) && !!data.links?.some(l => l.links.length > 0);
 };
 
 /**

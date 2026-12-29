@@ -273,6 +273,8 @@ export interface DraftActivity {
   notBefore?: string;
   /** 작업 금지 기간(YYYY-MM-DD, 끝 날 미포함). 걸치면 기간 뒤로 밀고, P6 에는 밀린 시작일을 CS_MSOA 로 쓴다. */
   blocked?: { from: string; to: string }[];
+  /** 이미 정해진 날짜(엑셀 공정표, YYYY-MM-DD) — 모든 작업에 있으면 CPM 으로 매기지 않고 그대로 쓴다. pct 는 기준일의 진도율(누계 %). */
+  dates?: { start: string; finish: string; actualStart?: string; actualFinish?: string; pct?: number };
 }
 
 export interface DraftRelation {
@@ -283,7 +285,7 @@ export interface DraftRelation {
 }
 
 export interface DraftSchedule {
-  project: { code: string; name: string; start: string /* YYYY-MM-DD */ };
+  project: { code: string; name: string; start: string /* YYYY-MM-DD */; /** 데이터 기준일(없으면 시작일). */ dataDate?: string };
   wbs: DraftWbs[];
   activities: DraftActivity[];
   relations: DraftRelation[];
@@ -321,17 +323,21 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
   else put('OBS', [{ obs_id: '1', parent_obs_id: '', seq_num: '0', obs_name: 'Enterprise', obs_descr: '' }]);
   const obsId = records(obs)[0]?.obs_id ?? '1';
 
-  // 날짜(CPM)
-  const { cpm, rels } = draftCpm(draft);
+  // 날짜: 정해져 있으면(엑셀 공정표) 그대로, 아니면 CPM
+  const dated = draft.activities.length > 0 && draft.activities.every(a => a.dates);
+  const { cpm, rels } = dated
+    ? { cpm: null, rels: draft.relations.map(r => ({ pred: r.pred, succ: r.succ, type: r.type ?? 'FS', lag: r.lagDays ?? 0 }) as CpmRelation) }
+    : draftCpm(draft);
   const startOf = (offset: number) => `${addDays(draft.project.start, offset)} ${WORK_START}`;
   const endOf = (offset: number, dur: number) => (dur > 0 ? `${addDays(draft.project.start, offset - 1)} ${WORK_END}` : startOf(offset));
   const projectStart = startOf(0);
-  const projectEnd = cpm.duration > 0 ? `${addDays(draft.project.start, cpm.duration - 1)} ${WORK_END}` : projectStart;
+  const projectEnd = !cpm ? `${draft.activities.reduce((m, a) => (a.dates!.finish > m ? a.dates!.finish : m), draft.project.start)} ${WORK_END}`
+    : cpm.duration > 0 ? `${addDays(draft.project.start, cpm.duration - 1)} ${WORK_END}` : projectStart;
 
   put('PROJECT', [{
     ...PROJECT_DEFAULTS,
     proj_id: PROJ, proj_short_name: draft.project.code, clndr_id: cal.id,
-    plan_start_date: projectStart, last_recalc_date: projectStart, scd_end_date: projectEnd, add_date: now,
+    plan_start_date: projectStart, last_recalc_date: draft.project.dataDate ? `${draft.project.dataDate} ${WORK_END}` : projectStart, scd_end_date: projectEnd, add_date: now,
   }]);
   tables.push(...cal.tables);
 
@@ -398,20 +404,35 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
   // 작업
   const taskIds = new Map(draft.activities.map((a, i) => [a.code, String(1001 + i)]));
   put('TASK', draft.activities.map(a => {
-    const t = cpm.times.get(a.code)!;
-    const dur = a.milestone ? 0 : a.durationDays;
-    const es = startOf(t.es), ef = endOf(t.ef, dur), ls = startOf(t.ls), lf = endOf(t.lf, dur);
     if (!wbsIds.has(a.wbs)) throw new Error(`작업 ${a.code}: 없는 WBS '${a.wbs}'`);
-    return {
+    const dur = a.milestone ? 0 : a.durationDays;
+    const ids = {
       ...TASK_DEFAULTS,
       task_id: taskIds.get(a.code), proj_id: PROJ, wbs_id: wbsIds.get(a.wbs), clndr_id: cal.id,
       task_type: a.milestone === 'start' ? 'TT_Mile' : a.milestone === 'finish' ? 'TT_FinMile' : 'TT_Task',
-      task_code: a.code, task_name: a.name,
+      task_code: a.code, task_name: a.name, target_drtn_hr_cnt: hours(dur, hpd), create_date: now, update_date: now,
+    };
+    if (!cpm) {
+      const d = a.dates!, at = a.milestone === 'start' ? WORK_START : WORK_END;
+      const s = `${d.start} ${a.milestone === 'finish' ? WORK_END : WORK_START}`, f = `${d.finish} ${at}`;
+      const as = d.actualStart ? `${d.actualStart} ${WORK_START}` : '', af = d.actualFinish ? `${d.actualFinish} ${WORK_END}` : '';
+      const pct = af ? 100 : d.pct ?? 0;
+      return {
+        ...ids, total_float_hr_cnt: '', status_code: af ? 'TK_Complete' : as ? 'TK_Active' : 'TK_NotStart',
+        ...(pct > 0 ? { complete_pct_type: 'CP_Phys', phys_complete_pct: String(pct) } : {}),
+        remain_drtn_hr_cnt: hours(af ? 0 : dur * (1 - pct / 100), hpd),
+        act_start_date: as || (af ? af : ''), act_end_date: af,
+        early_start_date: s, early_end_date: f, restart_date: s, reend_date: f, target_start_date: s, target_end_date: f,
+      };
+    }
+    const t = cpm.times.get(a.code)!;
+    const es = startOf(t.es), ef = endOf(t.ef, dur), ls = startOf(t.ls), lf = endOf(t.lf, dur);
+    return {
+      ...ids,
       ...(a.notBefore || a.blocked?.length ? { cstr_type: 'CS_MSOA', cstr_date: es } : {}),
-      total_float_hr_cnt: hours(t.float, hpd), remain_drtn_hr_cnt: hours(dur, hpd), target_drtn_hr_cnt: hours(dur, hpd),
+      total_float_hr_cnt: hours(t.float, hpd), remain_drtn_hr_cnt: hours(dur, hpd),
       early_start_date: es, early_end_date: ef, late_start_date: ls, late_end_date: lf,
       restart_date: es, reend_date: ef, target_start_date: es, target_end_date: ef, rem_late_start_date: ls, rem_late_end_date: lf,
-      create_date: now, update_date: now,
     };
   }));
 

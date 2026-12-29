@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { AccFilePicker } from '../../AccFilePicker';
 import { accFileBlobUrl } from '../../../lib/aps';
 import { CHECK_RULES, checkSchedule, type CheckRule } from '../../../lib/p6/check';
-import { diffSchedules, readSchedule, type P6Schedule } from '../../../lib/p6/schedule';
-import { decodeXer, parseXer } from '../../../lib/p6/xer';
+import { diffSchedules, type P6Schedule } from '../../../lib/p6/schedule';
+import { isSheet, isXer, readScheduleFile } from '../../../lib/p6/sheetFile';
+import { SheetMapPanel } from './SheetMapPanel';
 import { AiBox, AiStatus, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 
@@ -16,7 +17,7 @@ interface DiffSum { summary: string; highlights: { code: string; change: string;
 
 const SEV_LABEL = { error: '오류', warn: '경고', info: '참고' } as const;
 
-export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, openP6, opening }: StepProps) {
+export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, openP6, reopenP6, persist, opening }: StepProps) {
   const [dataDate, setDataDate] = useState('');
   const [open, setOpen] = useState<CheckRule | null>(null);
   const [explain, setExplain] = useState<Explain | null>(null);
@@ -26,6 +27,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
   const ai = useAi(projectId);
   const s = sim.schedule;
   const confirmed = confirmedSource(data);
+  const uploaded = data.files.p6?.[0];
   const result = useMemo(() => (s ? checkSchedule(s, { dataDate: dataDate || null }) : null), [s, dataDate]);
   const diff = useMemo(() => (s && prev ? diffSchedules(prev.schedule, s) : null), [s, prev]);
   const bySev = useMemo(() => {
@@ -55,7 +57,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
     try {
       url = await accFileBlobUrl(f.accProjectId, f.accItemId);
       const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-      setPrev({ name: f.name, schedule: readSchedule(parseXer(decodeXer(bytes).text)) });
+      setPrev({ name: f.name, schedule: (await readScheduleFile(bytes, f.name, data.p6Sheet)).schedule });
       setDiffAi(null);
     } catch (e) {
       setStatus(`이전 공정표 읽기 실패: ${(e as Error).message}`);
@@ -86,7 +88,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
           확정 공정표: <strong>{confirmed?.label ?? '없음'}</strong>
           {confirmed?.kind === 'draft' && ' — 플랫폼 안을 그대로 쓰면 올릴 것이 없습니다. 사람이 짠 공정표가 따로 있거나 P6 에서 고쳤을 때만 아래에 올립니다(올리면 그것이 확정).'}
           {confirmed?.kind === 'p6' && ' — 올린 공정표를 AI·규칙으로 검토합니다. 지우면 4단계 채택안으로 돌아갑니다.'}
-          {!confirmed && ' — 사람이 이미 짠 공정표(XER)가 있으면 아래에 올리고, 없으면 4단계에서 안을 채택하세요.'}
+          {!confirmed && ' — 사람이 이미 짠 공정표(P6 XER · 엑셀)가 있으면 아래에 올리고, 없으면 4단계에서 안을 채택하세요.'}
         </p>
         <div className="sim-setup__slots">{renderSlot('p6')}</div>
         <div className="sim-step__actions">
@@ -94,6 +96,14 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
           {s && <span className="muted">지금 열린 공정표: {s.projectName} (작업 {s.activities.length.toLocaleString()}개)</span>}
         </div>
       </section>
+
+      {uploaded && isSheet(uploaded.name) && (
+        <section className="sim-step__block">
+          <h4>엑셀 열 맞춤</h4>
+          <SheetMapPanel file={uploaded} data={data} canEdit={canEdit}
+            onSave={map => { const next = { ...data, p6Sheet: map }; void persist(next).then(() => reopenP6(next)); }} />
+        </section>
+      )}
 
       <section className="sim-step__block">
         <h4>공정표 검토(방식 3)</h4>
@@ -145,7 +155,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
       <section className="sim-step__block">
         <h4>이전 버전과 비교</h4>
         <div className="sim-step__actions">
-          <button className="btn btn--sm" disabled={!s} onClick={() => setPicker(true)}>이전 공정표(XER) 고르기</button>
+          <button className="btn btn--sm" disabled={!s} onClick={() => setPicker(true)}>이전 공정표 고르기</button>
           {prev && <span className="muted">{prev.name} → {sim.fileName}</span>}
         </div>
         {diff && (
@@ -177,7 +187,7 @@ export function P6Step({ projectId, canEdit, data, sim, setStatus, renderSlot, o
       </section>
 
       {picker && (
-        <AccFilePicker projectId={projectId} canEdit={canEdit} title="비교할 이전 공정표(XER)" actionLabel="비교" accept={n => /\.xer$/i.test(n)}
+        <AccFilePicker projectId={projectId} canEdit={canEdit} title="비교할 이전 공정표(XER · 엑셀)" actionLabel="비교" accept={n => isXer(n) || isSheet(n)}
           onPick={f => void loadPrev(f)} onClose={() => setPicker(false)} />
       )}
     </div>

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccFilePicker, type PickedAccFile } from '../AccFilePicker';
 import { useLocation } from 'react-router-dom';
 import { UiIcon } from '../icons/UiIcon';
-import { accFileBlobUrl } from '../../lib/aps';
 import { errMessage } from '../../lib/errors';
 import {
   NEED_LABEL, STEPS, STRUCTURE_KIND_LABEL, acceptsFile, addFile, emptySetup, readyToView, removeFile, setSkipped, slotDef, stepDef, stepStatus,
@@ -23,7 +22,7 @@ import { AiConnectContext, claudeAsk, type AiConnect } from './steps/aiConnect';
 import { openClaude } from '../../lib/claudePopup';
 import { adoptedPlan, confirmedSource, NO_CONFIRMED, planXerBytes, planXerName } from '../../lib/sim45d/confirmed';
 import { buildXer, readSchedule, type P6Schedule } from '../../lib/p6/schedule';
-import { decodeXer, parseXer } from '../../lib/p6/xer';
+import { uploadedSchedule } from '../../lib/sim45d/confirmedLoad';
 import { fetchModelObjects, type ModelObject } from '../../lib/sim45d/modelObjects';
 import { compareWithModel } from '../../lib/sim45d/qtyCompare';
 import type { ModelActuals } from '../../lib/sim45d/modelActuals';
@@ -280,21 +279,17 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
       }
       return;
     }
-    if (!/\.xer$/i.test(f.name)) { setStatus('P6 엑셀 내보내기 읽기는 준비 중입니다. 지금은 XER 파일로 열어 주세요.'); return; }
     setBusy(true);
     setStatus(`공정표 여는 중: ${f.name}`);
-    let url = '';
     try {
-      url = await accFileBlobUrl(f.accProjectId, f.accItemId);
-      const blob = await (await fetch(url)).blob();
-      await sim.openXer(new File([blob], f.name));
+      const read = (await uploadedSchedule(d))!; // 엑셀은 열 맞춤대로 읽어 XER 로 바꾼 것
+      await sim.openXer(new File([read.xer as BlobPart], f.name));
       // 시트를 접지 않는다 — 바로 아래에 검토 결과가 나온다(3D 는 '4D/5D' 단계에서).
-      setStatus(`열었습니다: ${f.name} — 아래 검토 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
-      await frameAround(async () => loadActuals(d, readSchedule(parseXer(decodeXer(new Uint8Array(await blob.arrayBuffer())).text))));
+      setStatus(`열었습니다: ${f.name}${read.sheet ? ` (엑셀 — 작업 ${read.schedule.activities.length.toLocaleString()}개)` : ''} — 아래 검토 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
+      await frameAround(() => loadActuals(d, read.schedule));
     } catch (e) {
       setStatus(`공정표 열기 실패: ${errMessage(e)}`);
     } finally {
-      if (url) URL.revokeObjectURL(url);
       setBusy(false);
     }
   };
@@ -312,7 +307,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   const choosePath = (existing: boolean) => {
     void persist(setSkipped(data, ['design', 'draft'], existing));
     setStatus(existing
-      ? '이미 짠 공정표로 진행 — 자료(모델 등)를 고른 뒤 5단계 「P6 검토」에서 공정표(XER)를 올리면 AI 가 검토합니다. 3·4단계는 언제든 다시 할 수 있습니다.'
+      ? '이미 짠 공정표로 진행 — 자료(모델 등)를 고른 뒤 5단계 「P6 검토」에서 공정표(XER · 엑셀)를 올리면 AI 가 검토합니다. 3·4단계는 언제든 다시 할 수 있습니다.'
       : '새로 만들기 — 자료 → 설계현황 → 개략 IPS(안 채택 = 확정 공정표) 순서로 진행합니다.');
     go('files');
   };
@@ -372,7 +367,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
             const c = confirmedSource(data);
             return (
               <li key={k} className={c ? 'is-ok' : 'is-missing'}>
-                <span aria-hidden>{c ? '✓' : '○'}</span> 확정 공정표 <span className="muted">({c ? c.label : '4단계에서 안 채택 또는 P6 수정본'})</span>
+                <span aria-hidden>{c ? '✓' : '○'}</span> 확정 공정표 <span className="muted">({c ? c.label : '4단계에서 안 채택 또는 5단계에서 공정표 올리기'})</span>
               </li>
             );
           }
@@ -452,7 +447,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
                   </button>
                   <button type="button" role="radio" aria-checked={existingPath} className={`sim-card${existingPath ? ' is-chosen' : ''}`} disabled={!canEdit} onClick={() => choosePath(true)}>
                     <strong>이미 짠 공정표로</strong>
-                    <span className="muted">자료 → P6 공정표 올리기·AI 검토 → BIM 연결 (설계현황·개략 IPS 건너뜀)</span>
+                    <span className="muted">자료 → 공정표(P6 · 엑셀) 올리기·AI 검토 → BIM 연결 (설계현황·개략 IPS 건너뜀)</span>
                     <span className="muted">사람이 짠 P6(XER)가 있을 때. 3·4단계는 나중에 언제든 할 수 있습니다.</span>
                   </button>
                 </div>

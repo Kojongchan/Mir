@@ -39,7 +39,7 @@ export type ConfirmedSource =
 /** 지금 확정 공정표가 무엇인가 — P6 수정본이 우선. 둘 다 없으면 null. */
 export function confirmedSource(data: SetupData): ConfirmedSource | null {
   const f = data.files.p6?.[0];
-  if (f) return { kind: 'p6', file: f, label: `올린 P6 공정표 ${f.name}` };
+  if (f) return { kind: 'p6', file: f, label: `올린 공정표 ${f.name}` };
   const a = data.plan?.adopted;
   if (a && data.site && data.plan?.start) return { kind: 'draft', title: a.title, at: a.at, label: `채택한 개략 IPS(${a.title})` };
   return null;

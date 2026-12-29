@@ -165,7 +165,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = (fileName.replace(/\.xer$/i, '') || 'schedule') + (encoding === 'utf-8' ? '_utf8' : '') + '.xer';
+    a.download = (fileName.replace(/\.(xer|xlsx?|xlsm|csv)$/i, '') || 'schedule') + (encoding === 'utf-8' ? '_utf8' : '') + '.xer';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [doc, fileName]);
