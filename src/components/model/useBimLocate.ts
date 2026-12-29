@@ -11,6 +11,7 @@ import type { Box3 } from 'three';
 import type { QtyColumns } from '../../viewer/PropSearchIndex';
 import { buildLocIndex, resolveLocation, resolveObjects, type LocIndex, type LocResult } from '../../lib/bimLocate';
 import { marksBox, placeHazards, type Box6 } from '../../lib/bimHazard';
+import { principalAxis } from '../../lib/bimStrips';
 import type { BimMark, BimPick } from '../../lib/bimView';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 
@@ -51,17 +52,6 @@ const EMPTY: Box6 = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infini
 const grow = (u: Box6, b: ArrayLike<number>) => { for (let a = 0; a < 3; a++) { u[a] = Math.min(u[a], b[a]); u[a + 3] = Math.max(u[a + 3], b[a + 3]); } return u; };
 const ok = (b: Box6) => b.every(Number.isFinite);
 const centre = (b: Box6): Pt => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2];
-
-/** 2D 점들의 주축(길게 뻗은 방향). 점이 모자라거나 둥글면 null. */
-function principalAxis(pts: Pt[]): Pt | null {
-  if (pts.length < 2) return null;
-  const mx = pts.reduce((s, p) => s + p[0], 0) / pts.length, my = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-  let sxx = 0, syy = 0, sxy = 0;
-  for (const [x, y] of pts) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
-  if (sxx + syy < 1) return null;
-  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-  return [Math.cos(ang), Math.sin(ang)];
-}
 
 /** 상자끼리 3 m 안이면 한 묶음(교각마다 따로). 많으면(1500 넘음) 하나로. */
 function clusters(boxes: Box6[], gap = 3): Box6[] {

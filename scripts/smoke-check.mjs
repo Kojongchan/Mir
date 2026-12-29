@@ -500,7 +500,7 @@ await check('기성 현황도: 회차 부재를 3D 에 색으로', async () => {
   await sleep(6000); // 색이 칠해진 화면을 점검 사진으로
   const text = (await legend.innerText()).replace(/\s+/g, ' ').trim(), count = (await page.locator('.bim-pick__count').innerText()).replace(/\s+/g, ' ');
   expect(/이번 회차/.test(text) && /아직/.test(text), text);
-  await page.screenshot({ path: path.join(OUT, 'billing-3d.png') });
+  expect((await page.locator('.bim-pick').getByRole('button', { name: '지금 화면 그대로' }).count()) === 1, '「지금 화면 그대로」 단추 없음');
   await page.locator('.bim-pick').getByRole('button', { name: '취소' }).click();
   await page.waitForURL(/\/billing/, { timeout: 30000 });
   return `${text} · ${count}`;

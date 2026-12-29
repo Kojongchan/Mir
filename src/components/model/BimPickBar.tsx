@@ -18,7 +18,7 @@ const toDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
  * 지금 시점 + 고른 부재(GlobalId)·이름 + 부재가 강조된 화면 사진을 그 메뉴로 넘기고 돌아간다(저장은 그 메뉴가).
  * 다른 사용 흐름의 통합모델 화면은 그대로다.
  */
-export function BimPickBar({ pick, getViewer, selection, busy: finding, externalOf, nameOf, located, locating, missed, onAlt }: {
+export function BimPickBar({ pick, getViewer, selection, busy: finding, externalOf, nameOf, located, locating, missed, onAlt, capture }: {
   pick: BimPick;
   /** 글에서 찾은 위치(useBimLocate) — 있으면 그 위치·위험 표시를 같이 저장한다. */
   located?: Located | null;
@@ -30,15 +30,17 @@ export function BimPickBar({ pick, getViewer, selection, busy: finding, external
   selection: readonly number[];
   /** 묶음 색을 칠할 부재를 아직 찾는 중 — 색 없는 사진이 저장되지 않게 기다린다. */
   busy?: boolean;
+  /** 구간을 나눠 찍은 사진(묶음 색일 때) — 있으면 이것이 기본 저장이고, 지금 화면 그대로 저장하는 단추가 따로 생긴다. */
+  capture?: (onStep: (text: string) => void) => Promise<string>;
   externalOf: (dbId: number) => Promise<string | null>;
   nameOf: (dbId: number) => string;
 }) {
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [step, setStep] = useState('');
   const [err, setErr] = useState('');
   const back = () => navigate(pick.returnTo, { replace: true });
 
-  const save = async () => {
+  const save = async (strips: boolean) => {
     const viewer = getViewer();
     if (!viewer) { setErr('3D 화면이 아직 준비되지 않았습니다.'); return; }
     setBusy(true); setErr('');
@@ -47,18 +49,21 @@ export function BimPickBar({ pick, getViewer, selection, busy: finding, external
       const objects = (await Promise.all(ids.map((id) => externalOf(id).catch(() => null)))).filter((x): x is string => !!x);
       const names = [...new Set(ids.map((id) => nameOf(id)).filter(Boolean))].slice(0, 12);
       // 사진은 막대 자리 없이 그 구간이 가운데 오게(화면은 막대 위쪽 가운데에 맞춰 둔다).
-      const inset = viewer.bottomInset;
+      const inset = viewer.bottomInset, seen = viewer.getView();
       if (inset) viewer.setBottomInset(0);
       let image: string;
       try {
-        image = await toDataUrl(await viewer.snapshot(1280));
-        if (image.length > 380_000) image = await toDataUrl(await viewer.snapshot(880));
+        if (strips && capture) image = await capture(setStep);
+        else {
+          image = await toDataUrl(await viewer.snapshot(1280));
+          if (image.length > 380_000) image = await toDataUrl(await viewer.snapshot(880));
+        }
       } finally { if (inset) viewer.setBottomInset(inset); }
       const view: BimView = {
-        engine: 'mir', ...viewer.getView(), objects, names, count: ids.length, at: new Date().toISOString(),
+        engine: 'mir', ...seen, objects, names, count: ids.length, at: new Date().toISOString(),
         ...(located ? { place: located.place, marks: located.marks, ...(located.clip ? { clip: located.clip } : {}), ...(located.terrain === false ? { terrain: false } : {}) } : {}),
       };
-      putBimPicked({ pick, view, image: image.length <= 400_000 ? image : null });
+      putBimPicked({ pick, view, image: image.length <= 580_000 ? image : null });
       back();
     } catch (e) { setErr(`저장 실패: ${errMessage(e)}`); setBusy(false); }
   };
@@ -92,13 +97,14 @@ export function BimPickBar({ pick, getViewer, selection, busy: finding, external
               )}
             </>
           ) : (
-            pick.paint ? <span>{finding ? '부재를 찾아 색을 칠하는 중입니다…' : '색으로 표시했습니다. 잘 보이게 화면을 돌려 맞춘 뒤 저장하세요.'}</span> : <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
+            pick.paint ? <span>{finding ? '부재를 찾아 색을 칠하는 중입니다…' : '이번 회차에 든 부재를 색으로 표시했습니다. 저장하면 구간을 나눠 옆에서 찍은 그림을 만듭니다.'}</span> : <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
           )}
         {err && <span className="bim-pick__err">{err}</span>}
       </div>
       <span className="bim-pick__count">{pick.paint ? '이번 부재' : '고른 부재'} <b>{selection.length}</b>개</span>
       <button type="button" className="btn btn--sm" disabled={busy} onClick={back}>취소</button>
-      <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating || finding} onClick={() => void save()}>{busy ? '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
+      {capture && <button type="button" className="btn btn--sm" disabled={busy || locating || finding} onClick={() => void save(false)}>지금 화면 그대로</button>}
+      <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating || finding} onClick={() => void save(true)}>{busy ? step || '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
     </div>
   );
 }

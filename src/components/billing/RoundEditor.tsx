@@ -71,18 +71,18 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
   };
   useEffect(() => () => { flush().catch(() => { /* 떠난 뒤 */ }); }, [flush]);
 
-  // 3D 기성 현황(D44): 통합모델에서 고른 화면을 받아 이 회차에 둔다.
+  // 3D 기성 현황(D44): 통합모델에서 고른 화면을 받아 이 회차에 둔다. 권한은 화면보다 늦게 읽히므로, 쓸 수 있게 된 뒤에 받는다(먼저 받으면 버려진다).
   useEffect(() => {
     let alive = true;
-    const picked = takeBimPicked('billing_round', row.id);
+    const picked = editable ? takeBimPicked('billing_round', row.id) : null;
     void (async () => {
-      if (picked && draft && canEdit) { await saveRoundView(row.id, picked.view, picked.image); if (alive) setTab('docs'); await onChanged(); }
+      if (picked) { await saveRoundView(row.id, picked.view, picked.image); if (alive) setTab('docs'); await onChanged(); }
       const img = await getRoundImage(row.id);
       if (alive) setImage(img);
     })().catch((e) => { if (alive) setErr(`3D 화면을 저장하거나 읽지 못했습니다: ${errMessage(e)}`); });
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 회차가 바뀔 때만
-  }, [row.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 회차가 바뀌거나 쓸 수 있게 될 때만
+  }, [row.id, editable]);
 
   const paintOf = async (): Promise<{ paint: BimPaint[]; now: string[] }> => {
     const e = await roundEntries(projectId, result!.acts);

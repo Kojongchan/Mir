@@ -10,6 +10,9 @@ import { MirClashPanel, type ClashViewMode } from '../components/model/MirClashP
 import { BimPickBar } from '../components/model/BimPickBar';
 import { restoreBimView, useBimLocate } from '../components/model/useBimLocate';
 import { useGroupPaint } from '../components/model/useGroupPaint';
+import { stripPicture } from '../components/model/stripPicture';
+import { planStrips } from '../lib/bimStrips';
+import { compactCodes } from '../lib/bimLocate';
 import type { BimMark, BimPaint, BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
 import type { SnapKind } from '../viewer2/snap';
@@ -1153,6 +1156,26 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setSelection(next);
     setPickedGroups({ of: next, ids: drop ? was.filter(x => x !== id) : [...was, id] });
   };
+  // 기성 현황도를 만들 때는 공정에 이어진 부재만 남기고 지형을 끈다(색이 묻히지 않게). 되돌리기·지형 단추로 다시 켤 수 있다.
+  const picking = !!bimPick?.paint;
+  useEffect(() => {
+    if (!picking || !groupPaint?.all.length || !tree) return;
+    changeHidden(() => new Set(tree.hideAllBut(groupPaint.all)));
+    setTerrain(false);
+  }, [picking, groupPaint, tree, changeHidden, setTerrain]);
+  const captureStrips = async (onStep: (text: string) => void) => {
+    const viewer = viewerRef.current, boxes = await loadBoxes();
+    if (!viewer || !boxes || !groupPaint || !tree) throw new Error('3D 화면이 아직 준비되지 않았습니다.');
+    const boxOf = (id: number) => { // 부재 상자(아래 형상까지)
+      const u = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (const n of tree.subtree(id)) for (let a = 0; a < 3 && n * 6 + 5 < boxes.length; a++) { const lo = boxes[n * 6 + a], hi = boxes[n * 6 + 3 + a]; if (lo < u[a]) u[a] = lo; if (hi > u[a + 3]) u[a + 3] = hi; }
+      return u;
+    };
+    const strips = planStrips(groupPaint.all.map((id) => ({ id, box: boxOf(id) })));
+    if (!strips.length) throw new Error('부재의 위치를 읽지 못했습니다.');
+    const place = (ids: number[]) => compactCodes(ids.flatMap((id) => (structure?.place(id) ?? '').match(/\b[APS]\d+\b/g) ?? []));
+    return stripPicture(viewer, strips, (s, n) => `${strips.length > 1 ? `구간 ${n + 1}/${strips.length}  ` : ''}${place(s.ids)}`.trim() || '전체', (n, all) => onStep(`찍는 중 ${n}/${all}…`));
+  };
   const isolateSelection = useCallback(() => {
     if (tree && selection.length) changeHidden(() => new Set(tree.hideAllBut(selection)));
   }, [tree, selection, changeHidden]);
@@ -1346,7 +1369,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
           <canvas ref={canvasRef} className="threed-test__canvas" onPointerDownCapture={() => { viewTouched.current = true; }} onWheelCapture={() => { viewTouched.current = true; }} />
           {bimPick && (
-            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={groupPaint ? groupPaint.focus : selection} busy={!!bimPick.paint && !groupPaint}
+            <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={groupPaint ? groupPaint.focus : selection} busy={!!bimPick.paint && !groupPaint} capture={groupPaint ? captureStrips : undefined}
               externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''}
               located={bimLocate.located} locating={bimLocate.busy} missed={bimLocate.missed} onAlt={bimLocate.chooseAlt} />
           )}

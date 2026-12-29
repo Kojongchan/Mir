@@ -1381,6 +1381,37 @@ export class TilesViewer {
     this.lookAt(this.modelToScene(eyeModel[0], eyeModel[1], eyeModel[2]), sphere.center.clone(), animate);
   }
 
+  /**
+   * 길게 뻗은 구조물의 토막 하나를 화면 너비에 꽉 차게(옆 위 `elevation` 도에서). 그 토막이 차지하는 화면 세로 범위(0 위 ~ 1 아래)를 돌려준다.
+   * 토막 좌표는 뻗은 방향 u · 옆 v · 높이 z(bimStrips.ts).
+   */
+  frameStrip(s: { axis: [number, number]; u: [number, number]; v: [number, number]; z: [number, number] }, elevation = 24): { top: number; bottom: number } {
+    const [ax, ay] = s.axis, at = (u: number, v: number, z: number) => this.modelToScene(u * ax - v * ay, u * ay + v * ax, z);
+    const mid = (r: [number, number]) => (r[0] + r[1]) / 2, half = (r: [number, number]) => (r[1] - r[0]) / 2;
+    const el = (elevation * Math.PI) / 180, fov = (this.camera.fov * Math.PI) / 180, tan = Math.tan(fov / 2);
+    const tall = half(s.z) * Math.cos(el) + half(s.v) * Math.sin(el), deep = half(s.v) * Math.cos(el) + half(s.z) * Math.sin(el);
+    const dist = Math.max((half(s.u) * 1.03) / (tan * this.camera.aspect), (tall * 1.1) / tan, 4) + deep;
+    this.lookAt(at(mid(s.u), mid(s.v) - Math.cos(el) * dist, mid(s.z) + Math.sin(el) * dist), at(mid(s.u), mid(s.v), mid(s.z)), false);
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    let top = 1, bottom = -1;
+    for (const u of s.u) for (const v of s.v) for (const z of s.z) { const y = at(u, v, z).project(this.camera).y; top = Math.min(top, -y); bottom = Math.max(bottom, -y); }
+    const pad = Math.max(0.04, (bottom - top) * 0.12);
+    return { top: Math.max(0, (top - pad + 1) / 2), bottom: Math.min(1, (bottom + pad + 1) / 2) };
+  }
+
+  /** 지금 화면 그대로의 그림(사진을 여러 장 이어 붙일 때). */
+  grab(): HTMLCanvasElement {
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    this.draw(); // read in this task, before the browser composites
+    this.dirty = true;
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width; out.height = this.canvas.height;
+    out.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    return out;
+  }
+
   /** Scene direction of a tileset axis (0 x, 1 y, 2 z / 높이). */
   private sceneAxis(axis: 0 | 1 | 2): Vector3 {
     return axis === 0 ? new Vector3(1, 0, 0) : axis === 1 ? new Vector3(0, 0, -1) : new Vector3(0, 1, 0);
