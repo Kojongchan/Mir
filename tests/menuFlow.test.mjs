@@ -15,7 +15,7 @@ function compile(file, modules = {}) {
   return exports;
 }
 const VL = compile('src/lib/sim45d/viewerLinks.ts');
-const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': VL });
+const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': VL, './spans': compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') }) });
 
 // 가상의 작은 공정표(실제 현장 이름 아님).
 const sched = {
@@ -99,4 +99,13 @@ test('연결 부재로 위치 결과 — 구조물·번호 이름, 땅속, 쌍�
   assert.equal(r.underground, false);
   assert.equal(L.resolveObjects(index, [30], '').underground, true);
   assert.equal(L.resolveObjects(index, [], 'x'), null);
+});
+
+test('작업 위치 글: 공정표 전체에 붙는 윗단은 구조물 이름이 나올 때까지 뺀다', () => {
+  const w = (id, parentId, name) => ({ id, parentId, name });
+  const one = [w('0', null, '가람~나루 복선화'), w('1', '0', '노반'), w('2', '1', '5공구'), w('3', '2', '가람교(상선)'), w('4', '3', '상부공'), w('5', '3', '하부공')];
+  assert.equal(T.actWhere({ wbs: one }, '4'), '가람교(상선) 상부공');
+  const two = [...one, w('6', '2', '나루터널')];
+  assert.equal(T.actWhere({ wbs: two }, '4'), '가람교(상선) 상부공');
+  assert.equal(T.actWhere({ wbs: [w('1', null, '하부공'), w('2', '1', '교각')] }, '2'), '하부공 교각');
 });

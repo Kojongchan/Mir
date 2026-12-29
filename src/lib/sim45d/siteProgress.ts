@@ -5,6 +5,7 @@
  */
 import { parseXerDate, type P6Activity, type P6Schedule } from '../p6/schedule';
 import { fractionOf, groupOfActivity, hasActuals, isUnmeasured, monthEnd, monthsOf, prevMonth, progressOf, weightOf, ymOf } from './earned';
+import { spanRange } from './spans';
 import { actWhere } from './today';
 
 /** 공정표가 확정된 구조물 하나. schedule 은 실적을 넣은 것(applyActuals). */
@@ -29,7 +30,7 @@ export interface ProgressMonth {
   current: boolean;
 }
 /** 손봐야 할 작업 한 줄. */
-export interface ProgressGap { setup: string; code: string; name: string; where: string; plannedStart: string; plannedFinish: string; weight: number }
+export interface ProgressGap { setup: string; code: string; name: string; where: string; plannedStart: string; plannedFinish: string; weight: number; /** 경간 작업이면 원작업과 경간(목록에서는 한 줄로 묶는다). */ span?: { id: string; of: string } }
 export interface ProgressRow { name: string; total: number; planned: number; actual: number | null }
 export interface SiteProgress {
   /** 공사비로 잰 값인가(아니면 작업 기간). */
@@ -95,7 +96,7 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
         groups.set(g, row);
       }
       if (isMile(a) || a.taskType === 'TT_LOE' || a.taskType === 'TT_WBS' || !known) continue;
-      const gap = (): ProgressGap => ({ setup: t.id, code: a.code, name: a.name, where: actWhere(t.schedule, a.wbsId), plannedStart: ps, plannedFinish: pf, weight: w });
+      const gap = (): ProgressGap => ({ setup: t.id, code: a.code, name: a.name, where: actWhere(t.schedule, a.wbsId), plannedStart: ps, plannedFinish: pf, weight: w, ...(a.span ? { span: { id: a.span.id, of: a.span.of } } : {}) });
       if (a.actualFinish) continue;
       if (!a.actualStart) { if (pf && pf < today) missing.push(gap()); continue; }
       if (pf && pf < today) overdue.push(gap());
@@ -107,7 +108,22 @@ export function siteProgress(targets: readonly ProgressTarget[], today: string):
   const heavy = (a: ProgressGap, b: ProgressGap) => b.weight - a.weight || a.plannedFinish.localeCompare(b.plannedFinish);
   const p = at(now);
   return { weighted, known, unpriced: weighted ? targets.flatMap((t) => t.unpriced ?? []) : [], planned: pct1(p.plan), actual: known ? pct1(p.act) : null, total: Math.round(p.total), months, targets: rows,
-    missing: missing.sort(heavy), overdue: overdue.sort(heavy), unmeasured: unmeasured.sort(heavy), unmeasuredPct: p.total ? pct1(unmeasured.reduce((n, g) => n + g.weight, 0) / p.total) : 0 };
+    missing: bySpan(missing).sort(heavy), overdue: bySpan(overdue).sort(heavy), unmeasured: bySpan(unmeasured).sort(heavy), unmeasuredPct: p.total ? pct1(unmeasured.reduce((n, g) => n + g.weight, 0) / p.total) : 0 };
+}
+
+/** 같은 작업의 경간들을 한 줄로: 「WPC거더 거치 S3~S47」. */
+function bySpan(list: readonly ProgressGap[]): ProgressGap[] {
+  const out: ProgressGap[] = [], groups = new Map<string, { row: ProgressGap; ids: string[]; base: string }>();
+  for (const g of list) {
+    if (!g.span) { out.push(g); continue; }
+    const key = `${g.setup}|${g.span.of}`, cur = groups.get(key);
+    if (!cur) { const row = { ...g }; groups.set(key, { row, ids: [g.span.id], base: g.name.slice(0, -g.span.id.length).trim() }); out.push(row); continue; }
+    cur.ids.push(g.span.id); cur.row.weight += g.weight;
+    if (g.plannedStart < cur.row.plannedStart) cur.row.plannedStart = g.plannedStart;
+    if (g.plannedFinish > cur.row.plannedFinish) cur.row.plannedFinish = g.plannedFinish;
+  }
+  for (const { row, ids, base } of groups.values()) row.name = `${base} ${spanRange(ids)}`;
+  return out;
 }
 
 /** 공정현황 표 한 줄: 자동 값, 사람이 고친 달은 고친 값(자동 값은 곁에 남긴다). */

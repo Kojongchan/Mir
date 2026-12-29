@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EmptyState } from '../EmptyState';
 import { UiIcon } from '../icons/UiIcon';
 import { DataGrid, exportGridXlsx, type GridColumn } from './DataGrid';
@@ -9,6 +9,8 @@ import { DAY, progressAt } from '../../lib/sim45d/timeline';
 import { progressOf } from '../../lib/sim45d/earned';
 import { QTY_CLASS_LABEL, QTY_TOLERANCE, qtyVariance, type BoqLine, type QtyRow } from '../../lib/sim45d/types';
 import { ModelQty, type ModelQtySource } from './ModelQty';
+import { QtyCheckPanel, type QtyCheckSource } from './QtyCheckPanel';
+import { checkSummary } from '../../lib/sim45d/qtyCheck';
 
 /**
  * 공정·공사비(4D/5D) 하단 도크 — 3D 아래에 붙는 탭 패널(Navisworks TimeLiner·SYNCHRO 의 하단 간트 배치).
@@ -59,6 +61,10 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
   const rate = useMemo(() => (s ? progressOf(s, sim.cost, sim.time + DAY - 1) : null), [s, sim.cost, sim.time]);
   const linkCount = useMemo(() => new Map([...sim.links].map(([k, v]) => [k, v.length])), [sim.links]);
 
+  const [ask, setAsk] = useState(0);
+  useEffect(() => { if (!sim.checkAsk) return; setTab('qty'); setCollapsed(false); setHeight(h => Math.max(h, Math.min(460, window.innerHeight - 320))); setAsk(sim.checkAsk); }, [sim.checkAsk]);
+  const showCodes = (codes: string[]) => { const ids = [...new Set(codes.flatMap(c => [...(sim.links.get(c) ?? [])]))]; if (ids.length) qtySource?.onSelect(ids); };
+  const todo = useMemo(() => (sim.check ? checkSummary(sim.check.rows, sim.check.saved, QTY_TOLERANCE).todo : 0), [sim.check]);
   const pickTab = (t: Tab) => { setTab(t); remember(TAB_KEY, t); if (collapsed) setCollapsed(false); };
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     drag.current = { y: e.clientY, h: height };
@@ -113,7 +119,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
             {t.label}
             {t.key === 'schedule' && s && <span className="sim-dock__count tabular">{s.activities.length}</span>}
             {t.key === 'boq' && sim.boq.length > 0 && <span className="sim-dock__count tabular">{sim.boq.length}</span>}
-            {t.key === 'qty' && sim.qty.length > 0 && <span className="sim-dock__count tabular">{sim.qty.length}</span>}
+            {t.key === 'qty' && todo > 0 && <span className="sim-dock__count is-todo tabular" title="산출서와 모델이 다른데 아직 확인하지 않은 곳">{todo}</span>}
           </button>
         ))}
         <div className="spacer" />
@@ -133,7 +139,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
       {!collapsed && (
         <div className="sim-dock__body" role="tabpanel">
           {tab === 'qty' ? (
-            <QtyTab rows={sim.qty} source={qtySource} />
+            <QtyTab rows={sim.qty} source={qtySource} check={sim.check} ask={ask} onShow={showCodes} />
           ) : !s || !range ? (
             <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
               desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 · 엑셀 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
@@ -225,20 +231,30 @@ const QTY_COLUMNS: GridColumn<QtyRow>[] = [
 ];
 
 const QTY_VIEW_KEY = 'mir.sim45d.qtyView';
-function QtyTab({ rows, source }: { rows: QtyRow[]; source?: ModelQtySource }) {
-  const [view, setView] = useState<'model' | 'compare'>(() => stored(QTY_VIEW_KEY, 'model', v => v === 'model' || v === 'compare', v => v as 'model' | 'compare'));
-  const pick = (v: 'model' | 'compare') => { setView(v); remember(QTY_VIEW_KEY, v); };
+type QtyView = 'model' | 'check' | 'compare';
+function QtyTab({ rows, source, check, ask, onShow }: { rows: QtyRow[]; source?: ModelQtySource; check: QtyCheckSource | null; ask: number; onShow: (codes: string[]) => void }) {
+  const [view, setView] = useState<QtyView>(() => stored(QTY_VIEW_KEY, 'model', v => v === 'model' || v === 'check' || v === 'compare', v => v as QtyView));
+  useEffect(() => { if (ask) setView('check'); }, [ask]);
+  const pick = (v: QtyView) => { setView(v); remember(QTY_VIEW_KEY, v); };
   const over = rows.filter(r => { const v = qtyVariance(r); return v !== null && Math.abs(v) > QTY_TOLERANCE; }).length;
   const switcher = (
     <span className="mir-seg" role="group" aria-label="물량 보기">
       <button type="button" className={`btn btn--sm${view === 'model' ? ' btn--primary' : ''}`} aria-pressed={view === 'model'} onClick={() => pick('model')}>모델 물량</button>
-      <button type="button" className={`btn btn--sm${view === 'compare' ? ' btn--primary' : ''}`} aria-pressed={view === 'compare'} onClick={() => pick('compare')}>산출서 대사{rows.length ? ` ${rows.length}` : ''}</button>
+      <button type="button" className={`btn btn--sm${view === 'check' ? ' btn--primary' : ''}`} aria-pressed={view === 'check'} onClick={() => pick('check')}>산출서와 비교</button>
+      <button type="button" className={`btn btn--sm${view === 'compare' ? ' btn--primary' : ''}`} aria-pressed={view === 'compare'} onClick={() => pick('compare')}>부위 합계</button>
     </span>
   );
   if (view === 'model') {
     return (
       <TabFrame title="물량" note="열린 3D 모델의 속성(체적·면적·길이)을 구조물·공종·부재별로 — 기준일의 완료·진행·남은 물량과 이번 달 시공량." actions={switcher}>
         {source ? <ModelQty src={source} /> : <p className="muted">3D 화면에서 열립니다.</p>}
+      </TabFrame>
+    );
+  }
+  if (view === 'check') {
+    return (
+      <TabFrame title="물량" note="교각·교대·경간마다 산출서 수량과 모델 수량을 견줍니다. 다른 곳은 사람이 보고 어느 쪽이 맞는지 적습니다." actions={switcher}>
+        <QtyCheckPanel src={check} onShow={onShow} />
       </TabFrame>
     );
   }

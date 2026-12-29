@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { baseCode, objectSpans } from '../../../lib/sim45d/spans';
 import { fetchModelObjects, type ModelObject } from '../../../lib/sim45d/modelObjects';
 import { LINK_PART_LABEL, type LinkActivity, type LinkResult } from '../../../lib/sim45d/autolink';
 import type { CodeMapSet, LinkSet, SetupFile } from '../../../lib/sim45d/setup';
@@ -49,7 +50,8 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
     if (!objects || !root) return;
     // 채택안이면 엔진 코드 공정표(같은 WBS)로 잇고 모델 코드와 맞춘다 — WBS 는 코드 맞춤과 상관없이 같다.
     const raw = confirmedSource(data)?.kind === 'draft' ? adoptedSchedule(data, { raw: true }) : null;
-    const r = linkWithCodes(objects.map(o => ({ id: String(o.id), label: o.label || undefined, name: o.name, type: o.type || undefined, comment: o.comment || undefined,
+    const spans = objectSpans(objects);
+    const r = linkWithCodes(objects.map(o => ({ id: String(o.id), span: Number(spans.get(String(o.id))?.id.slice(1)) || undefined, label: o.label || undefined, name: o.name, type: o.type || undefined, comment: o.comment || undefined,
       ifcClass: o.ifcClass || undefined, code: o.code || undefined })), wbs.under(root), raw ? wbsScope(raw).under(root) : undefined);
     setResults(r.results);
     setMatch(r.match);
@@ -68,7 +70,7 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
       if (code) linked++; else open++;
       if (o.code) {
         hadCode++;
-        if (code === o.code) agree++;
+        if (code && baseCode(code) === o.code) agree++;
         else if (code) { differ++; diffs.push({ o, r: { ...r, code } }); }
       }
     }

@@ -14,8 +14,8 @@ function compile(file, modules = {}) {
   });
   return exports;
 }
-const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': compile('src/lib/sim45d/viewerLinks.ts') });
-const M = compile('src/lib/memberCard.ts', { './sim45d/today': T });
+const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': compile('src/lib/sim45d/viewerLinks.ts'), './spans': compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') }) });
+const M = compile('src/lib/memberCard.ts', { './sim45d/today': T, './sim45d/spans': compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') }) });
 const TODAY = '2026-12-29';
 
 // 가상의 공정표·모델(실제 현장 이름 아님). 모델: 1 파일 → 10 기둥(형상 11·12), 20 코핑(형상 21), 30 난간(연결 없음).

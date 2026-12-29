@@ -4,6 +4,8 @@
 import type { BridgeSite, CriticalPoint, Levers, RateKey, Support } from '../p6/bridgePlan';
 import type { SheetMap } from '../p6/sheet';
 import type { QtySplitData } from './qtySplit';
+import type { QtyCheck } from './qtyCheck';
+import type { SpanPlan } from './spans';
 
 export type StepKey = 'target' | 'files' | 'design' | 'draft' | 'p6' | 'link' | 'export' | 'sim' | 'report';
 
@@ -183,6 +185,12 @@ export interface SetupData {
   p6Sheet?: SheetMap;
   /** 올린 공정표에서 이 대상이 쓰는 범위 — WBS 코드 경로(예 '31.1.C5.C'). 없으면 공정표 전체. */
   p6Scope?: string[];
+  /** 노선에 하나뿐인 거더 거치·공동구 작업을 경간 작업으로 펼치는 계획(spans.ts). 없으면 공정표 그대로. */
+  spans?: SpanPlan;
+  /** 산출서 ↔ 모델 수량 차이에 대한 사람의 판정(qtyCheck.ts). */
+  qtyChecks?: Record<string, QtyCheck>;
+  /** 마지막으로 견줬을 때 남은 것(기성 마감 전에 알린다 — 모델을 다시 읽지 않고). */
+  qtyOpen?: { at: string; off: number; todo: number };
 }
 
 export interface ModelSyncCheck {
@@ -297,6 +305,19 @@ export function normalizeSetup(raw: unknown): SetupData {
     const ok = (r.p6Scope as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 50);
     if (ok.length) out.p6Scope = ok;
   }
+  const sp = r.spans as SpanPlan | undefined;
+  if (sp && Array.isArray(sp.items) && sp.acts && typeof sp.acts === 'object') {
+    const items = sp.items.filter(x => x && typeof x.id === 'string' && /^S\d+$/.test(x.id) && Number(x.length) > 0).map(x => ({ id: x.id, length: Number(x.length) }));
+    const acts = Object.fromEntries(Object.entries(sp.acts).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.filter(id => typeof id === 'string')]));
+    if (items.length && Object.keys(acts).length) out.spans = { source: str(sp.source), items, acts };
+  }
+  if (r.qtyChecks && typeof r.qtyChecks === 'object') {
+    const ok = Object.entries(r.qtyChecks as Record<string, QtyCheck>).filter(([, c]) => c && ['sheet', 'model', 'scope', 'hold'].includes(c.verdict) && Number.isFinite(c.design) && (c.model === null || Number.isFinite(c.model)))
+      .map(([k, c]) => [k, { verdict: c.verdict, note: str(c.note).slice(0, 500), by: str(c.by), at: str(c.at), design: c.design, model: c.model }] as const);
+    if (ok.length) out.qtyChecks = Object.fromEntries(ok);
+  }
+  const qo = r.qtyOpen as SetupData['qtyOpen'];
+  if (qo && typeof qo.at === 'string' && Number.isFinite(qo.off) && Number.isFinite(qo.todo)) out.qtyOpen = { at: qo.at, off: qo.off, todo: qo.todo };
   const ms = r.modelSync as ModelSyncCheck | undefined;
   if (ms && typeof ms.at === 'string' && typeof ms.modelItemId === 'string' && [ms.rows, ms.same, ms.missing].every(Number.isFinite)) out.modelSync = ms;
   if (Array.isArray(r.skipped)) {

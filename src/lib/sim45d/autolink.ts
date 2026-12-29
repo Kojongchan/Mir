@@ -23,6 +23,8 @@ export interface LinkObject {
   comment?: string;
   /** IFC 분류(IfcBeam 등) — IFC 로 받은 모델에만. */
   ifcClass?: string;
+  /** 위치로 찾은 경간 번호(spans.ts objectSpans) — 이름에 경간이 없는 모델. */
+  span?: number;
 }
 
 export type LinkPart = 'special' | 'deck' | 'bearing' | 'coping' | 'foundation' | 'abutment' | 'pier' | 'girder';
@@ -134,7 +136,7 @@ export function autoLink(objects: LinkObject[], activities: LinkActivity[]): Lin
       const pref = hit.filter(a => /말뚝/.test(a.n) === pile);
       if (pref.length) hit = pref;
     }
-    const span = rule.atPlace ? null : spanOf(label) ?? spanOf(comment) ?? spanOf(name);
+    const span = rule.atPlace ? null : spanOf(label) ?? spanOf(comment) ?? o.span ?? spanOf(name);
     if (hit.length > 1 && span !== null) {
       const inSpan = hit.filter(a => a.spans && span >= a.spans.lo && span <= a.spans.hi);
       if (inSpan.length) hit = inSpan;

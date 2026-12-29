@@ -1,11 +1,15 @@
 import { useMemo, useState } from 'react';
 import { accBoqSheet, accPdfCells, boqLines, boqTotal } from '../../../lib/sim45d/docText';
-import { fetchModelObjects } from '../../../lib/sim45d/modelObjects';
+import { fetchModelObjects, type ModelObject } from '../../../lib/sim45d/modelObjects';
 import { p6Cost } from '../../../lib/sim45d/p6Cost';
 import { parsePlaceTables, PLACE_PAGE } from '../../../lib/sim45d/placeTable';
 import { attachPlaces, withModelColumns } from '../../../lib/sim45d/qtyPlace';
-import { bridgeKey, HOW_LABEL, lineOf, refreshBoq, reviewItems, shareSplit, type QtySplitData, type SplitHow } from '../../../lib/sim45d/qtySplit';
-import { appendLog } from '../../../lib/sim45d/setup';
+import { confirmedSchedule } from '../../../lib/sim45d/confirmedLoad';
+import { allChecks, checkSummary } from '../../../lib/sim45d/qtyCheck';
+import { buildSpanPlan, expandSpans, parseSpanLengths, SPAN_PAGE, spanLinks, spanRange, specialAct } from '../../../lib/sim45d/spans';
+import { QTY_TOLERANCE } from '../../../lib/sim45d/types';
+import { bridgeKey, girderNeed, HOW_LABEL, lineOf, refreshBoq, splitActivities, splitQuantities, reviewItems, shareSplit, type QtySplitData, type SplitHow } from '../../../lib/sim45d/qtySplit';
+import { appendLog, type SetupData } from '../../../lib/sim45d/setup';
 import { listSetups } from '../../../lib/sim45d/setupStore';
 import { pierVolumes, workRows } from '../../../lib/sim45d/splitReport';
 import { type StepProps } from './common';
@@ -19,7 +23,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * 9단계 수량분개(5D): 이 대상의 공사비가 얼마이고, 무엇을 근거로 작업에 나눴고, 내역서와 맞는지.
  * 「산출서로 정확히 나누기」는 AI 없이 이 브라우저에서 읽는다 — 내역서(빠진 1식 항목·구간 합계) → 수량산출서의 교각·교대 수량집계표(개소별 수량) → 모델 체적(기둥·코핑).
  */
-export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi }: StepProps & { askAi: (() => void) | null }) {
+export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reopenP6, askAi }: StepProps & { askAi: (() => void) | null }) {
   const [busy, setBusy] = useState(''), [note, setNote] = useState('');
   const q = data.qtySplit, r = sim.split, s = sim.schedule;
   const review = useMemo(() => (q ? reviewItems(q) : []), [q]);
@@ -27,6 +31,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
   const other = lineOf(name) === '상선' ? '하선' : lineOf(name) === '하선' ? '상선' : null;
 
   const save = (next: QtySplitData, what: string) => persist(appendLog({ ...data, qtySplit: next }, '사람', what));
+  const diff = sim.check ? checkSummary(sim.check.rows, sim.check.saved, QTY_TOLERANCE) : null;
 
   /** 같은 다리 반대 노선 대상의 분개를 가져온다 — 몫은 나머지로 계산된다. */
   const borrow = async () => {
@@ -44,6 +49,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
     if (!q) return;
     const done: string[] = [], failed: string[] = [];
     let next: QtySplitData = { ...q, base: q.base ?? lineOf(name) ?? undefined };
+    let tables: ReturnType<typeof parseSpanLengths> = [], file = '';
     setNote('');
     try {
       const boq = data.files.boq?.[0];
@@ -57,20 +63,43 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
       for (const f of [...(data.files.qto ?? []), ...(data.files.qtoSummary ?? [])].filter(x => /\.pdf$/i.test(x.name))) {
         setBusy('수량산출서 읽는 중…');
         try {
-          const pages = await accPdfCells(f.accProjectId, f.accItemId, PLACE_PAGE, (n, all) => setBusy(`수량산출서에서 집계표 찾는 중… ${n.toLocaleString()}/${all.toLocaleString()}쪽`));
+          const pages = await accPdfCells(f.accProjectId, f.accItemId, new RegExp(`${PLACE_PAGE.source}|${SPAN_PAGE.source}`), (n, all) => setBusy(`수량산출서에서 집계표 찾는 중… ${n.toLocaleString()}/${all.toLocaleString()}쪽`));
           const got = attachPlaces(next, parsePlaceTables(pages), f.name);
+          if (!tables.length) { tables = parseSpanLengths(pages); file = f.name; }
           if (got) { next = got.data; done.push(`개소별 수량 ${got.reports.map(x => `${x.line} ${x.exact}`.trim()).join(' · ')}항목`); break; }
         } catch (e) { failed.push(`수량산출서(${msg(e)})`); }
       }
       const model = data.files.model?.find(f => f.urn);
-      if (model && next.place) {
+      let objects: ModelObject[] | null = null;
+      if (model) {
         setBusy('모델 체적 읽는 중…');
         try {
-          const vol = pierVolumes(await fetchModelObjects(model.urn!, () => {}));
-          if (vol.size) { next = withModelColumns(next, lineOf(name) ?? '', vol); done.push(`모델 체적으로 기둥·코핑 ${vol.size}개소`); }
+          objects = await fetchModelObjects(model.urn!, () => {});
+          const vol = pierVolumes(objects);
+          if (vol.size && next.place) { next = withModelColumns(next, lineOf(name) ?? '', vol); done.push(`모델 체적으로 기둥·코핑 ${vol.size}개소`); }
         } catch (e) { failed.push(`모델(${msg(e)})`); }
       }
-      if (done.length) await save(next, `수량분개 다시 나눔 — ${done.join(', ')}`);
+      // 노선에 하나뿐인 거치·공동구 작업을 경간으로(산출서의 경간 길이가 내역의 거더 본수와 맞을 때만)
+      setBusy('경간 나누는 중…');
+      const patch: Partial<SetupData> = {};
+      const bare = await confirmedSchedule({ ...data, spans: undefined }), acts = bare ? splitActivities(bare, data.links?.[0]?.wbsRoot) : [];
+      const plan = bare ? buildSpanPlan({ tables, file, need: girderNeed(next, name), activities: acts, objects: objects ?? undefined }) : null;
+      if (plan) {
+        patch.spans = plan;
+        done.push(`경간별 작업으로 ${Object.values(plan.acts).map(spanRange).filter((v, i, a) => a.indexOf(v) === i).join(', ')}`);
+        if (objects && data.links?.length) patch.links = data.links.map(set => (set.modelItemId === model!.accItemId ? { ...set, links: spanLinks(set.links, objects!, plan, specialAct(acts)).links } : set));
+      }
+      // 모델과 다른 곳이 몇인지 남겨 둔다 — 기성 마감 전에 알린다
+      if (bare && objects) {
+        const full = expandSpans(bare, patch.spans), list = splitActivities(full, data.links?.[0]?.wbsRoot), split = splitQuantities(next, name, list, data.site);
+        const left = checkSummary(allChecks(split, list, new Set(full.activities.map(a => a.code)), objects, (patch.links ?? data.links ?? []).flatMap(l => l.links)), data.qtyChecks, QTY_TOLERANCE);
+        patch.qtyOpen = { at: new Date().toISOString(), off: left.off, todo: left.todo };
+      }
+      if (done.length) {
+        const saved = appendLog({ ...data, ...patch, qtySplit: next }, '사람', `수량분개 다시 나눔 — ${done.join(', ')}`);
+        await persist(saved);
+        if (JSON.stringify(patch.spans ?? null) !== JSON.stringify(data.spans ?? null)) reopenP6(saved);
+      }
       setNote([done.length ? done.join(' · ') : '바뀐 것이 없습니다.', failed.length ? `읽지 못함: ${failed.join(', ')}` : ''].filter(Boolean).join(' — '));
     } catch (e) { setNote(`저장하지 못했습니다: ${msg(e)}`); } finally { setBusy(''); }
   };
@@ -94,6 +123,12 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
                 {r.totals.unmatched !== 0 && <> + 짝을 못 찾은 항목 {eok(r.totals.unmatched)}</>} = 내역 {eok(r.totals.boq)}
                 {r.assumed > 0 && <> · 이 중 <span className="sim-error">몫을 가정한 금액 {eok(r.assumed)}</span></>}
               </p>
+              {diff && diff.total > 0 && (
+                <p className={diff.todo ? 'sim-check-line is-todo' : 'sim-check-line'}>
+                  {diff.off ? <>모델과 산출서 수량이 다른 곳 <b>{diff.off}</b>{diff.todo ? <> · 확인하지 않은 곳 <b>{diff.todo}</b></> : ' · 모두 확인함'}</> : <>모델과 산출서 수량이 {diff.total}곳 모두 맞음(±{QTY_TOLERANCE * 100}%)</>}
+                  <button type="button" className="btn btn--sm" onClick={sim.askCheck}>{diff.todo ? '확인하기' : '보기'}</button>
+                </p>
+              )}
               {works.length > 0 && (
                 <div className="sim-table-wrap">
                   <table className="sim-table" aria-label="작업 종류별 공사비">
@@ -111,7 +146,8 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
                 <summary>무엇으로 나눴나 — 산출 수량 그대로 {share((r.how.place ?? 0) + (r.how.one ?? 0))}</summary>
                 <ul className="sim-list">
                   {HOWS.filter(h => r.how[h]).map(h => <li key={h}>{HOW_LABEL[h]} — {eok(r.how[h]!)} ({share(r.how[h]!)})</li>)}
-                  {(r.how.one ?? 0) > 0 && r.lines.some(l => l.alloc.some(a => a.group === 'girder')) && <li className="muted">거더는 제작·가설 값을 모두 거치 작업에 둡니다(거치할 때 기성).</li>}
+                  {data.spans && <li className="muted">{Object.values(data.spans.acts).map(spanRange).filter((v, i, a) => a.indexOf(v) === i).join(' · ')} 경간별 작업 — {data.spans.source}. P6 파일은 그대로이고, 계획 날짜는 경간 번호 순으로 나눴습니다.</li>}
+                  {r.lines.some(l => l.alloc.some(a => a.group === 'girder')) && <li className="muted">거더는 제작·가설 값을 모두 거치 작업에 둡니다(거치할 때 기성).</li>}
                 </ul>
               </details>
               <details className="sim-step__details">

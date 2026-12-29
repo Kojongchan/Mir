@@ -50,8 +50,8 @@ export const GROUP_LABEL: Record<Group, string> = {
 /** 작업끼리 무엇으로 나눴나 — 앞의 것일수록 정확하다. */
 export type SplitHow = 'place' | 'like' | 'one' | 'count' | 'days' | 'span' | 'even';
 export const HOW_LABEL: Record<SplitHow, string> = {
-  place: '산출서의 개소별 수량', like: '같은 개소의 철근·콘크리트 비례', one: '작업이 하나(나눌 것 없음)',
-  count: '말뚝 본수 비례(어림)', days: '작업 일수 비례(어림)', span: '경간 수 비례(어림)', even: '똑같이 나눔(어림)',
+  place: '산출서의 개소별 수량(교각·경간)', like: '같은 개소의 철근·콘크리트 비례', one: '작업이 하나(나눌 것 없음)',
+  count: '말뚝 본수 비례(어림)', days: '작업 일수 비례(어림)', span: '경간 길이·수 비례(어림)', even: '똑같이 나눔(어림)',
 };
 /** 어림이 아닌 것. */
 export const HOW_EXACT: ReadonlySet<SplitHow> = new Set(['place', 'one']);
@@ -179,7 +179,8 @@ export function groupOf(column: string, path: string[], name: string, spec: stri
   return null;
 }
 
-export interface SplitActivity { code: string; name: string; path: string[]; days: number }
+/** length: 경간 작업(spans.ts)의 경간 길이(m). */
+export interface SplitActivity { code: string; name: string; path: string[]; days: number; length?: number }
 
 /**
  * 배분할 작업: 대상 구조물 WBS 아래(6단계 연결에 저장한 WBS 이름, 없으면 공정표 맨 위) — 올린 실제 IPS 처럼 여러 구조물이 든 공정표에서
@@ -190,8 +191,8 @@ export function splitActivities(s: P6Schedule, wbsRoot?: string): SplitActivity[
   const node = wbsRoot ? nodes.find(n => n.name === wbsRoot || n.name.split(' — ')[0] === wbsRoot) : undefined;
   const rootId = node?.id ?? s.wbs.find(w => !w.parentId)?.id;
   if (!rootId) return [];
-  const days = new Map(s.activities.map(a => [a.code, a.durationDays]));
-  return under(rootId).map(a => ({ ...a, days: days.get(a.code) ?? 0 }));
+  const by = new Map(s.activities.map(a => [a.code, a]));
+  return under(rootId).map(a => { const x = by.get(a.code); return { ...a, days: x?.durationDays ?? 0, ...(x?.span ? { length: x.span.length } : {}) }; });
 }
 
 const PILE_ITEM = /말뚝|파일|PHC|강관|천공|두부|이음|재하|그라우팅|고정액|케이싱|R\.?C\.?D|굴착|사토|건전도|연직도|플랫바|오름방지|스페이서제작|섬유거푸집|커플러/i;
@@ -255,9 +256,12 @@ function targetsOf(group: Group, path: string[], item: string, acts: SplitActivi
   if (group === 'girder') {
     // 거더 값은 거치할 때 잡는다(사용자 12-29) — 제작 작업에는 나누지 않는다. 거치 작업이 없는 공정표만 거더 작업 전부에.
     const set = acts.filter(a => /거치/.test(a.name) && !/제작장/.test(a.name));
+    // 경간 작업이면 'WPC거더 … L=40.0m' 은 그 길이의 경간에만(본수 그대로)
+    const len = /L\s*=\s*(\d+(?:\.\d+)?)\s*m/i.exec(item), own = len ? set.filter(a => a.length && Math.abs(a.length - Number(len[1])) <= 1) : [];
+    if (own.length) return { list: own.map(a => ({ code: a.code, w: 1 })), how: 'place' };
     return weigh((set.length ? set : acts.filter(a => /거더/.test(a.name))).map(a => ({ code: a.code, w: spanCount(a) })), 'span');
   }
-  if (group === 'deck') return weigh(acts.filter(a => /공동구|슬래브|상판/.test(a.name)).map(a => ({ code: a.code, w: spanCount(a) })), 'span');
+  if (group === 'deck') return weigh(acts.filter(a => /공동구|슬래브|상판/.test(a.name)).map(a => ({ code: a.code, w: a.length ?? spanCount(a) })), 'span');
   if (group === 'extra') {
     const yard = /제작장/.test(`${path.join(' ')} ${item}`) ? acts.filter(a => /제작장/.test(a.name)) : [];
     return weigh((yard.length ? yard : acts.filter(a => /부대/.test(a.name))).map(a => ({ code: a.code, w: Math.max(1, a.days) })), 'days');
@@ -307,6 +311,11 @@ function colsOf(l: QtySplitData['lines'][number]): Record<string, number> | null
   return kind === EXTRA ? { [EXTRA]: l.qty } : null;
 }
 
+/** 낱개(거더 본수 …)는 몫(비율)의 끝수 때문에 68.01본이 되지 않게 — 정수에서 0.02 안이면 정수로. 반대 노선은 나머지라 함께 정수가 되어 합이 그대로다. */
+function wholeCount(all: number, q: number, unit: string): number {
+  return /^(본|개|개소|ea|set|조|매)$/i.test(unit.trim()) && Math.abs(all - Math.round(all)) < 1e-6 && Math.abs(q - Math.round(q)) < 0.02 ? Math.round(q) : q;
+}
+
 /** 분개 원자료 + 공정표 작업 + 설계현황 → 항목별 이 대상 몫·작업 배분·작업별 공사비. */
 /** 행의 배분 열: 열 값 그대로, 합계만 있는 행(예 WPC 제작 및 가설)은 절 이름의 열로. */
 function partsOf(cols: Record<string, number>, path: string[]): [string, number][] {
@@ -340,7 +349,7 @@ export function splitQuantities(data: QtySplitData, target: string, acts: SplitA
     for (const [col, v] of parts) {
       const fixed = mine(over?.cols?.[col] ?? over?.share);
       const share = fixed ?? shares[col]?.share ?? 0;
-      const q = v * scale * share;
+      const q = wholeCount(v * scale, v * scale * share, l.unit);
       if (q <= 0) continue;
       targetQty += q;
       if (fixed == null && shares[col]?.assumed) guess += q;
@@ -416,3 +425,13 @@ export const shareSplit = (data: QtySplitData, from: string): QtySplitData => {
 };
 /** 노선 표기를 뺀 구조물 이름(연제교 상선 · 연제교(하선) → 연제교). */
 export const bridgeKey = (name: string) => name.replace(/\(.*?\)|상선|하선|상행|하행|\s/g, '');
+
+/** 내역의 거더 길이 → 이 대상 본수(경간 표를 고를 때 맞춰 본다). */
+export function girderNeed(data: QtySplitData, target: string): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const l of splitQuantities(data, target, []).lines) {
+    const len = l.unit === '본' && /거더/.test(l.name) ? /L\s*=\s*(\d+(?:\.\d+)?)\s*m/i.exec(l.spec) : null;
+    if (len && l.targetQty > 0) out.set(Number(len[1]), (out.get(Number(len[1])) ?? 0) + l.targetQty);
+  }
+  return out;
+}

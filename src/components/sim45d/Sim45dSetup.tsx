@@ -3,8 +3,9 @@ import { AccFilePicker, type PickedAccFile } from '../AccFilePicker';
 import { useLocation } from 'react-router-dom';
 import { UiIcon } from '../icons/UiIcon';
 import { errMessage } from '../../lib/errors';
+import { useAuth } from '../../auth/AuthProvider';
 import {
-  NEED_LABEL, STEPS, STRUCTURE_KIND_LABEL, acceptsFile, addFile, emptySetup, readyToView, removeFile, setSkipped, slotDef, stepDef, stepStatus,
+  NEED_LABEL, STEPS, STRUCTURE_KIND_LABEL, acceptsFile, addFile, appendLog, emptySetup, readyToView, removeFile, setSkipped, slotDef, stepDef, stepStatus,
   type SetupData, type SlotDef, type SlotKey, type StepKey, type StructureKind,
 } from '../../lib/sim45d/setup';
 import { createSetup, deleteSetup, listSetups, saveSetup, type SetupRecord, type SetupWhere } from '../../lib/sim45d/setupStore';
@@ -25,11 +26,15 @@ import { buildXer, readSchedule, type P6Schedule } from '../../lib/p6/schedule';
 import { uploadedSchedule } from '../../lib/sim45d/confirmedLoad';
 import { fetchModelObjects, type ModelObject } from '../../lib/sim45d/modelObjects';
 import { compareWithModel } from '../../lib/sim45d/qtyCompare';
+import { allChecks, checkSummary, VERDICT_LABEL } from '../../lib/sim45d/qtyCheck';
+import { QTY_TOLERANCE } from '../../lib/sim45d/types';
+import type { QtyCheckSource } from './QtyCheckPanel';
 import type { ModelActuals } from '../../lib/sim45d/modelActuals';
 import { dailyActuals, dailyToActuals } from '../../lib/sim45d/today';
 import { setupActuals } from '../../lib/sim45d/setupActuals';
 import { listDailyProgress } from '../../lib/sim45d/todayData';
 import { splitActivities, splitQuantities } from '../../lib/sim45d/qtySplit';
+import { expandSpans } from '../../lib/sim45d/spans';
 import { useDevice } from '../../lib/device';
 
 /**
@@ -61,6 +66,7 @@ const FILE_GROUPS: { title: string; slots: SlotKey[] }[] = [
 const fmtSize = (n: number | null) => (n == null ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 
 export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; canEdit: boolean; sim: Sim45d }) {
+  const { profile } = useAuth();
   const [records, setRecords] = useState<SetupRecord[]>([]);
   const [where, setWhere] = useState<SetupWhere>('db');
   const [loaded, setLoaded] = useState(false);
@@ -141,14 +147,16 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
     openConnect: () => setMcpOpen(true),
   } : null), [canEdit, name]);
 
-  const persist = useCallback(async (next: SetupData) => {
-    if (!rec) return;
+  const persist = useCallback(async (next: SetupData): Promise<boolean> => {
+    if (!rec) return false;
     setRecords(rs => rs.map(r => (r.id === rec.id ? { ...r, data: next } : r)));
     try {
       const saved = await saveSetup(projectId, { ...rec, data: next }, where);
       setRecords(rs => rs.map(r => (r.id === saved.id ? saved : r)));
+      return true;
     } catch (e) {
       setStatus(`저장 실패: ${errMessage(e)}`);
+      return false;
     }
   }, [projectId, rec, where]);
 
@@ -218,6 +226,24 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   useEffect(() => {
     setQty(split && modelObjects && openSchedule ? compareWithModel(split, modelObjects, allLinks, new Set(openSchedule.activities.map(a => a.code))) : []);
   }, [split, modelObjects, openSchedule, allLinks, setQty]);
+  // 개소마다 산출서 ↔ 모델(사람이 판정 — 사용자 12-29)
+  const checks = useMemo(() => (split && modelObjects && openSchedule
+    ? allChecks(split, splitActivities(openSchedule, wbsRoot), new Set(openSchedule.activities.map(a => a.code)), modelObjects, allLinks) : null),
+  [split, modelObjects, openSchedule, allLinks, wbsRoot]);
+  const saveCheck = useRef<QtyCheckSource['save']>(async () => {});
+  saveCheck.current = async (key, v) => {
+    const row = checks?.find(r => r.key === key);
+    if (!row) return;
+    const { [key]: _old, ...rest } = data.qtyChecks ?? {};
+    const at = new Date().toISOString(), by = profile?.full_name ?? profile?.username ?? '';
+    const qtyChecks = v ? { ...rest, [key]: { ...v, by, at, design: row.design, model: row.model } } : rest;
+    const left = checkSummary(checks!, qtyChecks, QTY_TOLERANCE);
+    const ok = await persist(appendLog({ ...data, qtyChecks, qtyOpen: { at, off: left.off, todo: left.todo } }, by || '사람', `수량 차이 ${row.place} ${row.part} ${row.item} — ${v ? VERDICT_LABEL[v.verdict] : '판정 지움'}`));
+    if (!ok) throw new Error('서버에 닿지 않았거나 권한이 없습니다.');
+  };
+  const { setCheck, checkAsk } = sim, savedChecks = data.qtyChecks, mayEdit = canEdit && !!rec;
+  useEffect(() => { setCheck(checks ? { target: name, rows: checks, saved: savedChecks ?? {}, canEdit: mayEdit, save: (k, v) => saveCheck.current(k, v) } : null); }, [checks, savedChecks, mayEdit, name, setCheck]);
+  useEffect(() => { if (checkAsk) go('sim'); }, [checkAsk]);
 
   /**
    * 모델의 현장 실적(A5 실시)을 연 공정표에 넣는다(3번 결정) — 모델 속성을 읽어(1~2초) 6단계 연결 → 모델 코드 → (개략 IPS 면) 규칙 연결로
@@ -271,9 +297,9 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
         const r = adoptedPlan(d);
         if (!r || !d.plan?.adopted) { sim.close(); setStatus(NO_CONFIRMED); return; }
         const xer = planXerBytes(r);
-        await sim.openXer(new File([xer as BlobPart], planXerName(d.site?.code, d.plan.adopted.title)));
+        await sim.openXer(new File([xer as BlobPart], planXerName(d.site?.code, d.plan.adopted.title)), d.spans);
         setStatus(`열었습니다: 채택한 개략 IPS(${d.plan.adopted.title}) — 아래 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
-        await frameAround(() => loadActuals(d, readSchedule(buildXer(r.draft))));
+        await frameAround(() => loadActuals(d, expandSpans(readSchedule(buildXer(r.draft)), d.spans)));
       } catch (e) {
         setStatus(`공정표 만들기 실패: ${errMessage(e)}`);
       }
@@ -283,7 +309,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
     setStatus(`공정표 여는 중: ${f.name}`);
     try {
       const read = (await uploadedSchedule(d))!; // 엑셀은 열 맞춤대로 읽어 XER 로 바꾼 것
-      await sim.openXer(new File([read.xer as BlobPart], f.name));
+      await sim.openXer(new File([read.xer as BlobPart], f.name), d.spans);
       // 시트를 접지 않는다 — 바로 아래에 검토 결과가 나온다(3D 는 '4D/5D' 단계에서).
       setStatus(`열었습니다: ${f.name}${read.sheet ? ` (엑셀 — 작업 ${read.schedule.activities.length.toLocaleString()}개)` : ''} — 아래 검토 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
       await frameAround(() => loadActuals(d, read.schedule));

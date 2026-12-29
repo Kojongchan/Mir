@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { nowOf, phaseCumOf, rateOf, type Amt, type BillingForm, type RoundAct, type RoundEdits, type RoundItem, type RoundLine, type RoundResult } from '../../lib/billing/round';
 import { groupRows } from '../../lib/billing/round';
+import { baseCode, spanIdOf, spanRange } from '../../lib/sim45d/spans';
 
 export const n0 = (v: number) => Math.round(v).toLocaleString('ko-KR');
 export const nq = (v: number) => v.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
@@ -37,12 +38,29 @@ const Seg = <K extends string>({ value, options, onPick, label }: { value: K; op
   <span className="auto-prog__tabs" role="group" aria-label={label}>{options.map(([k, t]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => onPick(k)}>{t}</button>)}</span>
 );
 
+type ActRow = { act: RoundAct; inGroup?: boolean } | { head: string; items: RoundAct[] };
+/** 경간으로 나눈 작업(거더 거치·공동구)은 한 줄로 접어 둔다 — 누르면 경간마다. */
+function foldSpans(acts: readonly RoundAct[], open: ReadonlySet<string>): ActRow[] {
+  const keyOf = (a: RoundAct) => (spanIdOf(a.code) ? `${a.setup}|${baseCode(a.code)}` : null), by = new Map<string, RoundAct[]>(), out: ActRow[] = [];
+  for (const a of acts) { const k = keyOf(a); if (k) (by.get(k) ?? by.set(k, []).get(k)!).push(a); }
+  const seen = new Set<string>();
+  for (const a of acts) {
+    const k = keyOf(a), items = k ? by.get(k)! : [];
+    if (!k || items.length < 3) { out.push({ act: a }); continue; }
+    if (seen.has(k)) continue;
+    seen.add(k); out.push({ head: k, items });
+    if (open.has(k)) out.push(...items.map((x) => ({ act: x, inGroup: true })));
+  }
+  return out;
+}
+
 /** 1 실적: 작업마다 전회 % · 기록된 실적 % · 이번 회차까지 %. */
 export function ActsTab({ projectId, result, edits, canEdit, onEdit }: TabProps) {
-  const [show, setShow] = useState<'now' | 'done' | 'all'>('now'), [q, setQ] = useState('');
+  const [show, setShow] = useState<'now' | 'done' | 'all'>('now'), [q, setQ] = useState(''), [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const word = q.trim().toLowerCase();
   const hot = (a: RoundAct) => a.pct !== a.prev || a.edited || a.unmeasured || a.held;
   const rows = result.acts.filter((a) => (word ? `${a.where} ${a.name} ${a.code}`.toLowerCase().includes(word) : show === 'all' || (show === 'done' ? a.pct > 0 || a.prev > 0 : hot(a))));
+  const shown = foldSpans(rows, open);
   const set = (a: RoundAct, pct: number | null, why = a.why ?? '') => onEdit({ ...edits, acts: pct === null ? without(edits.acts, a.key) : { ...edits.acts, [a.key]: { pct: Math.min(100, Math.max(0, Math.round(pct * 100) / 100)), ...(why ? { why } : {}) } } });
   const count = { now: result.acts.filter(hot).length, done: result.acts.filter((a) => a.pct > 0 || a.prev > 0).length, all: result.acts.length };
   return (
@@ -56,8 +74,20 @@ export function ActsTab({ projectId, result, edits, canEdit, onEdit }: TabProps)
         <table className="cde-table">
           <thead><tr><th>작업</th><th className="right">배분 공사비</th><th className="right">전회</th><th className="right">기록</th><th className="right">이번까지</th><th className="right">금회 금액</th><th /></tr></thead>
           <tbody>
-            {rows.slice(0, 300).map((a) => (
-              <tr key={a.key} className={a.edited ? 'is-edited' : undefined}>
+            {shown.slice(0, 300).map((r) => {
+              if ('head' in r) {
+                const amt = r.items.reduce((s, a) => s + a.amount, 0), part = (k: 'prev' | 'pct') => r.items.reduce((s, a) => s + (a.amount * a[k]) / 100, 0), full = r.items.filter((a) => a.pct >= 100).length, none = r.items.filter((a) => a.unmeasured && !a.edited).length;
+                return (
+                  <tr key={r.head} className="bill-fold">
+                    <td><button type="button" aria-expanded={open.has(r.head)} onClick={() => setOpen((v) => { const n = new Set(v); if (!n.delete(r.head)) n.add(r.head); return n; })}>{open.has(r.head) ? '▾' : '▸'} {r.items[0].name.slice(0, -spanIdOf(r.items[0].code)!.length).trim()} {spanRange(r.items.map((a) => spanIdOf(a.code)!))}</button>
+                      <span className="bill-where">{r.items[0].where} · {r.items.length}경간 중 완료 {full}</span>{none > 0 && <span className="bill-tag is-warn">진도율 없음 {none}</span>}</td>
+                    <td className="right">{n0(amt)}</td><td className="right">{amt ? (part('prev') / amt * 100).toFixed(1) : 0}%</td><td className="right muted">—</td><td className="right">{amt ? (part('pct') / amt * 100).toFixed(1) : 0}%</td><td className="right">{n0(part('pct') - part('prev'))}</td><td />
+                  </tr>
+                );
+              }
+              const a = r.act;
+              return (
+              <tr key={a.key} className={[a.edited && 'is-edited', r.inGroup && 'bill-infold'].filter(Boolean).join(' ') || undefined}>
                 <td><Link to={`/project/${projectId}/4d5d`} state={{ simFocus: { setup: a.setup, code: a.code } }} title="4D 공정표에서 이 작업 보기">{a.name}</Link><span className="bill-where">{a.where}</span>
                   {a.unmeasured && !a.edited && <span className="bill-tag is-warn">진도율 없음</span>}{a.held && <span className="bill-tag is-warn">기록이 전회보다 낮음</span>}</td>
                 <td className="right">{n0(a.amount)}</td>
@@ -71,12 +101,13 @@ export function ActsTab({ projectId, result, edits, canEdit, onEdit }: TabProps)
                   {!canEdit && a.edited && <span className="bill-tag">고침{a.why ? `: ${a.why}` : ''}</span>}
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {!rows.length && <tr><td colSpan={7} className="muted">{word ? '찾은 작업이 없습니다.' : '이번 회차에 새로 기록된 실적이 없습니다. 공사일보에 진도율을 적거나 「전체」에서 직접 넣을 수 있습니다.'}</td></tr>}
           </tbody>
         </table>
       </div>
-      {rows.length > 300 && <p className="muted bill-note">{rows.length.toLocaleString()}개 중 300개를 보여 줍니다. 찾기로 좁혀 주세요.</p>}
+      {shown.length > 300 && <p className="muted bill-note">{shown.length.toLocaleString()}줄 중 300줄을 보여 줍니다. 찾기로 좁혀 주세요.</p>}
     </>
   );
 }

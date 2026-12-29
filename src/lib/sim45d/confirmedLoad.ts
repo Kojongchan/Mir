@@ -6,6 +6,7 @@ import { adoptedSchedule, confirmedSource } from './confirmed';
 import { p6Cost } from './p6Cost';
 import { splitActivities, splitQuantities, type SplitResult } from './qtySplit';
 import type { SetupData, SetupFile } from './setup';
+import { expandSpans } from './spans';
 
 const bytes = new Map<string, Promise<Uint8Array>>(), files = new Map<string, Promise<ReadFile>>();
 
@@ -24,14 +25,14 @@ export function uploadedBytes(f: SetupFile): Promise<Uint8Array> {
   return p;
 }
 
-/** 올린 공정표(XER·엑셀) 읽기 — 엑셀은 저장한 열 맞춤으로. 못 읽으면 까닭을 던진다. */
+/** 올린 공정표(XER·엑셀) 읽기 — 엑셀은 저장한 열 맞춤으로, 경간 계획이 있으면 펼쳐서(xer 는 원본 그대로). 못 읽으면 까닭을 던진다. */
 export function uploadedSchedule(data: SetupData): Promise<ReadFile> | null {
   const f = data.files.p6?.[0];
   if (!f) return null;
-  const key = `${f.accItemId}|${f.pickedAt}|${JSON.stringify([data.p6Sheet ?? null, data.p6Scope ?? null])}`;
+  const key = `${f.accItemId}|${f.pickedAt}|${JSON.stringify([data.p6Sheet ?? null, data.p6Scope ?? null, data.spans ?? null])}`;
   let p = files.get(key);
   if (!p) {
-    p = uploadedBytes(f).then(b => readScheduleFile(b, f.name, data.p6Sheet, data.p6Scope));
+    p = uploadedBytes(f).then(b => readScheduleFile(b, f.name, data.p6Sheet, data.p6Scope)).then(r => ({ ...r, schedule: expandSpans(r.schedule, data.spans) }));
     p.catch(() => files.delete(key));
     files.set(key, p);
   }
@@ -39,12 +40,12 @@ export function uploadedSchedule(data: SetupData): Promise<ReadFile> | null {
 }
 
 /** 올린 공정표 전체(범위로 줄이기 전) — 범위를 고르는 화면용. */
-export const uploadedWhole = (data: SetupData): Promise<ReadFile> | null => uploadedSchedule({ ...data, p6Scope: undefined });
+export const uploadedWhole = (data: SetupData): Promise<ReadFile> | null => uploadedSchedule({ ...data, p6Scope: undefined, spans: undefined });
 
 /** 없거나(확정 전) 못 읽으면 null. */
 export function confirmedSchedule(data: SetupData): Promise<P6Schedule | null> {
   const p = uploadedSchedule(data);
-  if (!p) { try { return Promise.resolve(adoptedSchedule(data)); } catch { return Promise.resolve(null); } }
+  if (!p) { try { const s = adoptedSchedule(data); return Promise.resolve(s && expandSpans(s, data.spans)); } catch { return Promise.resolve(null); } }
   return p.then(r => r.schedule, () => null);
 }
 

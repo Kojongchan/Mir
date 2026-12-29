@@ -3,6 +3,7 @@
  * 순수 계산. 부재 ↔ 작업은 6단계 BIM 연결(없으면 모델 코드)을 거꾸로 쓴다 — 새로 입력하는 것은 없다(CDE: 정보는 한 곳에, D46).
  */
 import type { P6Activity, P6Schedule } from './p6/schedule';
+import { baseCode } from './sim45d/spans';
 import { actWhere, mergeActual, progressText, type DailyActual, type DayProgress } from './sim45d/today';
 
 /** plan-*: 실적 기록이 없어 계획 날짜로만 본 상태 — 실제로 끝났다고 말하지 않는다. */
@@ -131,7 +132,7 @@ export function memberEvents(input: {
   tbms: readonly { id: string; work_date: string; title: string; crew: string | null; objects: readonly string[]; acts: readonly { setup: string; code: string }[] }[];
   issues: readonly { id: string; title: string; created_at: string; status: string; objects: readonly string[] }[];
 }): MemberEvent[] {
-  const keys = new Set(input.acts.map((a) => a.key));
+  const keys = new Set(input.acts.flatMap((a) => [a.key, actKey(a.setup, baseCode(a.code))])); // 경간으로 나누기 전에 작업 전체로 적은 것도
   const out: MemberEvent[] = [];
   for (const l of input.logs) {
     const hits = l.progress.filter((p) => keys.has(actKey(p.setup, p.code)));

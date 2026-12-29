@@ -522,6 +522,46 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   return `${note} → 통합모델: 패널·숨김 없음`;
 });
 
+await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', async () => {
+  // 수량분개를 저장한 대상이 있으면 물량 탭의 「산출서와 비교」에 개소별 줄이 나온다. 판정은 누르지 않는다.
+  if (FOURD_PROJECT) return { skip: '다른 현장으로 4D 를 점검하는 실행' };
+  await gotoRetry(`${P()}/4d5d`);
+  await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
+  await page.locator('.sim-setup__mode button', { hasText: '보기' }).click();
+  await page.locator('select[aria-label="대상"]:not([disabled])').waitFor({ timeout: 15000 }).catch(() => {});
+  if (!(await page.locator('select[aria-label="대상"]:not([disabled])').count())) return { skip: '공정 대상이 없음' };
+  await page.locator('.sim-dock__tab', { hasText: '물량' }).click();
+  await page.locator('.mir-seg button', { hasText: '산출서와 비교' }).click();
+  const sum = page.locator('.qchk__sum');
+  await sum.waitFor({ timeout: 90000 }).catch(() => {});
+  if (!(await sum.count())) return { skip: `비교할 것이 없음 (${(await page.locator('.sim-tab__body').innerText()).slice(0, 60)})` };
+  await page.locator('.qchk__bar button', { hasText: /^전체$/ }).click();
+  const n = await page.locator('.qchk__list tbody tr').count(), total = Number((/비교 ([\d,]+)곳/.exec(await sum.innerText())?.[1] ?? '0').replace(/,/g, ''));
+  expect(n > 0 && n === total, `전체 ${total}곳인데 ${n}줄`);
+  await page.locator('.qchk__list tbody tr').first().click();
+  expect(await page.locator('.qchk__verdicts button').count() === 4, '판정 단추 4개가 없음');
+  return (await sum.innerText()).replace(/\s*\n\s*/g, ' ');
+});
+
+await check('공사일보: 경간 골라 적기(읽기만)', async () => {
+  await gotoRetry(`${P()}/logs`);
+  const find = page.locator('.daily-prog button', { hasText: '다른 작업 찾기' });
+  await find.waitFor({ timeout: 45000 }).catch(() => {});
+  if (!(await find.count())) return { skip: '공정 실적 칸이 없음(시험 메뉴가 꺼졌거나 작업 없음)' };
+  await find.click();
+  await page.locator('.daily-prog__pick input').fill('거치');
+  await sleep(500);
+  const group = page.locator('.daily-prog__act', { hasText: '경간 골라 적기' });
+  if (!(await group.count())) return { skip: '경간으로 나눈 작업이 없음' };
+  await group.first().click();
+  const row = page.locator('.span-row').first(), chips = row.locator('.span-chip:not([disabled])');
+  await chips.first().click();
+  expect(/오늘 1경간/.test(await row.innerText()), '누른 경간이 세어지지 않음');
+  await chips.first().click();
+  expect(/오늘 끝낸 경간을 누르세요/.test(await row.innerText()), '다시 눌러 풀리지 않음');
+  return `경간 ${await row.locator('.span-chip').count()}개`;
+});
+
 await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async () => {
   // 시험 메뉴(D41)는 현장 메뉴 설정에서 직접 켠 현장에만 보인다. 헤드리스(소프트웨어 그래픽)는 WebGPU 가 없을 수 있어
   // 「쓸 수 없습니다」 안내나 화면 준비 중 하나가 나오면 통과(기존 통합모델과 따로라 다른 점검에 영향 없음).

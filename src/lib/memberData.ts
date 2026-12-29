@@ -3,6 +3,7 @@ import type { MemberSetup } from './memberCard';
 import { activityCost, confirmedLabel, confirmedSchedule } from './sim45d/confirmedLoad';
 import type { LinkSet } from './sim45d/setup';
 import { listSetups } from './sim45d/setupStore';
+import { spreadBase } from './sim45d/spans';
 import { cleanProgress, dailyActuals, type DayProgress } from './sim45d/today';
 import { supabase } from './supabase';
 
@@ -29,7 +30,7 @@ export async function loadMemberBase(projectId: string): Promise<MemberBase> {
     const links = (r.data.links ?? []).flatMap((l) => l.links);
     return {
       id: r.id, name: r.name, source: confirmedLabel(r.data), schedule, links,
-      actuals: dailyActuals(logs, r.id), modelDates: !!r.data.files.model?.some((f) => f.urn), cost: activityCost(r.data, r.name, schedule),
+      actuals: spreadBase(dailyActuals(logs, r.id), schedule.activities.map((a) => a.code)), modelDates: !!r.data.files.model?.some((f) => f.urn), cost: activityCost(r.data, r.name, schedule),
       linkedAt: (r.data.links ?? []).map((l) => l.at).sort().at(-1) ?? null,
     };
   }));

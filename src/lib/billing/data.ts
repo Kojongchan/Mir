@@ -70,6 +70,8 @@ export interface BillingLoad {
   modelFailed: string[];
   /** 수량분개에서 짝을 못 찾아 계산에 없는 내역. */
   unmatched: { count: number; amount: number };
+  /** 산출서와 모델 수량이 다른데 아직 판정하지 않은 곳(공정·공사비 「산출서와 비교」). */
+  qtyTodo: { name: string; count: number }[];
 }
 /** 기준일까지의 실적으로 계산할 자료. */
 export async function loadBilling(projectId: string, basis: string): Promise<BillingLoad> {
@@ -86,7 +88,8 @@ export async function loadBilling(projectId: string, basis: string): Promise<Bil
       seen.add(`${section}|${l.id}`); unmatched.count++; unmatched.amount += l.amount;
     }
   }
-  return { targets: out, waiting, modelFailed, unmatched };
+  const qtyTodo = targets.flatMap(({ record: r }) => (r.data.qtySplit && r.data.qtyOpen?.todo ? [{ name: r.name, count: r.data.qtyOpen.todo }] : []));
+  return { targets: out, waiting, modelFailed, unmatched, qtyTodo };
 }
 
 /** 기간(앞 회차 기준일 다음 날 ~ 기준일)의 공사일보. */

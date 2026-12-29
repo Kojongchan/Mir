@@ -4,6 +4,7 @@ import { accFileBlobUrl } from '../../../lib/aps';
 import { CHECK_RULES, checkSchedule, type CheckRule } from '../../../lib/p6/check';
 import { diffSchedules, type P6Schedule } from '../../../lib/p6/schedule';
 import { isSheet, isXer, readScheduleFile } from '../../../lib/p6/sheetFile';
+import { expandSpans } from '../../../lib/sim45d/spans';
 import { SheetMapPanel } from './SheetMapPanel';
 import { ScopePanel } from './ScopePanel';
 import { AiBox, AiStatus, useAi, type StepProps } from './common';
@@ -58,7 +59,7 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
     try {
       url = await accFileBlobUrl(f.accProjectId, f.accItemId);
       const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-      setPrev({ name: f.name, schedule: (await readScheduleFile(bytes, f.name, data.p6Sheet, data.p6Scope)).schedule });
+      setPrev({ name: f.name, schedule: expandSpans((await readScheduleFile(bytes, f.name, data.p6Sheet, data.p6Scope)).schedule, data.spans) });
       setDiffAi(null);
     } catch (e) {
       setStatus(`이전 공정표 읽기 실패: ${(e as Error).message}`);

@@ -314,7 +314,7 @@ test('model dates: RVT A5 dates join the draft by place+part; start aligned; ord
 });
 
 test('model sync: rows from confirmed schedule + links, compare with model, CSV, dates guard, stale codes excluded', () => {
-  const S = compile('src/lib/sim45d/modelSync.ts');
+  const S = compile('src/lib/sim45d/modelSync.ts', { './spans': compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') }) });
   const models = [{ accProjectId: 'p', accItemId: 'rvt', name: 'BR01.rvt', folderNames: [], size: 1, pickedAt: '' }, { accProjectId: 'p', accItemId: 'ifc', name: 'BR01.ifc', folderNames: [], size: 1, pickedAt: '' }];
   const links = [
     { modelItemId: 'rvt', wbsRoot: 'x', at: '', links: [{ ext: 'u1', ifcGuid: 'g1', code: 'T1-P1-F', by: 'rule' }, { ext: 'u2', ifcGuid: 'g2', code: 'T1-P1-C', by: 'ai' }, { ext: 'u9', ifcGuid: 'g9', code: 'OLD-CODE', by: 'rule' }] },

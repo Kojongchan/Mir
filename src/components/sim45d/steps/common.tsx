@@ -10,7 +10,8 @@ export interface StepProps {
   canEdit: boolean;
   data: SetupData;
   name: string;
-  persist: (next: SetupData) => Promise<void>;
+  /** 저장했으면 true(실패는 상태 줄에도 나온다). */
+  persist: (next: SetupData) => Promise<boolean>;
   sim: Sim45d;
   setStatus: (s: string) => void;
   /** 자료 칸 카드(자료 준비 단계와 같은 것). */

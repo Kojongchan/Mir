@@ -5,7 +5,7 @@
 import { supabase } from '../supabase';
 import { confirmedSchedule } from './confirmedLoad';
 import { listSetups } from './setupStore';
-import { actEntries, cleanProgress, dailyActuals, lastMark, openActivities, type ActRef, type DayProgress, type TodayAct } from './today';
+import { actEntries, cleanProgress, dailyActuals, lastMark, openActivities, spanGroups, type ActRef, type DayProgress, type SpanGroup, type TodayAct } from './today';
 
 /** 일보에 적힌 공정 실적(날짜순). `upTo` 가 있으면 그날까지. 칸이 없으면(0056 전) 빈 목록. */
 export async function listDailyProgress(projectId: string, upTo?: string): Promise<{ log_date: string; progress: DayProgress[] }[]> {
@@ -22,17 +22,19 @@ export async function listDailyProgress(projectId: string, upTo?: string): Promi
  * lastPct: 그날 전까지 마지막으로 적은 진도율(없으면 null).
  * 「끝남」은 그 전날까지의 일보 실적으로 판단한다(그날 아침 TBM 이 먼저라).
  */
-export async function todayActs(projectId: string, date: string): Promise<{ acts: TodayAct[]; others: TodayAct[]; skipped: string[]; setups: number; lastPct: (ref: ActRef) => number | null }> {
+export async function todayActs(projectId: string, date: string): Promise<{ acts: TodayAct[]; others: TodayAct[]; skipped: string[]; setups: number; spans: SpanGroup[]; lastPct: (ref: ActRef) => number | null }> {
   const { records } = await listSetups(projectId);
-  if (!records.length) return { acts: [], others: [], skipped: [], setups: 0, lastPct: () => null };
+  if (!records.length) return { acts: [], others: [], skipped: [], setups: 0, spans: [], lastPct: () => null };
   const rows = (await listDailyProgress(projectId, date)).filter((r) => r.log_date < date);
-  const acts: TodayAct[] = [], others: TodayAct[] = [], skipped: string[] = [];
+  const acts: TodayAct[] = [], others: TodayAct[] = [], skipped: string[] = [], spans: SpanGroup[] = [];
   for (const r of records) {
     const s = await confirmedSchedule(r.data);
     if (!s) { if (r.data.files?.p6?.length) skipped.push(r.name); continue; }
-    for (const a of openActivities(s, date, { id: r.id, name: r.name }, dailyActuals(rows, r.id))) (a.today ? acts : others).push(a);
+    const actual = dailyActuals(rows, r.id);
+    for (const a of openActivities(s, date, { id: r.id, name: r.name }, actual)) (a.today ? acts : others).push(a);
+    spans.push(...spanGroups(s, r.id, actual));
   }
-  return { acts, others, skipped, setups: records.length, lastPct: (ref) => lastMark(rows, ref, date)?.pct ?? null };
+  return { acts, others, skipped, setups: records.length, spans, lastPct: (ref) => lastMark(rows, ref, date)?.pct ?? null };
 }
 
 /** 고른 공정 작업들에 연결된 부재를 찾을 속성 항목(통합모델이 이것으로 정확히 고른다). */

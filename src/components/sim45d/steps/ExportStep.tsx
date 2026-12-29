@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { adoptedSchedule, confirmedSource, NO_CONFIRMED } from '../../../lib/sim45d/confirmed';
 import { fetchModelObjects, type ModelObject } from '../../../lib/sim45d/modelObjects';
 import { buildSync, DYNAMO_SCRIPT, PARAM, syncCsv, type SyncRow } from '../../../lib/sim45d/modelSync';
+import { p6Activities } from '../../../lib/sim45d/spans';
 import type { StepProps } from './common';
 
 /**
@@ -32,7 +33,7 @@ export function ExportStep({ canEdit, data, name, persist, sim, setStatus, openP
   const linkSets = useMemo(() => data.links ?? [], [data.links]);
 
   const sync = useMemo(() => (schedule
-    ? buildSync(linkSets, models, schedule.activities.map(a => ({ code: a.code, name: a.name, start: a.start, finish: a.finish })),
+    ? buildSync(linkSets, models, p6Activities(schedule),
       { withDates, objects: objects?.id === modelId ? objects.list : undefined })
     : null), [schedule, linkSets, models, withDates, objects, modelId]);
 
@@ -43,7 +44,7 @@ export function ExportStep({ canEdit, data, name, persist, sim, setStatus, openP
       const list = await fetchModelObjects(model.urn, n => setLoading(`ACC 가 속성을 준비 중입니다(${n}) — 방금 올렸다면 변환에 몇 분 걸립니다…`));
       setObjects({ id: model.accItemId, list });
       if (schedule && canEdit) {
-        const r = buildSync(linkSets, models, schedule.activities.map(a => ({ code: a.code, name: a.name, start: a.start, finish: a.finish })), { withDates, objects: list });
+        const r = buildSync(linkSets, models, p6Activities(schedule), { withDates, objects: list });
         void persist({ ...data, modelSync: { at: new Date().toISOString(), modelItemId: model.accItemId, modelName: model.name, rows: r.counts.total, same: r.counts.same, missing: r.counts.missing, withDates } });
         setStatus(r.counts.change || r.counts.missing
           ? `반영 확인: ${model.name} — 바뀔 것 ${r.counts.change} · 같음 ${r.counts.same} · 모델에 없음 ${r.counts.missing}`

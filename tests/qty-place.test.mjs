@@ -132,3 +132,11 @@ test('내역서: 1식 항목을 빠뜨리지 않고(묶음 제목은 빼고), �
   const next = Q.refreshBoq(old, l, 600);
   assert.deepEqual([next.lines.length, next.lines[0].cols, next.lines[0].path, next.total], [3, { 교대공: 20 }, ['책'], 600], '맞춰 둔 값은 이어받음');
 });
+
+test('낱개는 몫의 끝수 때문에 소수가 되지 않는다(두 노선 합은 그대로)', () => {
+  const d = data(); d.shares = { 상부공: { share: 0.4004, source: '산출서 12쪽' } };
+  const g = t => Q.splitQuantities(d, t, acts).lines.find(l => l.id === 'g').targetQty;
+  assert.deepEqual([g('시험교 상선'), g('시험교 하선')], [8, 12]);
+  d.shares.상부공.share = 0.43; // 정수와 멀면 그대로 둔다 — 몫이 틀렸다는 뜻이라 감추지 않는다
+  assert.equal(Math.round(g('시험교 상선') * 100) / 100, 8.6);
+});

@@ -8,6 +8,8 @@ import type { LinkSet, SetupFile } from '../../lib/sim45d/setup';
 import type { ResolvedLinks } from '../../lib/sim45d/viewerLinks';
 import { p6Cost } from '../../lib/sim45d/p6Cost';
 import type { SplitResult } from '../../lib/sim45d/qtySplit';
+import type { QtyCheckSource } from './QtyCheckPanel';
+import { expandSpans, type SpanPlan } from '../../lib/sim45d/spans';
 
 /**
  * 공정·공사비(4D/5D) 화면 상태: 공정표(XER), 기준일·재생, 작업 선택, 작업 ↔ 객체 연결, 작업별 공사비, 내역·물량.
@@ -68,17 +70,24 @@ export interface Sim45d {
   split: SplitResult | null;
   setSplit: (r: SplitResult | null) => void;
   setQty: (rows: QtyRow[]) => void;
+  /** 산출서 ↔ 모델을 개소마다 맞댄 것과 판정 저장(단계 시트가 넣음). askCheck: 다른 화면에서 이 표를 열어 달라고 할 때. */
+  check: QtyCheckSource | null;
+  setCheck: (c: QtyCheckSource | null) => void;
+  checkAsk: number;
+  askCheck: () => void;
   fourD: boolean;
   setFourD: (on: boolean) => void;
   hideFuture: boolean;
   setHideFuture: (on: boolean) => void;
-  openXer: (file: File) => Promise<void>;
+  /** spans: 경간으로 펼칠 계획(파일은 그대로 두고 읽은 뒤에 펼친다). */
+  openXer: (file: File, spans?: SpanPlan | null) => Promise<void>;
   downloadXer: (encoding: XerEncoding) => void;
   close: () => void;
 }
 
 export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   const [doc, setDoc] = useState<XerDoc | null>(null);
+  const [spans, setSpans] = useState<SpanPlan | null>(null);
   const [fileName, setFileName] = useState('');
   const [sourceEncoding, setSourceEncoding] = useState<XerEncoding | null>(null);
   const [error, setError] = useState('');
@@ -101,6 +110,8 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   // 공사비·5D 내역은 수량분개(단계 시트가 계산해 넣음), 물량 대사는 모델 수량과 비교한 것.
   const [split, setSplit] = useState<SplitResult | null>(null);
   const [qty, setQty] = useState<QtyRow[]>([]);
+  const [check, setCheck] = useState<QtyCheckSource | null>(null), [checkAsk, setCheckAsk] = useState(0);
+  const askCheck = useCallback(() => setCheckAsk(n => n + 1), []);
   const boq = useMemo<BoqLine[]>(() => (split?.lines ?? []).filter(l => l.status !== 'not-target').map(l => ({
     id: l.id, path: l.row?.path?.length ? l.row.path : ['(집계표에 없는 항목)'], name: l.name, spec: l.spec, unit: l.unit,
     qty: l.targetQty, unitPrice: l.unitPrice, amount: l.targetAmount, boqQty: l.qty, basis: l.basis,
@@ -113,8 +124,8 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
 
   const withActuals = useMemo(() => {
     if (!doc) return null;
-    try { return applyActuals(readSchedule(doc), modelActuals); } catch { return null; }
-  }, [doc, modelActuals]);
+    try { return applyActuals(expandSpans(readSchedule(doc), spans), modelActuals); } catch { return null; }
+  }, [doc, spans, modelActuals]);
   const schedule = withActuals?.schedule ?? null;
   // 작업별 공사비: 수량분개가 있으면 그것, 없으면 공정표에 적힌 계약금액(공정현황의 activityCostOf 와 같은 순서).
   const fromP6 = useMemo(() => (schedule && !split?.byCode.size ? p6Cost(schedule) : null), [schedule, split]);
@@ -126,10 +137,11 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   const actsByCode = useMemo(() => new Map(acts.map(a => [a.code, a])), [acts]);
   const range = useMemo(() => scheduleRange(acts), [acts]);
 
-  const load = useCallback((text: string, name: string, encoding: XerEncoding) => {
+  const load = useCallback((text: string, name: string, encoding: XerEncoding, plan: SpanPlan | null) => {
     const parsed = parseXer(text);
     const s = readSchedule(parsed); // 프로젝트가 없으면 여기서 오류
     setDoc(parsed);
+    setSpans(plan);
     setFileName(name);
     setSourceEncoding(encoding);
     setError('');
@@ -146,17 +158,17 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     try {
       const raw = localStorage.getItem(storeKey(projectId));
       if (!raw) return;
-      const saved = JSON.parse(raw) as { name: string; encoding: XerEncoding; text: string };
-      load(saved.text, saved.name, saved.encoding);
+      const saved = JSON.parse(raw) as { name: string; encoding: XerEncoding; text: string; spans?: SpanPlan | null };
+      load(saved.text, saved.name, saved.encoding, saved.spans ?? null);
     } catch { /* 저장본이 없거나 깨짐 */ }
   }, [enabled, projectId, load]);
 
-  const openXer = useCallback(async (file: File) => {
+  const openXer = useCallback(async (file: File, plan: SpanPlan | null = null) => {
     try {
       const { text, encoding } = decodeXer(new Uint8Array(await file.arrayBuffer()));
-      load(text, file.name, encoding);
+      load(text, file.name, encoding, plan);
       try {
-        if (text.length <= MAX_STORED) localStorage.setItem(storeKey(projectId), JSON.stringify({ name: file.name, encoding, text }));
+        if (text.length <= MAX_STORED) localStorage.setItem(storeKey(projectId), JSON.stringify({ name: file.name, encoding, text, ...(plan ? { spans: plan } : {}) }));
         else localStorage.removeItem(storeKey(projectId));
       } catch { /* 저장 공간 부족·비공개 창 */ }
     } catch (e) {
@@ -221,7 +233,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
     target, setTarget,
     actualsInfo, setModelActuals, dailyInfo, setDailyInfo,
-    cost, costBasis, boq, qty, split, setSplit, setQty, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
+    cost, costBasis, boq, qty, split, setSplit, setQty, check, setCheck, checkAsk, askCheck, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
   };
 }
 

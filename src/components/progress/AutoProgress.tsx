@@ -169,7 +169,8 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
   );
 }
 
-const toLog = (g: ProgressGap) => ({ setup: g.setup, code: g.code, name: `${g.where} ${g.name}`.trim(), state: 'work' as const });
+/** 일보로 넘길 것: 보통 작업은 줄로, 경간 작업은 경간을 고르게 연 채로. */
+const toLog = (list: readonly ProgressGap[]) => ({ addProgress: list.filter((g) => !g.span).map((g) => ({ setup: g.setup, code: g.code, name: `${g.where} ${g.name}`.trim(), state: 'work' as const })), addSpans: list.flatMap((g) => (g.span ? [`${g.setup}|${g.span.of}`] : [])) });
 
 function GapList({ projectId, rows, note, weighted, canEdit }: { projectId: string; rows: readonly ProgressGap[]; note: string; weighted: boolean; canEdit: boolean }) {
   const [all, setAll] = useState(false);
@@ -182,14 +183,14 @@ function GapList({ projectId, rows, note, weighted, canEdit }: { projectId: stri
         {shown.map((g) => (
           <li key={`${g.setup}|${g.code}`}>
             <Link to={`/project/${projectId}/4d5d`} state={{ simFocus: { setup: g.setup, code: g.code } }} title="4D 화면에서 이 작업과 부재 보기">{g.where} {g.name}</Link>
-            {canEdit && <Link className="btn btn--sm" to={`/project/${projectId}/logs`} state={{ addProgress: [toLog(g)] }} title="오늘 공사일보에 이 작업을 더하고 진도율 적기">일보에 적기</Link>}
+            {canEdit && <Link className="btn btn--sm" to={`/project/${projectId}/logs`} state={toLog([g])} title="오늘 공사일보에 이 작업을 더하고 진도율 적기">일보에 적기</Link>}
             <span className="muted tabular">계획 {md(g.plannedStart)} ~ {md(g.plannedFinish)}{weighted && g.weight > 0 && ` · ${won(g.weight)}원`}</span>
           </li>
         ))}
       </ul>
       <div className="auto-prog__more">
         {rows.length > GAPS_SHOWN && <button type="button" className="btn btn--sm" onClick={() => setAll((v) => !v)}>{all ? '줄이기' : `${rows.length - GAPS_SHOWN}개 더 보기`}</button>}
-        {canEdit && <Link to={`/project/${projectId}/logs`} state={{ addProgress: shown.map(toLog) }}>보이는 {shown.length}개를 오늘 일보에 더하기 →</Link>}
+        {canEdit && <Link to={`/project/${projectId}/logs`} state={toLog(shown)}>보이는 {shown.length}개를 오늘 일보에 더하기 →</Link>}
       </div>
     </>
   );

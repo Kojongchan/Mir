@@ -22,6 +22,7 @@ import { parseSheetPages } from '../src/lib/sim45d/qtyTable.js';
 import { buildSplitData, GROUP_LABEL, HOW_LABEL, lineOf, splitActivities, splitQuantities, type QtySplitData, type SplitHow, type SplitResult } from '../src/lib/sim45d/qtySplit.js';
 import { parsePlaceTables } from '../src/lib/sim45d/placeTable.js';
 import { attachPlaces } from '../src/lib/sim45d/qtyPlace.js';
+import { expandSpans, objectSpans } from '../src/lib/sim45d/spans.js';
 import { compareWithModel } from '../src/lib/sim45d/qtyCompare.js';
 import { QTY_TOLERANCE, qtyVariance } from '../src/lib/sim45d/types.js';
 import { wbsScope } from '../src/lib/sim45d/wbsScope.js';
@@ -151,12 +152,12 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
   const schedule = async (row: SetupRow): Promise<P6Schedule> => {
     const src = confirmedSource(row.data);
     if (!src) throw new Error(`${NO_CONFIRMED} AI 연결로는 plan_schedule 로 안을 비교한 뒤 save_plan_settings(adopt) 로 채택.`);
-    if (src.kind === 'draft') return adoptedSchedule(row.data)!;
+    if (src.kind === 'draft') return expandSpans(adoptedSchedule(row.data)!, row.data.spans);
     const f = src.file;
-    const key = `${f.accItemId}|${JSON.stringify([row.data.p6Sheet ?? null, row.data.p6Scope ?? null])}`; // 엑셀 열 맞춤·범위가 바뀌면 다시 읽는다
+    const key = `${f.accItemId}|${JSON.stringify([row.data.p6Sheet ?? null, row.data.p6Scope ?? null, row.data.spans ?? null])}`; // 엑셀 열 맞춤·범위가 바뀌면 다시 읽는다
     const hit = schedules.get(key);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.s;
-    const s = (await readScheduleFile(await ctx.acc.fileBytes(f.accProjectId, f.accItemId), f.name, row.data.p6Sheet, row.data.p6Scope)).schedule;
+    const s = expandSpans((await readScheduleFile(await ctx.acc.fileBytes(f.accProjectId, f.accItemId), f.name, row.data.p6Sheet, row.data.p6Scope)).schedule, row.data.spans);
     schedules.set(key, { s, at: Date.now() });
     return s;
   };
@@ -179,7 +180,8 @@ export function registerMcpTools(server: McpServer, ctx: McpCtx) {
    */
   const linkRun = (row: SetupRow, s: P6Schedule, wbsId: string, objects: any[]) => {
     const raw = confirmedSource(row.data)?.kind === 'draft' ? adoptedSchedule(row.data, { raw: true }) : null;
-    return linkWithCodes(objects.map(o => ({ id: o.ext || String(o.id), label: o.label || undefined, name: o.name, type: o.type || undefined, comment: o.comment || undefined,
+    const spans = objectSpans(objects);
+    return linkWithCodes(objects.map(o => ({ id: o.ext || String(o.id), span: Number(spans.get(String(o.id))?.id.slice(1)) || undefined, label: o.label || undefined, name: o.name, type: o.type || undefined, comment: o.comment || undefined,
       ifcClass: o.ifcClass || undefined, code: o.code || undefined })), wbsScope(s).under(wbsId), raw ? wbsScope(raw).under(wbsId) : undefined);
   };
   /** 대상 모델들의 객체(속성 요약) — 10분 보관. 준비 중·오류인 모델은 건너뛴다. */

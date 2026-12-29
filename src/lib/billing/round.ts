@@ -290,7 +290,7 @@ export function mergeLines(lines: readonly RoundLine[]): RoundLine[] {
 
 export interface RoundCheck { level: 'stop' | 'warn' | 'info'; text: string; tab: 'acts' | 'lines' | 'sum' | 'docs' }
 /** 마감 전에 볼 것. stop 이 있으면 마감할 수 없다. */
-export function roundChecks(r: RoundResult, x: { contract: number; today: string; logs: number; waiting: readonly string[]; modelFailed: readonly string[]; form: BillingForm; unmatched: { count: number; amount: number } }): RoundCheck[] {
+export function roundChecks(r: RoundResult, x: { contract: number; today: string; logs: number; waiting: readonly string[]; modelFailed: readonly string[]; form: BillingForm; unmatched: { count: number; amount: number }; qtyTodo?: readonly { name: string; count: number }[] }): RoundCheck[] {
   const out: RoundCheck[] = [], add = (level: RoundCheck['level'], tab: RoundCheck['tab'], text: string) => out.push({ level, tab, text });
   const eok = (v: number) => `${(Math.abs(v) / 1e8).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}억원`;
   if (!r.lines.length && !r.items.some((i) => i.section === 'direct')) add('stop', 'lines', '기성을 계산할 내역이 없습니다. 공정·공사비(4D/5D)에서 수량분개를 저장하거나, 집계에 공종을 직접 넣어 주세요.');
@@ -307,6 +307,7 @@ export function roundChecks(r: RoundResult, x: { contract: number; today: string
   const loose = r.lines.filter((l) => l.linked < 0.9999 && !l.edited && !l.gone), looseAmt = loose.reduce((s, l) => s + l.amt * (1 - l.linked), 0);
   if (loose.length) add('warn', 'lines', `공정 작업과 이어지지 않은 내역 ${loose.length}개(${eok(looseAmt)})는 자동으로 올라가지 않습니다. 수량을 직접 넣어 주세요.`);
   if (x.unmatched.count) add('warn', 'lines', `산출서에서 짝을 찾지 못한 내역 ${x.unmatched.count}개(${eok(x.unmatched.amount)})는 이 계산에 들어 있지 않습니다.`);
+  if (x.qtyTodo?.length) add('warn', 'lines', `산출서와 모델 수량이 다른데 아직 확인하지 않은 곳이 있습니다: ${x.qtyTodo.map((q) => `${q.name} ${q.count}곳`).join(' · ')}. 공정·공사비(4D/5D)의 「산출서와 비교」에서 확인해 주세요.`);
   if (x.waiting.length) add('info', 'acts', `확정 공정표가 없어 빠진 대상: ${x.waiting.join(' · ')}`);
   const edited = r.acts.filter((a) => a.edited).length + r.lines.filter((l) => l.edited).length;
   if (edited) add('info', 'acts', `손으로 고친 것이 ${edited}건 있습니다.`);

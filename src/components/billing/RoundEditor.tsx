@@ -54,7 +54,7 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
     : closed), [draft, live, closed, form, row.phase, row.no, row.kind, row.basis_date, edits]);
   const usedForm = useMemo(() => (draft || !result?.form ? form : { ...result.form, docs: form.docs }), [draft, result, form]);
   const usedContract = draft ? contract : result?.contract ?? contract, logs = draft ? live?.logs : result?.logs;
-  const checks = useMemo(() => (draft && live && result ? roundChecks(result, { contract, today: todayISO(), logs: live.logs.length, waiting: live.base.waiting, modelFailed: live.base.modelFailed, form, unmatched: live.base.unmatched }) : []), [draft, live, result, contract, form]);
+  const checks = useMemo(() => (draft && live && result ? roundChecks(result, { contract, today: todayISO(), logs: live.logs.length, waiting: live.base.waiting, modelFailed: live.base.modelFailed, form, unmatched: live.base.unmatched, qtyTodo: live.base.qtyTodo }) : []), [draft, live, result, contract, form]);
 
   // 저장: 잠깐 멈추면 자동으로. 화면을 떠나거나 마감·3D 로 갈 때는 바로.
   const pending = useRef<RoundEdits | null>(null), timer = useRef(0);

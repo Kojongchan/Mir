@@ -12,10 +12,11 @@ function compile(file, modules = {}) {
   return exports;
 }
 const P6 = { parseXerDate: s => { if (!s) return null; const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/.exec(s); return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0)).getTime() : null; } };
-const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': {} });
+const SPANS = compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') });
+const T = compile('src/lib/sim45d/today.ts', { './viewerLinks': {}, './spans': SPANS });
 const E = compile('src/lib/sim45d/earned.ts', { '../p6/schedule': P6 });
 const A = compile('src/lib/sim45d/modelActuals.ts', { './autolink.js': { autoLink: () => [] }, './modelDates.js': { ymd: s => (s ? s.slice(0, 10) : null) } });
-const S = compile('src/lib/sim45d/siteProgress.ts', { '../p6/schedule': P6, './earned': E, './today': T });
+const S = compile('src/lib/sim45d/siteProgress.ts', { '../p6/schedule': P6, './earned': E, './today': T, './spans': SPANS });
 const TODAY = '2026-12-29';
 
 // 가상의 공정표(실제 현장 이름 아님): 기초·기둥은 지난달에 계획, 코핑은 이번 달, 도장은 다음 달.
@@ -153,4 +154,14 @@ test('일보에 적을 작업: 그날 할 작업과, 계획일이 아니어도 �
   assert.deepEqual(open.filter(a => a.today).map(a => a.code), ['K']);
   assert.deepEqual(open.filter(a => !a.today).map(a => [a.code, a.late]), [['C', true], ['D', false]]);
   assert.deepEqual(T.activitiesOn(schedule, '2026-12-27', setup, actual).map(a => a.code), ['K']);
+});
+
+test('경간으로 나눈 작업: 확인할 작업에는 한 줄로 묶여 나온다', () => {
+  const plan = { source: 'x', items: [{ id: 'S1', length: 30 }, { id: 'S2', length: 30 }, { id: 'S3', length: 40 }], acts: { C: ['S1', 'S2', 'S3'] } };
+  const s = SPANS.expandSpans({ ...schedule, relations: [], activities: schedule.activities.map(a => ({ ...a, taskId: a.code, udfs: {} })) }, plan), codes = new Set(s.activities.map(a => a.code));
+  const rows = [{ log_date: '2026-11-24', progress: [row('C#S1', undefined, 'done')] }];
+  const spent = A.applyActuals(s, T.dailyToActuals(T.dailyActuals(rows, 's'), codes)).schedule;
+  const r = S.siteProgress([target(spent, new Map([['F', 400], ['C#S1', 30], ['C#S2', 30], ['C#S3', 40], ['K', 300], ['D', 200]]))], TODAY);
+  const gap = r.missing.filter(g => g.span);
+  assert.equal(gap.length, 1); assert.equal(gap[0].span.of, 'C'); assert.match(gap[0].name, /기둥 S2~S3/); assert.equal(gap[0].weight, 70);
 });

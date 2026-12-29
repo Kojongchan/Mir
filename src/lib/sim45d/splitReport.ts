@@ -14,7 +14,7 @@ export function workRows(split: Pick<SplitResult, 'byCode'>, s: Pick<P6Schedule,
   for (const a of s.activities) {
     const v = split.byCode.get(a.code), w = p6?.get(a.code);
     if (v == null && w == null) continue;
-    const name = kindOf(a.name), r = rows.get(name) ?? rows.set(name, { name, count: 0, split: 0, p6: p6 ? 0 : null, min: Infinity, max: 0 }).get(name)!;
+    const name = kindOf(a.span ? a.name.slice(0, -a.span.id.length) : a.name), r = rows.get(name) ?? rows.set(name, { name, count: 0, split: 0, p6: p6 ? 0 : null, min: Infinity, max: 0 }).get(name)!;
     r.count++; r.split += v ?? 0; r.min = Math.min(r.min, v ?? 0); r.max = Math.max(r.max, v ?? 0);
     if (r.p6 != null) r.p6 += w ?? 0;
   }

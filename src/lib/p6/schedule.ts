@@ -55,6 +55,8 @@ export interface P6Activity {
   udfs: Record<string, string | number>;
   /** 진도율 기록(날짜순). 있으면 실적 진척은 기간 비례가 아니라 이 값으로 본다(sim45d/earned.ts). */
   marks?: readonly ProgressMark[];
+  /** 경간 작업(sim45d/spans.ts 가 펼친 것): 경간·길이(m)·원작업 코드. P6 파일에는 없다. */
+  span?: { id: string; length: number; of: string };
 }
 
 export interface P6Relation {

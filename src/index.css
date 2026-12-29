@@ -9616,6 +9616,47 @@ textarea.input {
 .sim-facts dt { font-size: 12px; color: var(--color-text-secondary); }
 .sim-facts dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sim-facts dd small { font-size: 12px; font-weight: 400; color: var(--color-text-secondary); }
+.sim-check-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 6px 10px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); }
+.sim-check-line.is-todo { border-color: color-mix(in srgb, var(--color-warning) 45%, transparent); background: color-mix(in srgb, var(--color-warning) 8%, transparent); }
+.sim-dock__count.is-todo { background: color-mix(in srgb, var(--color-warning) 22%, transparent); color: var(--color-text-primary); }
+/* 산출서와 비교: 왼쪽 목록 · 오른쪽 판정 */
+.qchk { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.qchk__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 4px 10px 8px; }
+.qchk__sum { flex: 1 1 260px; }
+.qchk__left { color: var(--color-error); }
+.qchk__tol { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.qchk__body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 460px); border-top: 1px solid var(--color-border-subtle); }
+.qchk__list { overflow: auto; }
+.qchk__list tbody tr { cursor: pointer; }
+.qchk__list tbody tr:hover { background: var(--color-bg-subtle); }
+.qchk__list tr.is-selected { background: color-mix(in srgb, var(--color-brand-solid) 10%, transparent); }
+.qchk__place { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.qchk__none { padding: 16px 12px; }
+.qchk__state { font-size: 12px; }
+.qchk__state.is-open, .qchk__state.is-stale { color: var(--color-error); font-weight: 600; }
+.qchk__state.is-hold { color: var(--color-warning); font-weight: 600; }
+.qchk__state.is-same, .qchk__state.is-nomodel { color: var(--color-text-secondary); }
+.qchk__side { overflow: auto; padding: 10px 12px; border-left: 1px solid var(--color-border-subtle); display: flex; flex-direction: column; gap: 8px; }
+.qchk__side h5, .qchk__side p { margin: 0; }
+.qchk__side h5 { font-size: 14px; }
+.qchk__side > * { flex-shrink: 0; }
+.qchk__side textarea { width: 100%; min-height: 34px; }
+.qchk__pair { display: flex; gap: 20px; margin: 0; }
+.qchk__pair dt { font-size: 12px; color: var(--color-text-secondary); }
+.qchk__pair dd { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.qchk__pair small { font-size: 12px; font-weight: 400; }
+.qchk__parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-size: 12px; }
+.qchk__parts h6 { margin: 0 0 2px; font-size: 12px; font-weight: 400; color: var(--color-text-secondary); }
+.qchk__parts ul { margin: 0; padding: 0; list-style: none; }
+.qchk__parts li { display: flex; justify-content: space-between; gap: 8px; }
+.qchk__parts li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qchk__parts li b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.qchk__verdicts { display: flex; flex-wrap: wrap; gap: 6px; }
+.qchk + .sim-qty__note, .qchk .sim-qty__note { margin: 0; padding: 4px 10px; }
+.qchk__verdicts .btn { border: 1px solid var(--color-border-default, var(--border)); }
+.qchk__verdicts .btn { flex: 1 1 96px; height: auto; min-height: 34px; flex-direction: column; gap: 0; padding: 5px 8px; white-space: normal; }
+.qchk__verdicts small { font-size: 11px; font-weight: 400; opacity: .85; }
+@media (max-width: 900px) { .qchk__body { grid-template-columns: 1fr; overflow: auto; } .qchk__list { overflow: visible; } .qchk__side { border-left: 0; border-top: 1px solid var(--color-border-subtle); } }
 .sim-review {
   margin: 6px 10px;
   padding: 6px 10px;
@@ -10819,6 +10860,12 @@ textarea.input {
 .daily-prog__pct input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
 .daily-prog .daily-prog__done { border: 1px solid var(--border); }
 .daily-prog .daily-prog__done.is-on { background: color-mix(in srgb, #16a34a 18%, transparent); color: #15803d; border-color: transparent; font-weight: 700; }
+.span-row__chips { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+.span-chip { min-width: 42px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.span-chip:hover:not(:disabled) { border-color: #7c3aed; }
+.span-chip.is-on { background: #15803d; border-color: #15803d; color: #fff; font-weight: 700; }
+.span-chip.is-work { border-color: #15803d; color: #15803d; }
+.span-chip.is-before { background: color-mix(in srgb, #16a34a 16%, transparent); border-color: transparent; color: var(--muted); cursor: default; }
 .daily-prog__blank { margin: 0; font-size: 12.5px; }
 .daily-prog__badge { padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
 .daily-prog__badge.is-done { background: color-mix(in srgb, #16a34a 16%, transparent); color: #15803d; }
@@ -10949,6 +10996,8 @@ textarea.input {
 .bill-bar input[type='search'] { width: 200px; }
 .bill-bar .bill-note { flex: 1 1 260px; }
 .bill-where { display: block; font-size: 12px; font-weight: 400; color: var(--color-text-tertiary); }
+.bill-fold td button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.bill-infold td:first-child { padding-left: 28px; }
 .bill-tag { display: inline-block; margin-right: 4px; padding: 0 7px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--color-brand-primary) 12%, transparent); color: var(--color-brand-primary); }
 .bill-tag.is-warn { background: var(--badge-warning-bg); color: var(--badge-warning-fg); }
 .bill-tag.is-hand { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
