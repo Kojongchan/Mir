@@ -486,6 +486,26 @@ await check('기성 회차: 단계 탭·서류 미리보기·금액 일치', asy
   return `${(await page.locator('.bill-round__title h2').innerText()).trim()} 금회 ${won}원 · 서류 ${await doc.locator('section.pg').count()}쪽 묶음`;
 });
 
+// 작성 중인 회차가 있을 때만: 이번 회차 부재를 찾아 색을 칠하는 데까지 보고 「취소」로 돌아온다(저장하지 않는다).
+await check('기성 현황도: 회차 부재를 3D 에 색으로', async () => {
+  const start = page.getByRole('button', { name: /^(3D 현황도 만들기|다시 찾기)$/ });
+  if (!(await start.count())) return { skip: '작성 중인 회차 없음' };
+  await start.click();
+  await page.waitForURL(/\/model/, { timeout: 30000 });
+  const legend = page.locator('[aria-label="부재 묶음 색"]');
+  await legend.waitFor({ timeout: 180000 });
+  const save = page.locator('.bim-pick .btn--primary');
+  for (let i = 0; i < 60 && (await save.isDisabled()); i++) await sleep(1000);
+  expect(!(await save.isDisabled()), '부재를 찾은 뒤에도 저장 버튼이 켜지지 않음');
+  await sleep(6000); // 색이 칠해진 화면을 점검 사진으로
+  const text = (await legend.innerText()).replace(/\s+/g, ' ').trim(), count = (await page.locator('.bim-pick__count').innerText()).replace(/\s+/g, ' ');
+  expect(/이번 회차/.test(text) && /아직/.test(text), text);
+  await page.screenshot({ path: path.join(OUT, 'billing-3d.png') });
+  await page.locator('.bim-pick').getByRole('button', { name: '취소' }).click();
+  await page.waitForURL(/\/billing/, { timeout: 30000 });
+  return `${text} · ${count}`;
+});
+
 await check('페이지 오류 없음', async () => {
   expect(pageErrors.length === 0, `페이지 오류 ${pageErrors.length}건: ${pageErrors.slice(0, 2).join(' / ')}`);
   return '없음';
