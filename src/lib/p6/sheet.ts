@@ -76,7 +76,7 @@ const ymd = (y: number, m: number, d: number): string | null => {
 export function sheetDate(v: Cell, edge: 'start' | 'finish' = 'start', date1904 = false): { date: string; actual: boolean } | null {
   if (typeof v === 'number') {
     if (Number.isInteger(v) && v > 19900000 && v < 21010000) { const d = ymd(Math.floor(v / 10000), Math.floor(v / 100) % 100, v % 100); return d ? { date: d, actual: false } : null; }
-    if (!(v >= 30000 && v < 75000)) return null; // 1982~2105년
+    if (!(v + (date1904 ? 1462 : 0) >= 36526 && v < 73050)) return null; // 2000~2099년 — 금액·수량을 날짜로 읽지 않게 좁힌다
     return { date: new Date(Date.UTC(1899, 11, 30) + Math.floor(v + 1e-6 + (date1904 ? 1462 : 0)) * DAY).toISOString().slice(0, 10), actual: false };
   }
   let s = text(v);
@@ -126,7 +126,7 @@ export function guessRole(label: string): Guess {
   if (/^(outlinelevel|개요수준|수준|level|레벨|wbslevel|단계)$/.test(t)) return 'level';
   if (/^(wbs|wbsid|wbscode|wbs코드|wbs번호)$/.test(t)) return 'wbs';
   if (/^(predecessors?|predecessordetails|predlist|선행|선행작업|선행공정|선행액티비티)$/.test(t)) return 'pred';
-  if (/후행|successor|잔여|remaining|여유|float|자원|resource|비고|remark|보할|여부|계획.*(률|율|%)|예정.*(률|율|%)/.test(t)) return null;
+  if (/후행|successor|잔여|remaining|여유|float|자원|resource|비고|remark|보할|여부|누계|금액|수량|단가|계획.*(률|율|%)|예정.*(률|율|%)/.test(t)) return null;
   if (/(진도|진척|공정|완료|달성|실적|시공)(률|율|%)|완료%|%완료|%?complete%?|completepct|percent|실적%|진도%/.test(t)) return 'pct';
   if (/당초|기준선|baseline|bl(start|finish)/.test(t)) return null;
   const actual = /실적|실제|실시|actual|^act(start|end)/.test(t);

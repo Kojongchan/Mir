@@ -42,7 +42,7 @@ test('날짜 칸: 엑셀 값·한국식·영문식·달만 적힌 칸', () => {
   assert.equal(d('2026.2', 'start'), '2026-02-01');
   assert.equal(d('2026년 2월', 'finish'), '2026-02-28');
   assert.equal(S.sheetDate(serial('2026-01-05') - 1462, 'start', true).date, '2026-01-05');
-  for (const v of ['', null, 12, '착수 후', '2026-13-01', '2026-02-30', 5000.5]) assert.equal(d(v), null, String(v));
+  for (const v of ['', null, 12, 30816, '착수 후', '2026-13-01', '2026-02-30', 5000.5]) assert.equal(d(v), null, String(v));
   assert.equal(S.sheetDays('5 일'), 5); assert.equal(S.sheetDays('3주'), 21); assert.equal(S.sheetDays('10 days?'), 10); assert.equal(S.sheetDays('미정'), null);
 });
 
@@ -50,7 +50,7 @@ test('열의 뜻: 계획·실적을 가르고, 쓰면 안 되는 열은 비워 �
   const g = S.guessRole;
   assert.equal(g('계획 시작'), 'start'); assert.equal(g('실적 완료'), 'actualFinish'); assert.equal(g('act_start_date'), 'actualStart'); assert.equal(g('착공일'), 'start');
   assert.equal(g('공기(일)'), 'duration'); assert.equal(g('실적 공정률(%)'), 'pct'); assert.equal(g('선행 작업'), 'pred');
-  for (const x of ['계획 공정률', '잔여기간', '총여유', '당초 시작', '비고', '자원 이름', '완료여부', '2026년', '1']) assert.equal(g(x), null, x);
+  for (const x of ['계획 공정률', '잔여기간', '총여유', '당초 시작', '비고', '자원 이름', '완료여부', '착공후 누계', '준공 금액', '2026년', '1']) assert.equal(g(x), null, x);
 });
 
 test('P6 엑셀 내보내기: TASK·TASKPRED 시트, 둘째 줄 제목은 건너뛰고 관계·실적을 읽는다', async () => {

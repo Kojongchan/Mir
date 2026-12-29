@@ -344,14 +344,15 @@ await check('저장 묶음: 이름으로 다시 고르기', async () => {
   if (!(await rows.count())) return { skip: '저장한 묶음이 없음' };
   const out = [];
   for (let i = 0; i < Math.min(2, await rows.count()); i++) {
-    await rows.nth(i).click();
-    await page.waitForFunction((k) => { const l = [...document.querySelectorAll('.obj-sets__pick')]; return l.every(x => !x.disabled) && !/찾는 중/.test(l[k].textContent); }, i, { timeout: 90000 });
+    // 찾는 데 걸린 시간만 잰다(화면 확대는 점검 서버의 소프트웨어 그래픽이 느려 따로).
+    const ms = await rows.nth(i).evaluate((b) => new Promise((done, fail) => { const t = performance.now(); b.click(); const stop = setTimeout(() => fail(new Error('90초 안에 못 찾음')), 90000);
+      const tick = () => { if (!b.disabled && !/찾는 중/.test(b.textContent)) { clearTimeout(stop); done(Math.round(performance.now() - t)); } else setTimeout(tick, 20); }; setTimeout(tick, 20); }));
     const text = (await rows.nth(i).innerText()).replace(/\s*\n\s*/g, ' · '), n = Number((/([\d,]+)개/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
     expect(n > 0, `부재를 찾지 못함: ${text} / ${await page.locator('.obj-sets__note').innerText().catch(() => '')}`);
     expect(!/저장할 때|못 찾음/.test(text), `저장할 때와 다름: ${text}`);
     const bar = await toolbar('선택과 보이기').innerText();
     expect(bar.replace(/,/g, '').includes(`선택 ${n}개`), `선택 줄이 묶음 수(${n})와 다름: ${bar.slice(0, 40)}`);
-    out.push(text.slice(0, 60));
+    out.push(`${text.slice(0, 60)} (${ms}ms)`);
   }
   await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
   await page.locator('.obj-sets__new input').waitFor({ timeout: 5000 });

@@ -677,7 +677,7 @@ body {
 }
 
 .auth-card input {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 9px 10px;
@@ -1026,7 +1026,7 @@ button:disabled {
 
 .admin-form-row input,
 .admin-form-row select {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -1137,7 +1137,7 @@ button:disabled {
 }
 
 .admin-table select {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 4px 8px;
@@ -1431,7 +1431,7 @@ button.danger:hover:not(:disabled) {
   width: 100%;
   padding: 4px 6px;
   border-radius: 6px;
-  background: var(--bg);
+  background: var(--color-bg-surface);
   color: var(--text);
   border: 1px solid var(--border);
 }
@@ -2457,7 +2457,7 @@ button.danger:hover:not(:disabled) {
   gap: 8px;
 }
 .cde-status-cell select {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 3px 6px;
@@ -4416,7 +4416,7 @@ button.danger:hover:not(:disabled) {
   min-width: 200px;
 }
 .dash-edit-row input {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 9px;
@@ -4656,7 +4656,7 @@ button.danger:hover:not(:disabled) {
 .member-org-input {
   width: 100%;
   min-width: 110px;
-  background: var(--panel);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 5px 8px;
@@ -4676,7 +4676,7 @@ button.danger:hover:not(:disabled) {
 }
 .mention-input input {
   width: 100%;
-  background: var(--panel);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 9px;
@@ -4728,7 +4728,7 @@ button.danger:hover:not(:disabled) {
 }
 .issue-comment-add input {
   flex: 1;
-  background: var(--panel);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 9px;
@@ -4741,7 +4741,7 @@ button.danger:hover:not(:disabled) {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .dash-edit-row select {
-  background: var(--panel-2);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 9px;
@@ -4784,7 +4784,7 @@ button.danger:hover:not(:disabled) {
   color: var(--muted);
 }
 .issue-assign-row select {
-  background: var(--panel);
+  background: var(--color-bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 6px 9px;
@@ -5102,7 +5102,7 @@ button.issue-block__h,
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg);
+  background: var(--color-bg-surface);
   color: var(--text);
   font-size: 13px;
 }
@@ -5509,7 +5509,7 @@ button.issue-block__h,
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--color-bg-surface);
   color: var(--text);
   resize: vertical;
   font-family: inherit;
@@ -5554,7 +5554,7 @@ button.issue-block__h,
   padding: 5px 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--color-bg-surface);
   color: var(--text);
   min-width: 0;
 }
@@ -5635,7 +5635,7 @@ button.issue-block__h,
   padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--color-bg-surface);
   color: var(--text);
 }
 .clash-results {
@@ -5925,7 +5925,7 @@ button.issue-block__h,
   padding: 2px 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--color-bg-surface);
   color: var(--text);
 }
 .measure-msg {
@@ -9833,7 +9833,7 @@ textarea.input {
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg);
+  background: var(--color-bg-surface);
   color: var(--text);
   font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
