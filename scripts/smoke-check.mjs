@@ -372,14 +372,13 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   } else await gotoRetry(P());
   await page.locator('nav.app-sidebar a', { hasText: '공정·공사비' }).click();
   await page.waitForURL(/\/4d5d/);
-  await page.locator('.sim-setup__steps, .sim-setup__records, .sim-setup__empty').first().waitFor({ timeout: 60000 });
+  await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
   let note = '4D/5D 화면 열림(대상 없음 — 화면 분리만 확인)';
-  const radio = page.locator('.sim-setup__records input[type=radio]').first();
-  // 대상 목록은 단계 바보다 늦게 온다(DB) — 잠깐 기다린다.
-  await radio.waitFor({ timeout: FOURD_PROJECT ? 30000 : 8000 }).catch(() => {});
-  if (await radio.count()) {
-    await radio.check();
-    await page.locator('.sim-setup__step', { hasText: '4D/5D' }).click();
+  // 「보기」로: 대상 목록은 화면보다 늦게 온다(DB) — 잠깐 기다린다. 준비가 끝난 대상은 처음부터 보기로 열린다.
+  await page.locator('.sim-setup__mode button', { hasText: '보기' }).click();
+  const targets = page.locator('select[aria-label="대상"]:not([disabled])');
+  await targets.waitFor({ timeout: FOURD_PROJECT ? 30000 : 8000 }).catch(() => {});
+  if (await targets.count()) {
     await page.locator('section[aria-label="공정·공사비 패널"]').waitFor({ timeout: 60000 });
     const slider = page.locator('input[aria-label="기준일"]');
     await page.waitForFunction(() => { const r = document.querySelector('input[aria-label="기준일"]'); return r && !r.disabled; }, null, { timeout: 300000 });

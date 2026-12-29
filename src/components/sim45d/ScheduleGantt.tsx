@@ -75,6 +75,17 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [time, ppd, range.start]);
 
+  // 3D(또는 부재 카드)에서 고른 작업이 표 밖에 있으면 그 줄로 간다. 이미 보이는 줄이 있으면 그대로.
+  const rowsRef = useRef(rows);
+  useEffect(() => { rowsRef.current = rows; }, [rows]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !selected.size) return;
+    const at = rowsRef.current.flatMap((r, i) => (r.type !== 'wbs' && selected.has(r.code) ? [i * ROW_H] : []));
+    if (!at.length || at.some(y => y >= el.scrollTop && y + ROW_H * 2 <= el.scrollTop + el.clientHeight)) return;
+    el.scrollTop = Math.max(0, at[0] - el.clientHeight / 3);
+  }, [selected]);
+
   const pickTime = (clientX: number, el: HTMLElement) => {
     const x = clientX - el.getBoundingClientRect().left;
     onTime(Math.min(range.end, Math.max(range.start, range.start + (x / ppd) * DAY)));

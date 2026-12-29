@@ -25,6 +25,10 @@ import { toast } from '../lib/dialogs';
 import { UiIcon } from '../components/icons/UiIcon';
 import { ModelTreePanel } from '../components/model/ModelTreePanel';
 import { PropertyPanel } from '../components/model/PropertyPanel';
+import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
+import { todayISO } from '../lib/dashboard';
+import { MemberCard } from '../components/model/MemberCard';
+import { useMemberCard } from '../components/model/useMemberCard';
 import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
@@ -280,8 +284,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const hiddenNodes = visibility.hidden;
   const [highlightIds, setHighlightIds] = useState<number[] | null>(null);
   const [statsOpen, setStatsOpen] = useState(false); // narrow screens: one summary line until tapped
-  // The performance line: on in the test pages, off in 통합모델(3D) unless turned on (보기 설정 > 성능 표시).
-  const [statsShown, setStatsShown] = useState(() => { try { const v = localStorage.getItem(STATS_KEY); return v === null ? !project : v === '1'; } catch { return !project; } });
+  // The performance line: on in the test pages, off in 통합모델(3D)·공정·공사비(4D/5D) unless turned on (보기 설정 > 성능 표시).
+  const statsDefault = !project && !sim;
+  const [statsShown, setStatsShown] = useState(() => { try { const v = localStorage.getItem(STATS_KEY); return v === null ? statsDefault : v === '1'; } catch { return statsDefault; } });
   const settingsRef = useRef<HTMLDetailsElement>(null);
   // The settings drop-down closes on a click elsewhere.
   useEffect(() => {
@@ -289,6 +294,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     window.addEventListener('pointerdown', close);
     return () => window.removeEventListener('pointerdown', close);
   }, []);
+  // 부재 카드(1단계 시험 — TBM 시험 메뉴를 켠 현장만): 오른쪽 창의 첫 탭. 「속성」은 옆 탭에 그대로.
+  const { enabled: menusOn } = useProjectMenus(projectId);
+  const cardOn = project && purpose === 'model' && isMenuOn(menusOn, 'tbm');
+  const [sideTab, setSideTab] = useState<'card' | 'props'>('card');
   // Phones and narrow tablets: panels start closed and one at a time (side by side they cover the view).
   // 간섭검토 starts with its own window only (the tree and properties stay one click away).
   const [treeOpen, setTreeOpen] = useState(() => !narrowScreen() && purpose !== 'clash');
@@ -339,7 +348,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const selected = useMemo(() => expand(selection), [selection, expand]);
   const highlighted = useMemo(() => expand(highlightIds ?? []), [highlightIds, expand]);
   // 4D(공정·공사비 메뉴): 기준일의 시공 상태 — 연결된 객체만 칠하고, 미시공은 숨기거나 회색으로. 색 구분보다 우선.
-  const { acts: simActs, links: simLinks, time: simTime, fourD: simFourD, hideFuture: simHideFuture, savedLinks: simSaved, setLinks: simSetLinks } = sim45;
+  const { acts: simActs, links: simLinks, time: simTime, fourD: simFourD, hideFuture: simHideFuture, savedLinks: simSaved, setLinks: simSetLinks, viewing } = sim45;
   // 작업 → 이 모델의 객체: 6단계 연결(다른 파일 — 요소 IfcGUID·UniqueId 로) + 모델 코드(A3)가 작업 코드와 같은 객체. 속성 색인에서 찾는다.
   const { lookupValues } = index;
   useEffect(() => {
@@ -466,6 +475,24 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     monthLabel: monthBounds.label,
   }), [qtyKey, loadQuantities, tree, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
   const [billingOpen, setBillingOpen] = useState(false);
+  // 4D/5D 를 열면 대상 구조물로 맞춘다(통합모델 전체가 아니라 — D44): 부재 카드에서 온 작업이면 그 작업의 부재로 하고 골라 둔다.
+  // 대상마다 한 번, 그 사이 사람이 화면을 움직였으면 두지 않는다.
+  const { target: simTarget, setTime: simSetTime } = sim45;
+  const framedFor = useRef<string | null>(null);
+  const viewTouched = useRef(false);
+  useEffect(() => { viewTouched.current = false; }, [simTarget?.key]);
+  useEffect(() => {
+    if (!sim || !simTarget || !simLinks.size || !viewing || framedFor.current === simTarget.key) return;
+    framedFor.current = simTarget.key;
+    const code = simTarget.focusCode, ids = code ? simLinks.get(code) : undefined;
+    if (code && ids?.length) {
+      // 아직 시작 전인 작업이면 그 부재가 숨어 있으므로 기준일을 작업 시작일로.
+      const a = simActsByCode.get(code);
+      if (a && phaseAt(a, simTime) === 'future') simSetTime(a.start);
+      selectActivity(code, false);
+      void zoomTo([...ids]);
+    } else if (!viewTouched.current) void zoomTo([...simLinks.values()].flat());
+  }, [sim, simTarget, simLinks, viewing, simActsByCode, simTime, simSetTime, selectActivity, zoomTo]);
 
   // Click (not drag) selects the object under the pointer — or, choosing where a walk starts, puts the person there;
   // double-click flies toward the clicked point.
@@ -824,6 +851,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, [project, tree, settled, bimShow, bimShowIds, findExternalKept, showClip, setTerrain]);
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
+  const today = todayISO();
+  const member = useMemberCard({ on: cardOn && propsOpen && sideTab === 'card', projectId, tree, selection, issues, today, lookupValues, findExternal: findExternalKept });
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map(x => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
     if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
@@ -1008,7 +1037,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   }, []);
   // 공정·공사비 8단계: 2단계 자료에서 고른 BIM 모델을 연다(여기서 다른 파일을 고르면 공정·연결과 어긋남 — 사용자 11-02).
   // 여러 개면 첫 모델, 도구줄에서 그 대상의 모델 중에서만 바꾼다. 단계 시트가 닫혀 3D 를 볼 때 연다.
-  const { targetModels, viewing } = sim45;
+  const { targetModels } = sim45;
   const [simModelId, setSimModelId] = useState<string | null>(null);
   const simModel = sim ? targetModels.find(m => m.accItemId === simModelId) ?? targetModels[0] ?? null : null;
   const openedUrn = useRef<string | null>(null);
@@ -1273,7 +1302,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {status && <span className="muted threed-test2__status" title={pinnedNote ? `${status} · ${pinnedNote}` : status}>{status}{pinnedNote && ` · ${pinnedNote}`}</span>}
         </div>
         <div className={`threed-test__viewport${placing ? ' threed-test2__placing' : ''}`}>
-          <canvas ref={canvasRef} className="threed-test__canvas" />
+          <canvas ref={canvasRef} className="threed-test__canvas" onPointerDownCapture={() => { viewTouched.current = true; }} onWheelCapture={() => { viewTouched.current = true; }} />
           {bimPick && (
             <BimPickBar pick={bimPick} getViewer={() => viewerRef.current} selection={selection}
               externalOf={index.externalOf} nameOf={(id) => tree?.name(id) ?? ''}
@@ -1346,14 +1375,23 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           {tree && propsOpen && (
             <aside className="threed-test__panel threed-test__panel--right" aria-label="속성">
               <div className="threed-test__panel-h">
-                <strong>속성</strong>
+                {cardOn ? (
+                  <span className="threed-test__tabs" role="group" aria-label="오른쪽 창">
+                    <button type="button" aria-pressed={sideTab === 'card'} onClick={() => setSideTab('card')}>부재 정보</button>
+                    <button type="button" aria-pressed={sideTab === 'props'} onClick={() => setSideTab('props')}>속성</button>
+                  </span>
+                ) : <strong>속성</strong>}
                 <div className="spacer" />
                 <button type="button" className="ic-only" onClick={() => setPropsOpen(false)} aria-label="속성 닫기">✕</button>
               </div>
-              <PropertyPanel tree={tree} selected={selection.length === 1 ? selection[0] : null} selection={selection}
+              {cardOn && sideTab === 'card' ? (
+                <MemberCard info={member} tree={tree} selection={selection} projectId={projectId} today={today}
+                  modelNote={[modelName, pinnedNote].filter(Boolean).join(' · ')}
+                  onIssue={id => setPopIssue(issues.find(x => x.id === id) ?? null)} />
+              ) : <PropertyPanel tree={tree} selected={selection.length === 1 ? selection[0] : null} selection={selection}
                 loadProps={index.loadProps} searchValues={searchValuesKept}
                 onSelect={(id, zoom, additive) => { setRevealDb(id); selectNode(id, zoom, !!additive); }} onSelectMany={selectMany}
-                onZoom={ids => void zoomTo(ids)} onHighlight={setHighlightIds} />
+                onZoom={ids => void zoomTo(ids)} onHighlight={setHighlightIds} />}
             </aside>
           )}
           {(() => {

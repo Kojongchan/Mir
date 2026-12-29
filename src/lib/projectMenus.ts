@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import type { IconName } from '../components/icons/Icon';
+import type { Device } from './device';
 
 /**
  * 현장별 메뉴(0042 enabled_menus). 시스템 관리자가 현장마다 보일 메뉴를 고른다 —
@@ -14,8 +15,6 @@ export interface ProjectMenu {
   /** /project/:id 아래 경로('' = 첫 화면). */
   path: string;
   label: string;
-  /** 모바일 하단 탭 라벨. */
-  short: string;
   icon: IconName;
   /** 멤버·역할 관리 권한이 있을 때만 보임. */
   manageOnly?: boolean;
@@ -24,24 +23,24 @@ export interface ProjectMenu {
 }
 
 export const PROJECT_MENUS: readonly ProjectMenu[] = [
-  { key: 'dashboard', path: '', label: '사업개요', short: '사업개요', icon: 'dashboard' },
-  { key: 'schedule', path: 'schedule', label: '공정현황', short: '공정', icon: 'schedule' },
-  { key: 'model', path: 'model', label: '통합모델 (3D)', short: '3D', icon: 'model-3d' },
+  { key: 'dashboard', path: '', label: '사업개요', icon: 'dashboard' },
+  { key: 'schedule', path: 'schedule', label: '공정현황', icon: 'schedule' },
+  { key: 'model', path: 'model', label: '통합모델 (3D)', icon: 'model-3d' },
   // 공정·공사비(4D/5D): 공정표·4D 와 물량·내역·공사비(5D)를 한 화면에서(D40). 키는 예전 「공정관리 (4D)」의 'viewer' 를 그대로 써서
   // 현장별 메뉴 설정이 이어진다. 예전 「물량 산출 (QTO)」(IFC 기반)은 이 화면의 「물량」 탭으로 옮겨 메뉴에서 뺐다(주소로는 열림).
-  { key: 'viewer', path: '4d5d', label: '공정·공사비 (4D/5D)', short: '4D/5D', icon: 'schedule-4d' },
-  { key: 'clash', path: 'clash', label: '간섭검토', short: '간섭', icon: 'clash' },
-  { key: 'drawings', path: 'drawings', label: '도면 (2D)', short: '도면', icon: 'drawing' },
-  { key: 'logs', path: 'logs', label: '공사일보', short: '일보', icon: 'daily-report' },
-  { key: 'issues', path: 'issues', label: '협업 · 이슈', short: '이슈', icon: 'issue' },
-  { key: 'billing', path: 'billing', label: '기성내역', short: '기성', icon: 'billing' },
-  { key: 'board', path: 'board', label: '게시판', short: '게시판', icon: 'board' },
-  { key: 'docs', path: 'docs', label: '자료 관리', short: '자료', icon: 'files' },
-  { key: 'members', path: 'members', label: '구성원·권한', short: '구성원', icon: 'members', manageOnly: true },
+  { key: 'viewer', path: '4d5d', label: '공정·공사비 (4D/5D)', icon: 'schedule-4d' },
+  { key: 'clash', path: 'clash', label: '간섭검토', icon: 'clash' },
+  { key: 'drawings', path: 'drawings', label: '도면 (2D)', icon: 'drawing' },
+  { key: 'logs', path: 'logs', label: '공사일보', icon: 'daily-report' },
+  { key: 'issues', path: 'issues', label: '협업 · 이슈', icon: 'issue' },
+  { key: 'billing', path: 'billing', label: '기성내역', icon: 'billing' },
+  { key: 'board', path: 'board', label: '게시판', icon: 'board' },
+  { key: 'docs', path: 'docs', label: '자료 관리', icon: 'files' },
+  { key: 'members', path: 'members', label: '구성원·권한', icon: 'members', manageOnly: true },
   // 신엔진 시험(D41): 같은 통합모델을 새 그리기 엔진(WebGPU·덩어리 단계)으로 — 기존 통합모델(3D)과 코드·상태·데이터가 따로.
-  { key: 'lab', path: 'lab', label: '3D 시험 (신엔진)', short: '3D 시험', icon: 'model-3d', optIn: true },
+  { key: 'lab', path: 'lab', label: '3D 시험 (신엔진)', icon: 'model-3d', optIn: true },
   // 안전·TBM 시험(D43): 오늘 작업·날씨로 TBM 을 만들고 외국인 근로자 언어로 번역·읽어주기(QR, 로그인 없음).
-  { key: 'tbm', path: 'tbm', label: '안전·TBM (시험)', short: 'TBM', icon: 'issue-safety', optIn: true },
+  { key: 'tbm', path: 'tbm', label: '안전·TBM (시험)', icon: 'issue-safety', optIn: true },
 ];
 
 const OPT_IN = new Set(PROJECT_MENUS.filter((m) => m.optIn).map((m) => m.key));
@@ -76,15 +75,24 @@ export function firstMenuPath(enabled: EnabledMenus, canManage: boolean): string
   return m ? m.path : null;
 }
 
-// 모바일 하단 탭: 지금까지의 5개(사업개요·공정·3D·일보·이슈)를 먼저, 꺼진 자리는 다음 순서로 채운다.
-const BOTTOM_ORDER = [
-  'dashboard', 'schedule', 'model', 'logs', 'issues',
-  'board', 'docs', 'viewer', 'clash', 'drawings', 'billing', 'members',
-];
+/** 휴대폰·태블릿에서 쓰는 화면(D45). 나머지는 PC 화면 — 서랍 아래쪽에 두고 막지는 않는다. */
+const FIELD_MENUS: Record<Exclude<Device, 'pc'>, readonly string[]> = {
+  phone: ['model', 'lab'],
+  tablet: ['model', 'viewer', 'lab'],
+};
 
-export function bottomTabs(enabled: EnabledMenus, canManage: boolean, max = 5): ProjectMenu[] {
-  const shown = new Map(visibleMenus(enabled, canManage).map((m) => [m.key, m]));
-  return BOTTOM_ORDER.flatMap((k) => (shown.has(k) ? [shown.get(k)!] : [])).slice(0, max);
+export function splitMenus(menus: readonly ProjectMenu[], device: Device): { main: ProjectMenu[]; rest: ProjectMenu[] } {
+  if (device === 'pc') return { main: [...menus], rest: [] };
+  const keys = FIELD_MENUS[device];
+  return {
+    main: keys.flatMap((k) => menus.filter((m) => m.key === k)),
+    rest: menus.filter((m) => !keys.includes(m.key)),
+  };
+}
+
+/** 현장을 골랐을 때 처음 여는 메뉴 경로(D45): 휴대폰·태블릿은 통합모델(3D) — 꺼져 있으면 null(사업개요 그대로). */
+export function landingPath(enabled: EnabledMenus, device: Device): string | null {
+  return device !== 'pc' && isMenuOn(enabled, 'model') ? 'model' : null;
 }
 
 /** 저장할 값으로 정리: 모르는 키 제거, 카탈로그 순서, 전부 켜면 null(나중에 생기는 메뉴도 보이게). */

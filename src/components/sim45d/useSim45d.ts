@@ -50,6 +50,9 @@ export interface Sim45d {
   /** 단계 시트가 닫혀 3D 를 보고 있는지(8단계 4D/5D). */
   viewing: boolean;
   setViewing: (on: boolean) => void;
+  /** 공정표까지 연 대상(3D 를 그 구조물로 한 번 맞춘다)과 부재 카드에서 온 작업. */
+  target: { key: string; focusCode: string | null } | null;
+  setTarget: (t: { key: string; focusCode: string | null } | null) => void;
   /** 모델의 현장 실적(A5)을 공정표에 넣었으면 그 요약. */
   actualsInfo: { filled: number; dated: number; linked: number } | null;
   setModelActuals: (m: ModelActuals | null) => void;
@@ -90,6 +93,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   const setTargetModels = useCallback((next: SetupFile[]) => setTargetModelsRaw(prev =>
     prev.length === next.length && prev.every((f, i) => f.accItemId === next[i].accItemId && f.urn === next[i].urn) ? prev : next), []);
   const [viewing, setViewing] = useState(false);
+  const [target, setTarget] = useState<{ key: string; focusCode: string | null } | null>(null);
   const [modelActuals, setModelActuals] = useState<ModelActuals | null>(null);
   const [dailyInfo, setDailyInfo] = useState<{ acts: number; done: number; latest: string | null } | null>(null);
   // 공사비·5D 내역은 수량분개(단계 시트가 계산해 넣음), 물량 대사는 모델 수량과 비교한 것.
@@ -127,6 +131,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
     setSelected(new Set());
     setModelActuals(null); // 이 공정표용 실적은 단계 시트가 다시 넣는다
     setDailyInfo(null);
+    setResolved(null); // 앞 공정표의 객체로 화면을 맞추지 않게 — 3D 가 다시 찾는다
     setTimeState(defaultTime(s));
   }, []);
 
@@ -209,6 +214,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   return {
     schedule, fileName, sourceEncoding, error, acts, actsByCode, range, time, setTime, playing, setPlaying, speed, setSpeed,
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
+    target, setTarget,
     actualsInfo, setModelActuals, dailyInfo, setDailyInfo,
     cost, boq, qty, split, setSplit, setQty, fourD, setFourD, hideFuture, setHideFuture, openXer, downloadXer, close,
   };

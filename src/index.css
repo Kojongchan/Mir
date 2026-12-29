@@ -2591,7 +2591,7 @@ button.danger:hover:not(:disabled) {
   display: flex;
 }
 /* 통합/4D/간섭 3D 뷰어 루트(AccModels) — portal-main(relative) 을 채우는 절대 레이어.
-   inline 스타일이던 것을 클래스로 승격(모바일에서 하단탭 위로 띄우기 위함). */
+   inline 스타일이던 것을 클래스로 승격(모바일 안전영역 위로 띄우기 위함). */
 .acc-viewer-root {
   position: absolute;
   inset: 0;
@@ -3417,6 +3417,165 @@ button.danger:hover:not(:disabled) {
   padding: 8px 10px;
   border-bottom: 1px solid var(--color-border, var(--border));
 }
+/* 오른쪽 창의 탭(부재 정보 | 속성) */
+.threed-test__tabs {
+  display: inline-flex;
+  gap: 2px;
+}
+.threed-test__tabs button {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+.threed-test__tabs button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--color-brand-solid) 14%, transparent);
+  color: var(--color-text-primary);
+}
+/* 부재 카드(방향 문서 1단계) */
+.member-card {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 14px;
+  line-height: 1.45;
+}
+.member-card--empty p {
+  margin: 4px 0;
+  color: var(--color-text-secondary);
+}
+.member-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.member-card__head strong {
+  font-size: 14px;
+}
+.member-card section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border, var(--border));
+}
+.member-card h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.member-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.member-card__none {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.member-card__wait {
+  display: grid;
+  gap: 6px;
+}
+.member-card__wait .skeleton {
+  height: 14px;
+}
+.member-card__act + .member-card__act {
+  margin-top: 12px;
+}
+.member-card__act-h {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.member-card__act-h a {
+  overflow-wrap: anywhere;
+}
+.member-card__state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-text-tertiary) 20%, transparent);
+}
+.member-card__state--active {
+  background: color-mix(in srgb, var(--color-brand-solid) 24%, transparent);
+}
+.member-card__state--late {
+  background: color-mix(in srgb, var(--color-brand-accent) 26%, transparent);
+}
+.member-card__state--done {
+  background: color-mix(in srgb, var(--color-success) 26%, transparent);
+}
+.member-card__bar {
+  height: 4px;
+  margin: 5px 0 6px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-text-tertiary) 22%, transparent);
+}
+.member-card__bar i {
+  display: block;
+  height: 100%;
+  background: var(--color-brand-solid);
+}
+.member-card__bar i.is-late {
+  background: var(--color-brand-accent);
+}
+.member-card__bar i.is-done {
+  background: var(--color-success);
+}
+.member-card__dates,
+.member-card__source {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 0;
+}
+.member-card__dates dt,
+.member-card__source dt {
+  color: var(--color-text-secondary);
+}
+.member-card__dates dd,
+.member-card__source dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.member-card__events li {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+.member-card__events time {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.member-card__kind {
+  min-width: 30px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.member-card__link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: var(--color-brand-solid);
+  overflow-wrap: anywhere;
+}
+.member-card .btn {
+  margin-top: 8px;
+}
 .model-tree {
   flex: 1;
   min-height: 0;
@@ -3806,9 +3965,6 @@ button.danger:hover:not(:disabled) {
 :root[data-theme='dark'] .nav-item.is-active {
   background: rgba(37, 99, 235, 0.18);
   /* 어두운 표면 위 brand 텍스트 대비 확보 — 한 단계 밝은 blue */
-  color: var(--color-brand-primary-hover);
-}
-:root[data-theme='dark'] .bottom-tab.is-active {
   color: var(--color-brand-primary-hover);
 }
 .nav-item__ico {
@@ -4295,7 +4451,7 @@ button.danger:hover:not(:disabled) {
   font-size: 13px;
 }
 
-/* 태블릿 이하: 사이드바 자동 collapse(64px, icon-only). 모바일 하단탭은 U4. */
+/* 태블릿 이하: 사이드바 자동 collapse(64px, icon-only). 휴대폰·태블릿은 서랍(D45). */
 @media (max-width: 1024px) {
   .portal-body {
     grid-template-columns: 64px 1fr;
@@ -6639,6 +6795,10 @@ textarea.input {
   border-radius: var(--radius-lg);
   padding: var(--space-6);
 }
+.bento-hero-skeleton {
+  grid-column: span 6;
+  grid-row: span 2;
+}
 .bento-small {
   grid-column: span 2;
 }
@@ -6674,6 +6834,7 @@ textarea.input {
   .bento-grid {
     grid-template-columns: 1fr;
   }
+  .bento-hero-skeleton,
   .bento-hero,
   .bento-medium,
   .bento-small,
@@ -6847,73 +7008,80 @@ textarea.input {
 }
 
 /* =====================================================================
-   U4 — 마감: 모바일 하단 탭바 + 모션 + reduced-motion (DESIGN_SYSTEM §2·§5)
+   U4 — 마감: 휴대폰·태블릿 화면 + 모션 + reduced-motion (DESIGN_SYSTEM §2·§5)
    ===================================================================== */
 
-/* 하단 탭바 — 기본 숨김, <640 에서만 노출 */
-.app-bottom-tabbar {
+/* 휴대폰·태블릿(D45): 옆 메뉴·하단 탭 대신 상단 ☰ 서랍 — 3D 가 화면을 다 쓴다. 기기 구분은 lib/device.ts */
+.portal[data-device='phone'] .portal-body,
+.portal[data-device='tablet'] .portal-body {
+  grid-template-columns: 1fr;
+}
+.portal[data-device='phone'] .app-topbar__brand,
+.portal[data-device='phone'] .project-switcher__code {
   display: none;
 }
-@media (max-width: 640px) {
-  /* 사이드바 숨기고 본문 풀폭 + 하단 탭 공간 확보 */
-  .portal-body {
-    grid-template-columns: 1fr;
-  }
-  .app-sidebar {
-    display: none;
-  }
-  .portal-main {
-    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-  }
-  .rail-toggle {
-    display: none;
-  }
-  .app-bottom-tabbar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: calc(64px + env(safe-area-inset-bottom, 0px));
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    display: flex;
-    justify-content: space-around;
-    align-items: stretch;
-    background: var(--color-bg-surface);
-    border-top: 1px solid var(--color-border-default);
-    z-index: var(--z-fixed);
-  }
-  /* 모바일에서 프로젝트 스위처 폭 축소(브랜드/토바 압축) */
-  .app-topbar__brand {
-    display: none;
-  }
-  .project-switcher {
-    max-width: 52vw;
-  }
-  .project-switcher__code {
-    display: none;
-  }
+.portal[data-device='phone'] .project-switcher {
+  max-width: 48vw;
 }
-.bottom-tab {
-  flex: 1;
+.portal[data-device='phone'] .portal-main,
+.portal[data-device='tablet'] .portal-main {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.field-menu__back {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 1000);
+  background: rgba(15, 23, 42, 0.45);
+  animation: fade-in var(--duration-fast) var(--ease-standard);
+}
+.field-menu {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
   gap: 2px;
-  padding: var(--space-2) 0;
-  color: var(--color-text-secondary);
-  text-decoration: none;
-  font-size: var(--text-micro);
+  width: min(320px, 86vw);
+  height: 100%;
+  padding: var(--space-3);
+  padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-lg);
 }
-.bottom-tab.is-active {
+.field-menu__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2) var(--space-2);
+}
+.field-menu__head button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.field-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  font-weight: var(--fw-medium);
+}
+.field-menu__item.is-active {
+  background: color-mix(in srgb, var(--color-brand-primary) 12%, transparent);
   color: var(--color-brand-primary);
   font-weight: var(--fw-semibold);
 }
-.bottom-tab__ico {
-  display: inline-flex;
+.field-menu__label {
+  margin: var(--space-3) 0 var(--space-1);
+  padding: var(--space-3) var(--space-3) 0;
+  border-top: 1px solid var(--color-border-default);
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
 }
-.bottom-tab__label {
-  line-height: 1;
+.field-menu__label .muted {
+  display: block;
+  font-weight: var(--fw-regular, 400);
 }
 
 /* ---- 모션 (transform/opacity 만 — reflow 금지) ---- */
@@ -6974,7 +7142,7 @@ textarea.input {
 
 /* =====================================================================
    M1 — 모바일 실사용 마감(<640): 뷰어 크롬·전체화면 모듈·모달 바텀시트·
-   표 스크롤·터치타깃·폼 확대방지. U4(하단탭)에 이은 후속. 전부 <640
+   표 스크롤·터치타깃·폼 확대방지. U4 에 이은 후속. 전부 <640
    미디어쿼리 안이라 데스크톱/태블릿 레이아웃엔 영향 없음.
    ===================================================================== */
 @media (max-width: 640px) {
@@ -7007,11 +7175,10 @@ textarea.input {
     -webkit-overflow-scrolling: touch;
   }
 
-  /* 전체화면 모듈(자료관리·물량·구성원)과 3D 뷰어 루트를 하단 탭바 위로 띄운다.
-     (absolute inset:0 자식은 portal-main 패딩을 무시하므로 bottom 을 직접 올린다.) */
+  /* 전체화면 모듈(자료관리·물량·구성원)과 3D 뷰어 루트: 홈 막대(안전 영역)만 비운다. */
   .mod-fill,
   .acc-viewer-root {
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    bottom: env(safe-area-inset-bottom, 0px);
   }
 
   /* 3D 뷰어 상단 툴바 — 좁은 폭에서 버튼이 잘리지 않게 가로 스크롤 */
@@ -7625,7 +7792,7 @@ textarea.input {
 
 /* =====================================================================
    R1 — 휴대폰·태블릿 반응형 마감 (2026-10-13, scripts/responsive-check.mjs 로 전 화면 점검).
-   폰(<=640): 3D 시험 화면을 하단 탭 위로, 2차 화면 도구를 한 줄 가로 스크롤, 마일스톤을 세로 목록,
+   폰(<=640): 3D 시험 화면 높이, 2차 화면 도구를 한 줄 가로 스크롤, 마일스톤을 세로 목록,
    입력칸 높이, 둘로 나뉜 화면(물량·도면·자료관리)을 위아래로. 터치 기기(태블릿 포함): 터치 타깃 최소 크기.
    표 머리글은 글자 단위로 줄바꿈하지 않음(폭이 모자라면 표가 가로 스크롤). 데스크톱(마우스) 레이아웃은 그대로.
    ===================================================================== */
@@ -7671,7 +7838,7 @@ textarea.input {
 }
 @media (max-width: 640px) {
   .threed-test {
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    bottom: env(safe-area-inset-bottom, 0px);
   }
   .threed-test--v2 .threed-test__bar {
     flex-wrap: wrap;
@@ -8790,6 +8957,36 @@ textarea.input {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+.sim-setup__mode {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+.sim-setup__mode button {
+  height: 26px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sim-setup__mode button[aria-pressed='true'] {
+  background: var(--color-brand-primary);
+  color: #fff;
+}
+.sim-setup__viewnote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 }
 .sim-setup__steps {
   display: flex;
@@ -10445,9 +10642,9 @@ textarea.input {
 @media (max-width: 900px) {
   .tbm-layout { grid-template-columns: minmax(0, 1fr); }
   .tbm-list { position: static; max-height: none; flex-direction: row; overflow-x: auto; }
-  .tbm-list__group { display: flex; gap: 6px; align-items: flex-start; }
+  .tbm-list__group { display: flex; gap: 6px; align-items: flex-start; flex: none; }
   .tbm-list__group h4 { writing-mode: horizontal-tb; white-space: nowrap; margin-top: 12px; }
-  .tbm-item { min-width: 200px; }
+  .tbm-item { flex: none; width: 220px; }
   .tbm-head__fields { grid-template-columns: 1fr 1fr; }
   .tbm-run__grid { grid-template-columns: minmax(0, 1fr); }
   .tbm-tab__badge { display: none; }

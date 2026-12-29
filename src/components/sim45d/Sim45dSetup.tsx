@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccFilePicker, type PickedAccFile } from '../AccFilePicker';
+import { useLocation } from 'react-router-dom';
 import { UiIcon } from '../icons/UiIcon';
 import { accFileBlobUrl } from '../../lib/aps';
 import { errMessage } from '../../lib/errors';
 import {
-  NEED_LABEL, STEPS, STRUCTURE_KIND_LABEL, acceptsFile, addFile, emptySetup, removeFile, setSkipped, slotDef, stepDef, stepStatus,
+  NEED_LABEL, STEPS, STRUCTURE_KIND_LABEL, acceptsFile, addFile, emptySetup, readyToView, removeFile, setSkipped, slotDef, stepDef, stepStatus,
   type SetupData, type SlotDef, type SlotKey, type StepKey, type StructureKind,
 } from '../../lib/sim45d/setup';
 import { createSetup, deleteSetup, listSetups, saveSetup, type SetupRecord, type SetupWhere } from '../../lib/sim45d/setupStore';
@@ -30,11 +31,13 @@ import { dailyActuals, dailyToActuals, mergeActuals } from '../../lib/sim45d/tod
 import { listDailyProgress } from '../../lib/sim45d/todayData';
 import { wbsScope } from '../../lib/sim45d/wbsScope';
 import { splitActivities, splitQuantities } from '../../lib/sim45d/qtySplit';
+import { useDevice } from '../../lib/device';
 
 /**
  * 「공정·공사비 (4D/5D)」 단계형 진행(D30): 위쪽 단계 바 + 3D 위에 펼치는 단계 시트.
  * 4D/5D 단계를 누르면 시트를 접고 3D(+하단 도크)를 본다 — 3D 는 내내 열려 있어 다시 불러오지 않는다.
  * 자료는 자료관리(ACC)에서 고르거나 그 자리에서 올린다(폴더 선택·새 폴더). 진행 상태는 대상별로 DB(0040)에.
+ * 「보기」(4D/5D)와 「준비」(단계 1~9)를 나눈다: 준비가 끝난 대상은 바로 보기로 열리고, 휴대폰·태블릿은 보기만(D45).
  */
 const UI_KEY = (projectId: string) => `mir.sim45d.setup-ui.${projectId}`;
 type UiState = { setupId: string | null; step: StepKey };
@@ -63,6 +66,15 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   const [where, setWhere] = useState<SetupWhere>('db');
   const [loaded, setLoaded] = useState(false);
   const [ui, setUi] = useState<UiState>(() => readUi(projectId) ?? { setupId: null, step: 'target' });
+  // 휴대폰·태블릿: 단계 시트 없이 보기만(D45).
+  const field = useDevice() !== 'pc';
+  const viewOnly = useRef(field);
+  useEffect(() => { viewOnly.current = field; if (field) setUi(u => (u.step === 'sim' ? u : { ...u, step: 'sim' })); }, [field]);
+  /** 통합모델(3D) 부재 카드에서 「이 작업 보기」로 들어왔으면 그 대상·작업. */
+  const linked = (useLocation().state as { simFocus?: { setup: string; code: string } } | null)?.simFocus ?? null;
+  const focus = useRef(linked);
+  /** 보기에서 「준비」로 돌아갈 단계. */
+  const lastPrep = useRef<StepKey>('target');
   const [status, setStatus] = useState('');
   const [picker, setPicker] = useState<{ slot: SlotKey; upload: boolean } | null>(null);
   const [newName, setNewName] = useState('');
@@ -81,8 +93,13 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
         setRecords(r.records);
         setWhere(r.where);
         setUi(u => {
-          const keep = r.records.some(x => x.id === u.setupId) ? u.setupId : r.records[0]?.id ?? null;
-          return { setupId: keep, step: keep ? u.step : 'target' };
+          const wanted = r.records.find(x => x.id === focus.current?.setup);
+          if (wanted) return { setupId: wanted.id, step: 'sim' };
+          const cur = r.records.find(x => x.id === u.setupId) ?? r.records.find(x => readyToView(x.data)) ?? r.records[0] ?? null;
+          if (!cur) return { setupId: null, step: 'target' };
+          // 준비 중이던 단계가 있으면 이어서, 아니면(처음·대상 고르기에서 나감) 준비가 끝난 대상은 보기로.
+          const resume = cur.id === u.setupId && u.step !== 'target' && !viewOnly.current;
+          return { setupId: cur.id, step: resume ? u.step : readyToView(cur.data) || viewOnly.current ? 'sim' : 'target' };
         });
       })
       .catch(e => alive && setStatus(errMessage(e)))
@@ -114,6 +131,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   const data = rec?.data ?? emptySetup();
   const name = rec?.name ?? '';
   const sheetOpen = ui.step !== 'sim';
+  useEffect(() => { if (ui.step !== 'sim') lastPrep.current = ui.step; }, [ui.step]);
   /** 확정 공정표를 연 대상(8단계 자동 열기가 한 번만). */
   const openedFor = useRef<string | null>(null);
   const go = (step: StepKey) => setUi(u => ({ ...u, step }));
@@ -237,6 +255,15 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
     }
   };
 
+  /** 공정표를 연 뒤 3D 를 대상에 맞추게 한다. 부재 카드에서 온 작업은 실적까지 넣은 뒤에(실적이 기준일을 옮긴다). */
+  const frameAround = async (actuals: () => Promise<void>) => {
+    const id = rec?.id;
+    const code = id && focus.current?.setup === id ? focus.current.code : null;
+    if (id && !code) sim.setTarget({ key: id, focusCode: null });
+    await actuals();
+    if (id && code && openedFor.current === id) { sim.setTarget({ key: `${id}|${code}`, focusCode: code }); focus.current = null; }
+  };
+
   // 확정 공정표 열기: P6 수정본을 올렸으면 그것, 아니면 채택한 개략 IPS 를 지금 입력으로 다시 만들어 연다(D34). `next`: 방금 저장한 상태.
   const openP6 = async (next?: SetupData) => {
     const d = next ?? data;
@@ -249,7 +276,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
         const xer = planXerBytes(r);
         await sim.openXer(new File([xer as BlobPart], planXerName(d.site?.code, d.plan.adopted.title)));
         setStatus(`열었습니다: 채택한 개략 IPS(${d.plan.adopted.title}) — 아래 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
-        await loadActuals(d, readSchedule(buildXer(r.draft)));
+        await frameAround(() => loadActuals(d, readSchedule(buildXer(r.draft))));
       } catch (e) {
         setStatus(`공정표 만들기 실패: ${errMessage(e)}`);
       }
@@ -265,7 +292,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
       await sim.openXer(new File([blob], f.name));
       // 시트를 접지 않는다 — 바로 아래에 검토 결과가 나온다(3D 는 '4D/5D' 단계에서).
       setStatus(`열었습니다: ${f.name} — 아래 검토 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
-      await loadActuals(d, readSchedule(parseXer(decodeXer(new Uint8Array(await blob.arrayBuffer())).text)));
+      await frameAround(async () => loadActuals(d, readSchedule(parseXer(decodeXer(new Uint8Array(await blob.arrayBuffer())).text))));
     } catch (e) {
       setStatus(`공정표 열기 실패: ${errMessage(e)}`);
     } finally {
@@ -474,10 +501,29 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   return (
     <>
       <nav className="sim-setup__bar" aria-label="공정·공사비 진행 단계">
-        <button type="button" className="sim-setup__target-chip" onClick={() => go('target')} title="대상 바꾸기">
-          {name || '대상 없음'} <UiIcon name="chevron-down" size={12} />
-        </button>
-        <ol className="sim-setup__steps">
+        {sheetOpen ? (
+          <button type="button" className="sim-setup__target-chip" onClick={() => go('target')} title="대상 바꾸기">
+            {name || '대상 없음'} <UiIcon name="chevron-down" size={12} />
+          </button>
+        ) : (
+          <select className="sim-setup__target-chip" aria-label="대상" value={ui.setupId ?? ''} disabled={!records.length}
+            onChange={e => setUi(u => ({ ...u, setupId: e.target.value }))}>
+            {!records.length && <option value="">{loaded ? '대상 없음' : '불러오는 중…'}</option>}
+            {records.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        )}
+        {!field && (
+          <span className="sim-setup__mode" role="group" aria-label="화면">
+            <button type="button" aria-pressed={!sheetOpen} onClick={() => go('sim')} title="3D 와 공정표·공사비 보기">보기</button>
+            <button type="button" aria-pressed={sheetOpen} onClick={() => go(lastPrep.current)} title="자료·공정표·BIM 연결을 단계별로 준비">준비</button>
+          </span>
+        )}
+        {!sheetOpen && loaded && (
+          <span className="muted sim-setup__viewnote" aria-live="polite">
+            {!rec ? '아직 준비된 대상이 없습니다.' : confirmedSource(data)?.label ?? '확정 공정표가 아직 없습니다 — 「준비」에서 만듭니다.'}
+          </span>
+        )}
+        {sheetOpen && <ol className="sim-setup__steps">
           {STEPS.map((s, i) => {
             const st = statuses.get(s.key)!;
             return (
@@ -491,7 +537,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
               </li>
             );
           })}
-        </ol>
+        </ol>}
       </nav>
 
       {sheetOpen && (

@@ -330,6 +330,12 @@ const isAdopted = (v: unknown): v is AdoptedPlan => {
 export const hasConfirmedSchedule = (data: SetupData): boolean =>
   filled(data, 'p6') || (!!data.site && !!data.plan?.start && !!data.plan.adopted);
 
+/** 바로 「보기」(4D/5D)로 열 수 있는 대상: 확정 공정표(채택안 또는 읽을 수 있는 XER)와 BIM 연결이 있다. */
+export const readyToView = (data: SetupData): boolean => {
+  const p6 = data.files.p6?.[0];
+  return hasConfirmedSchedule(data) && (!p6 || /\.xer$/i.test(p6.name)) && !!data.links?.some(l => l.links.length > 0);
+};
+
 /**
  * 단계 상태: 기능이 없는 단계는 'planned'(필요 자료만 알려줌). 대상은 이름이 있으면, 자료·P6 단계는 필수 자료를
  * 다 고르면 'done'. 4D/5D 는 언제든 열 수 있어 'todo' 로 둔다.

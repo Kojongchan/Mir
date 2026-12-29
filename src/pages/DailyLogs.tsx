@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
 import { errMessage } from '../lib/errors';
 import { useProjectRole } from '../auth/useProjectRole';
@@ -116,7 +116,11 @@ export function DailyLogs() {
   // 일보 등록·수정·삭제·첨부 = 실무자(editor) 이상. RLS(0023)와 일치.
   const { canEdit } = useProjectRole(projectId);
   const [logs, setLogs] = useState<DailyLog[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // 통합모델(3D) 부재 카드의 이력에서 누르고 들어오면 그날 일보를 펼친다.
+  const linkedLogId = (useLocation().state as { openLogId?: string } | null)?.openLogId ?? null;
+  const [openId, setOpenId] = useState<string | null>(linkedLogId);
+  const linkedRow = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { linkedRow.current?.scrollIntoView({ block: 'center' }); }, [linkedLogId, logs]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -467,7 +471,7 @@ export function DailyLogs() {
             <tbody>
               {logs.map((l) => (
                 <Fragment key={l.id}>
-                  <tr className={editingId === l.id ? 'is-active' : undefined}>
+                  <tr className={editingId === l.id ? 'is-active' : undefined} ref={l.id === linkedLogId ? linkedRow : undefined}>
                     <td className="nowrap">{formatDate(l.log_date)}</td>
                     <td className="right">{l.manpower}</td>
                     <td className="right">{l.equipment}</td>

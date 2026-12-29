@@ -74,7 +74,9 @@ export function Dashboard() {
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [monthly, setMonthly] = useState<MonthlyRecord[]>([]);
-  const [openIssues, setOpenIssues] = useState(0);
+  const [openIssues, setOpenIssues] = useState<number | null>(null);
+  // 처음 읽는 동안 0 %·0건으로 보이지 않게(실제 값으로 읽힌다).
+  const [loaded, setLoaded] = useState(false);
   const [edit, setEdit] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -86,7 +88,9 @@ export function Dashboard() {
   const [rec, setRec] = useState({ ym: todayISO().slice(0, 7), planned_pct: 0, actual_pct: 0, billing_amount: 0 });
 
   useEffect(() => {
-    refreshAll();
+    setLoaded(false);
+    setOpenIssues(null);
+    void refreshAll().finally(() => setLoaded(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
@@ -101,7 +105,7 @@ export function Dashboard() {
     setMilestones(m);
     setLogs(l);
     setMonthly(r);
-    countOpenIssues(projectId).then(setOpenIssues).catch(() => setOpenIssues(0));
+    countOpenIssues(projectId).then(setOpenIssues).catch(() => setOpenIssues(null));
     setDraft({
       start_date: i?.start_date ?? '',
       end_date: i?.end_date ?? '',
@@ -201,6 +205,14 @@ export function Dashboard() {
       {tbmOn && <TodaySite projectId={projectId} date={todayISO()} logs={logs} />}
 
       {/* ---- Bento 대시보드 (U2) ---- */}
+      {!loaded ? (
+        <section className="bento-grid" aria-busy="true" aria-label="사업개요 불러오는 중">
+          <div className="bento-hero-skeleton skeleton" />
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="bento-small skeleton" />)}
+          <div className="bento-chart skeleton" />
+          <div className="bento-chart skeleton" />
+        </section>
+      ) : (
       <section className="bento-grid">
         {/* HERO — 전체 진행률 */}
         <article className="bento-hero">
@@ -230,7 +242,7 @@ export function Dashboard() {
           onClick={() => navigate(`/project/${projectId}/issues`)}
         >
           <div className="kpi__label">미해결 이슈</div>
-          <div className="kpi__value tabular">{openIssues}<span className="unit">건</span></div>
+          <div className="kpi__value tabular">{openIssues ?? '—'}<span className="unit">건</span></div>
           <div className="kpi__meta">협업 · 이슈 관리 →</div>
         </button>
         {/* SMALL — 투입 인력 */}
@@ -335,6 +347,7 @@ export function Dashboard() {
           </article>
         )}
       </section>
+      )}
 
       {edit && (
         <section className="dash-edit card">

@@ -40,7 +40,7 @@ export interface ProjectRoleState {
 }
 
 /**
- * 한 화면에서 이 훅을 쓰는 곳이 여럿(메뉴·상단·하단 탭·본문)이라 같은 조회가 4~6번 나갔다(로딩 측정: 차례로 0.7~2.7초).
+ * 한 화면에서 이 훅을 쓰는 곳이 여럿(메뉴·상단·본문)이라 같은 조회가 4~6번 나갔다(로딩 측정: 차례로 0.7~2.7초).
  * 프로젝트·사용자별 조회 하나를 30초 동안 함께 쓴다.
  */
 const roleCache = new Map<string, { at: number; p: Promise<ProjectRole | null> }>();
