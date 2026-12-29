@@ -198,6 +198,23 @@ await check('간섭 창: 기본값·도움말', async () => {
   return `도움말 ${await tips.count()}개`;
 });
 
+await check('간섭 창: 저장 묶음을 대상 A·B 로', async () => {
+  const picks = page.locator('.mir-clash__set');
+  await page.waitForFunction(() => document.querySelector('.mir-clash__set'), null, { timeout: 20000 }).catch(() => {});
+  if (!(await picks.count())) return { skip: '저장 묶음이 꺼진 현장이거나 저장한 묶음이 없음' };
+  const names = await picks.first().locator('option').allInnerTexts();
+  if (names.length < 3) return { skip: '저장한 묶음이 둘보다 적음' };
+  for (const [side, i] of [[0, 1], [1, 2]]) {
+    await picks.nth(side).selectOption({ index: i });
+    const want = names[i].replace(/ \([\d,]+개\)$/, '');
+    await page.waitForFunction(([s, w]) => document.querySelectorAll('.mir-clash__side-h')[s]?.textContent.includes(w), [side, want], { timeout: 120000 });
+  }
+  const heads = (await page.locator('.mir-clash__side-h').allInnerTexts()).map(t => t.split('\n')[0].trim());
+  for (const side of [0, 1]) await picks.nth(side).selectOption({ index: 0 }); // 다음 점검은 고르지 않은 상태에서
+  expect(!/대상 A ·/.test(await page.locator('.mir-clash__side-h').first().innerText()), '고르기를 비웠는데 대상 A 가 남음');
+  return heads.join(' ↔ ');
+});
+
 await check('간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)', async () => {
   const sel = page.locator('select[aria-label="저장된 결과 불러오기"]');
   const values = await sel.evaluate((e) => [...e.options].map((o) => o.value).filter(Boolean));
@@ -317,6 +334,33 @@ await check('구조물 통째로: 숨기기·보이기·고르기', async () => 
   return `${name} ${n.toLocaleString()}개 — 숨기기 ${hide}ms · 보이기 ${show}ms · 고르기 ${pick}ms`;
 });
 
+// 저장 묶음(D50): 이름을 누르면 그 부재가 선택되고(저장할 때와 같은 수), 저장 칸은 열었다가 취소만 한다(쓰지 않음).
+await check('저장 묶음: 이름으로 다시 고르기', async () => {
+  const tab = page.locator('.model-tree__mode button', { hasText: '저장 묶음' });
+  if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
+  await tab.click();
+  const rows = page.locator('.obj-sets__pick');
+  await page.waitForFunction(() => document.querySelector('.obj-sets__pick, .obj-sets__empty'), null, { timeout: 20000 });
+  if (!(await rows.count())) return { skip: '저장한 묶음이 없음' };
+  const out = [];
+  for (let i = 0; i < Math.min(2, await rows.count()); i++) {
+    await rows.nth(i).click();
+    await page.waitForFunction((k) => { const l = [...document.querySelectorAll('.obj-sets__pick')]; return l.every(x => !x.disabled) && !/찾는 중/.test(l[k].textContent); }, i, { timeout: 90000 });
+    const text = (await rows.nth(i).innerText()).replace(/\s*\n\s*/g, ' · '), n = Number((/([\d,]+)개/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
+    expect(n > 0, `부재를 찾지 못함: ${text} / ${await page.locator('.obj-sets__note').innerText().catch(() => '')}`);
+    expect(!/저장할 때|못 찾음/.test(text), `저장할 때와 다름: ${text}`);
+    const bar = await toolbar('선택과 보이기').innerText();
+    expect(bar.replace(/,/g, '').includes(`선택 ${n}개`), `선택 줄이 묶음 수(${n})와 다름: ${bar.slice(0, 40)}`);
+    out.push(text.slice(0, 60));
+  }
+  await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
+  await page.locator('.obj-sets__new input').waitFor({ timeout: 5000 });
+  await page.locator('.obj-sets__new button', { hasText: '취소' }).click();
+  await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
+  await page.locator('.model-tree__mode button', { hasText: '구조물 순' }).click();
+  return out.join(' / ');
+});
+
 await check('측정: 종류·스냅·방향, 끝내기', async () => {
   await barButton('측정').click();
   const bar = toolbar('측정');
@@ -385,6 +429,36 @@ if (WRITES) {
     await row.locator(`button[aria-label="${name} 삭제"]`).click();
     await row.waitFor({ state: 'detached', timeout: 15000 });
     return `「${name}」 추가·삭제`;
+  });
+
+  await check('쓰기: 저장 묶음 만들기 → 다시 고르기 → 지우기', async () => {
+    const tab = page.locator('.model-tree__mode button', { hasText: '저장 묶음' });
+    await gotoRetry(`${P()}/model`);
+    await page.locator('.threed-test__panel--left').waitFor({ timeout: 240000 });
+    if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
+    const names = page.locator('.obj-sets__pick'), NAME = '자동 점검 묶음', mine = page.locator('.obj-sets li', { hasText: NAME });
+    const idle = () => page.waitForFunction(() => !document.querySelector('.obj-sets li.is-busy') && ![...document.querySelectorAll('.obj-sets__pick, .obj-sets__new button[type=submit]')].some(x => /중…/.test(x.textContent)), null, { timeout: 90000 });
+    const drop = async () => { await mine.first().getByRole('button', { name: /고치기/ }).click(); await page.locator('.obj-sets__new button', { hasText: '지우기' }).click(); await page.locator('[role=dialog],[role=alertdialog]').getByRole('button', { name: '지우기', exact: true }).click(); await mine.first().waitFor({ state: 'detached', timeout: 20000 }); };
+    const selected = async () => Number((/선택 ([\d,]+)개/.exec(await toolbar('선택과 보이기').innerText())?.[1] ?? '0').replace(/,/g, ''));
+    const first = page.locator('.model-tree__row .model-tree__name').first();
+    await first.waitFor({ timeout: 120000 });
+    await tab.click(); await page.waitForFunction(() => document.querySelector('.obj-sets__pick, .obj-sets__empty'), null, { timeout: 20000 });
+    if (await mine.count()) await drop(); // 지난 점검이 남긴 것
+    await page.locator('.model-tree__mode button', { hasText: '구조물 순' }).click();
+    await first.click();
+    await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
+    const n = await selected();
+    await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
+    await page.locator('.obj-sets__new input').fill(NAME);
+    await page.locator('.obj-sets__new button[type=submit]').click();
+    await mine.first().waitFor({ timeout: 60000 }); await idle();
+    await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
+    await names.filter({ hasText: NAME }).click(); await idle();
+    await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
+    const again = await selected(), text = (await mine.first().innerText()).replace(/\s*\n\s*/g, ' · ');
+    await drop();
+    expect(n > 0 && again === n, `저장할 때 ${n}개, 다시 고르니 ${again}개 (${text})`);
+    return `${n.toLocaleString()}개 저장 → 같은 수로 다시 고름 → 지움 (${text})`;
   });
 
   await check('쓰기: 이슈 상태 → 간섭 상태 연동(되돌림)', async () => {

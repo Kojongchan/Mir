@@ -34,6 +34,9 @@ import { currentDevice } from '../lib/device';
 import { MemberCard } from '../components/model/MemberCard';
 import { useMemberCard } from '../components/model/useMemberCard';
 import { useStructureTree } from '../components/model/useStructureTree';
+import { ObjectSetsPanel } from '../components/model/ObjectSetsPanel';
+import { useObjectSets } from '../components/model/useObjectSets';
+import { partsOfSelection, resolveParts, type ObjectSet } from '../lib/objectSets';
 import { useModelIndex, type MetaInfo } from '../viewer/useModelIndex';
 import { TilesViewer, type ViewerStats, type WalkInfo } from '../viewer2/TilesViewer';
 import { PROFILES, QUALITIES, type DeviceTier, type Quality } from '../viewer2/deviceProfile';
@@ -307,7 +310,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [sideTab, setSideTab] = useState<'card' | 'props'>('card');
   // 구조물 순 트리(같은 시험): 파일 이름 대신 구조물 › 부위 › 구간 › 부재. 고른 방식은 이 브라우저에 남는다.
   const structOn = (project || sim) && purpose !== 'clash' && isMenuOn(menusOn, 'tbm');
-  const [treeMode, setTreeMode] = useState<'structure' | 'file'>(() => { try { return localStorage.getItem(TREE_KEY) === 'file' ? 'file' : 'structure'; } catch { return 'structure'; } });
+  // 저장 묶음(4단계 시험, D50): 왼쪽 창의 셋째 순서이자 간섭검토의 대상 고르기.
+  const setsOn = (project || sim) && isMenuOn(menusOn, 'tbm');
+  const objectSets = useObjectSets(projectId, setsOn);
+  const [naming, setNaming] = useState(false);
+  const [treeMode, setTreeMode] = useState<'structure' | 'file' | 'sets'>(() => { try { return localStorage.getItem(TREE_KEY) === 'file' ? 'file' : 'structure'; } catch { return 'structure'; } });
   // Phones and narrow tablets: panels start closed and one at a time (side by side they cover the view).
   // 간섭검토 starts with its own window only (the tree and properties stay one click away).
   // 태블릿(D45)도 3D 가 화면을 쓰게: 트리는 닫고, 4D/5D 에서는 오른쪽 창도 닫고 시작.
@@ -799,6 +806,17 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   /** 트리에서 고른 묶음(그 선택이 그대로일 때만). */
   const [pickedGroups, setPickedGroups] = useState<{ of: readonly number[]; ids: readonly number[] } | null>(null);
   const groups = structure && pickedGroups?.of === selection ? pickedGroups.ids : null;
+  /** 「속성」 검색의 「모두 선택」으로 고른 것(그 선택이 그대로일 때만). */
+  const [pickedFind, setPickedFind] = useState<{ of: readonly number[]; find: { q: string; value: boolean } } | null>(null);
+  const { ready: structureReady } = struct;
+  const resolveSet = useCallback(async (s: ObjectSet) => {
+    if (!tree) throw new Error('모델이 아직 열리지 않았습니다.');
+    return resolveParts(s.parts, { tree, structure: structureReady, search: (q) => searchValuesKept(q, () => {}), findExternal: findExternalKept });
+  }, [tree, structureReady, searchValuesKept, findExternalKept]);
+  const setParts = async () => {
+    const places = struct.structure && pickedGroups?.of === selection ? pickedGroups.ids.map(g => struct.structure!.path(g).map(x => struct.structure!.name(x))) : [];
+    return tree ? partsOfSelection(selection, { places, find: pickedFind?.of === selection ? pickedFind.find : null }, tree, index.externalOf) : [];
+  };
   const wantedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const it of issues) { if (it.global_id) ids.add(it.global_id); if (it.global_id_b) ids.add(it.global_id_b); }
@@ -1187,8 +1205,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     setSelection(prev => choose(prev, id, additive));
     if (zoom) void zoomTo([id]);
   }, [zoomTo]);
-  const selectMany = useCallback((ids: number[], additive: boolean) => {
+  const selectMany = useCallback((ids: number[], additive: boolean, find?: { q: string; value: boolean }) => {
     setSelection(prev => (additive ? [...new Set([...prev, ...ids])] : ids));
+    setPickedFind(find && !additive ? { of: ids, find } : null);
   }, []);
 
   /** 층 하나만 보이기(나머지 숨김 — 되돌리기·모두 보이기로 복원). */
@@ -1434,13 +1453,18 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 )}
                 <button type="button" className="ic-only" onClick={() => setTreeOpen(false)} aria-label="모델 트리 닫기">✕</button>
               </div>
-              {structOn && (
+              {(structOn || setsOn) && (
                 <div className="model-tree__mode" role="group" aria-label="트리 순서">
-                  <button type="button" aria-pressed={treeMode === 'structure'} onClick={() => { setTreeMode('structure'); remember(TREE_KEY, 'structure'); }}>구조물 순</button>
-                  <button type="button" aria-pressed={treeMode === 'file'} onClick={() => { setTreeMode('file'); remember(TREE_KEY, 'file'); }}>파일 순</button>
+                  {structOn && <button type="button" aria-pressed={treeMode === 'structure'} onClick={() => { setTreeMode('structure'); remember(TREE_KEY, 'structure'); }}>구조물 순</button>}
+                  <button type="button" aria-pressed={treeMode === 'file' || (!structOn && treeMode === 'structure')} onClick={() => { setTreeMode('file'); if (structOn) remember(TREE_KEY, 'file'); }}>파일 순</button>
+                  {setsOn && <button type="button" aria-pressed={treeMode === 'sets'} onClick={() => setTreeMode('sets')}>저장 묶음</button>}
                 </div>
               )}
-              {structure ? (
+              {setsOn && treeMode === 'sets' ? (
+                <ObjectSetsPanel api={objectSets} canEdit={canEdit} selected={selection.length} naming={naming} onNaming={setNaming} makeParts={setParts} author={authorName ?? ''}
+                  resolve={resolveSet} onPick={ids => { setSelection(ids); void zoomTo(ids); }}
+                  onOnly={ids => { setSelection(ids); changeHidden(() => new Set(tree.hideAllBut(ids))); void zoomTo(ids); }} />
+              ) : structure ? (
                 <ModelTreePanel key="structure" tree={structure} hiddenNodes={hiddenNodes} selected={groups ? null : primary} selection={groups ? new Set(groups) : chosen} reveal={revealDb}
                   stateOf={id => (structure.isGroup(id) ? structure.stateOf(id, structHidden) : hiddenNodes.size && tree.path(id).some(x => hiddenNodes.has(x)) ? 'hidden' : 'shown')}
                   onToggle={toggleStructure} onSelect={selectStructure} />
@@ -1516,7 +1540,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               externalOf={index.externalOf} findExternal={findExternalKept} onShow={showClash} snapshot={snapshotUrl}
               view={clashView ? clashView.mode : null}
               onView={mode => setClashView(v => (mode === 'clear' || !v ? null : { ...v, mode }))}
-              capture={captureClash} fileOf={fileOf}
+              capture={captureClash} fileOf={fileOf} selection={selection}
+              sets={setsOn ? objectSets.sets : null} resolveSet={resolveSet}
               onIssueCreated={reloadIssues} onClose={() => { setClashOpen(false); setClashView(null); }} />
           )}
           {/* Top centre: what is selected / hidden and what to do with it, then the colour legend. */}
@@ -1643,6 +1668,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                     <button type="button" className="btn btn--sm" onClick={() => void zoomTo([...selection])} title="선택한 객체로 확대">확대</button>
                     <button type="button" className="btn btn--sm" onClick={hideSelection} title="선택한 객체 숨기기 (H)">숨기기</button>
                     <button type="button" className="btn btn--sm" onClick={isolateSelection} title="선택한 객체만 보기 — 나머지는 숨김 (I)">선택만 보기</button>
+                    {setsOn && canEdit && !bimPick && <button type="button" className="btn btn--sm" onClick={() => { setTreeOpen(true); if (narrowScreen()) setPropsOpen(false); setTreeMode('sets'); setNaming(true); }} title="선택한 객체를 이름 붙여 저장 — 간섭검토·물량·TBM 에서 다시 씁니다">묶음 저장</button>}
                     <button type="button" className="btn btn--sm" onClick={() => setSelection([])} title="선택 해제 (Esc)">해제</button>
                   </>
                 )}

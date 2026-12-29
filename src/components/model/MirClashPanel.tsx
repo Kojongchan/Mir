@@ -23,6 +23,7 @@ import { clashReportHtml, dataUrlToFile, downloadReport } from '../../lib/apsRep
 import { useAuth } from '../../auth/AuthProvider';
 import { errMessage } from '../../lib/errors';
 import type { ModelTree } from '../../viewer/ModelTree';
+import type { ObjectSet } from '../../lib/objectSets';
 
 /** 간섭 결과 보기: all 전체 표시 · ghost 반투명 · glass 투명 · only 간섭 객체만(나머지 숨김). */
 export type ClashViewMode = 'all' | 'ghost' | 'glass' | 'only';
@@ -67,7 +68,14 @@ export interface MirClashPanelProps {
    * (이슈 id 로 연결된 행 → 없으면 같은 두 부재의 가장 최근 저장 결과).
    */
   focus?: { issueId: string | null; a: string; b: string } | null;
+  /** 저장 묶음(있으면 대상 A·B 를 이름으로 고른다)과 지금 3D 에서 고른 부재. */
+  sets?: ObjectSet[] | null;
+  resolveSet?: (s: ObjectSet) => Promise<{ ids: number[]; missed: string[] }>;
+  selection?: readonly number[];
 }
+
+/** 대상 하나: 트리 노드(id) 또는 저장 묶음·3D 에서 고른 부재(ids). */
+interface Side { id: number; name: string; ids?: number[]; set?: string }
 
 const SHOW_STEP = 300;
 
@@ -76,7 +84,7 @@ type Mapping = ApsMapping;
 const emptyMapping = (): Mapping => ({ model: { id: 0 }, dbIdToGlobalId: new Map(), globalIdToDbId: new Map(), size: 0 });
 
 export function MirClashPanel(props: MirClashPanelProps) {
-  const { tree, projectId, canEdit, urls, boxes, externalOf, findExternal, onShow, snapshot, view, onView, capture, fileOf, projectName, onIssueCreated, onClose, focus } = props;
+  const { tree, projectId, canEdit, urls, boxes, externalOf, findExternal, onShow, snapshot, view, onView, capture, fileOf, projectName, onIssueCreated, onClose, focus, sets, resolveSet, selection } = props;
   const { profile } = useAuth();
   const authorName = profile?.full_name ?? profile?.username ?? null;
   const navigate = useNavigate();
@@ -95,8 +103,9 @@ export function MirClashPanel(props: MirClashPanelProps) {
   // 대상 A·B (트리 노드 하나씩).
   const [expandA, setExpandA] = useState<Set<number>>(new Set());
   const [expandB, setExpandB] = useState<Set<number>>(new Set());
-  const [aSel, setASel] = useState<{ id: number; name: string } | null>(null);
-  const [bSel, setBSel] = useState<{ id: number; name: string } | null>(null);
+  const [aSel, setASel] = useState<Side | null>(null);
+  const [bSel, setBSel] = useState<Side | null>(null);
+  const [finding, setFinding] = useState<'A' | 'B' | null>(null);
   const [type, setType] = useState<ClashType>('hard');
   const [tolerance, setTolerance] = useState(0.01);
   const [skipSameFile, setSkipSameFile] = useState(true); // 기본: 파일 간 간섭만(사용자 12-08)
@@ -137,6 +146,22 @@ export function MirClashPanel(props: MirClashPanelProps) {
 
   /** 노드 아래의 실제 부재(자식 없는 노드). */
   const leavesOf = (id: number) => tree.subtree(id).filter((d) => tree.childCount(d) === 0);
+  const sideLeaves = (s: Side) => (s.ids ? [...new Set(s.ids.flatMap(leavesOf))] : leavesOf(s.id));
+  /** 저장 묶음(또는 지금 고른 부재)을 대상으로. */
+  const takeSet = async (side: 'A' | 'B', key: string) => {
+    const setSel = side === 'A' ? setASel : setBSel;
+    if (!key) { setSel(null); return; }
+    if (key === 'picked') { if (selection?.length) setSel({ id: -1, name: `고른 부재 ${selection.length.toLocaleString()}개`, ids: [...selection], set: key }); return; }
+    const s = sets?.find((x) => x.id === key);
+    if (!s || !resolveSet) return;
+    setFinding(side);
+    try {
+      const r = await resolveSet(s);
+      if (!r.ids.length) { setStatus(`「${s.name}」의 부재를 지금 모델에서 찾지 못했습니다.`); return; }
+      setSel({ id: -1, name: s.name, ids: r.ids, set: s.id });
+      setStatus(r.missed.length ? `「${s.name}」에서 못 찾은 것: ${r.missed.join(', ')}` : '');
+    } catch (e) { setStatus(`묶음을 찾지 못했습니다: ${errMessage(e)}`); } finally { setFinding(null); }
+  };
   const meta = (id: number) => {
     const parent = tree.parent[id];
     return { name: tree.name(id), category: parent >= 0 ? tree.name(parent) : '(그룹)' };
@@ -166,7 +191,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
     cancelRef.current = false;
     setProgress({ ratio: 0, phase: '준비' });
     try {
-      const idsA = leavesOf(aSel.id), idsB = leavesOf(bSel.id);
+      const idsA = sideLeaves(aSel), idsB = sideLeaves(bSel);
       if (!idsA.length || !idsB.length) { setStatus('대상에 부재가 없습니다.'); return; }
       const allBoxes = await b;
       const groupOf = skipSameFile ? fileGroupOf() : undefined;
@@ -535,7 +560,7 @@ export function MirClashPanel(props: MirClashPanelProps) {
     const node = (id: number, depth: number): React.ReactNode => {
       const hasKids = tree.childCount(id) > 0;
       const open = expand.has(id);
-      const selected = sel?.id === id;
+      const selected = sel?.id === id && !sel.ids;
       return (
         <div key={id}>
           <div className={`mir-clash__node${selected ? ` is-sel is-${side.toLowerCase()}` : ''}`} style={{ paddingLeft: 4 + depth * 12 }}>
@@ -554,6 +579,14 @@ export function MirClashPanel(props: MirClashPanelProps) {
         <div className={`mir-clash__side-h is-${side.toLowerCase()}`}>대상 {side}{sel ? ` · ${sel.name}` : ''}
           <HelpTip label={`대상 ${side} 도움말`}>검사할 두 범위 중 {side === 'A' ? '첫째' : '둘째'}. 트리에서 파일·분류·객체 하나를 고르세요(▸ 로 펼침). A 안의 객체와 B 안의 객체가 서로 닿는지 봅니다. A·B 에 같은 범위를 고르면 그 안에서 서로 검사합니다.</HelpTip>
         </div>
+        {sets && (sets.length > 0 || !!selection?.length) && (
+          <select className="mir-clash__set" value={sel?.set ?? ''} disabled={!!finding || running} aria-label={`대상 ${side} 저장 묶음`} onChange={(e) => void takeSet(side, e.target.value)}>
+            <option value="">{finding === side ? '찾는 중…' : '저장 묶음에서 고르기'}</option>
+            {!!selection?.length && <option value="picked">지금 3D에서 고른 부재 ({selection.length.toLocaleString()}개)</option>}
+            {sel?.set === 'picked' && !selection?.length && <option value="picked">{sel.name}</option>}
+            {sets.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.count.toLocaleString()}개)</option>)}
+          </select>
+        )}
         <div className="mir-clash__tree">{tree.roots.map((r) => node(r, 0))}</div>
       </div>
     );

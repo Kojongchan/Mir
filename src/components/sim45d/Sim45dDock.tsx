@@ -136,7 +136,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
             <QtyTab rows={sim.qty} source={qtySource} />
           ) : !s || !range ? (
             <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
-              desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
+              desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 · 엑셀 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
                 연결된 객체가 기준일에 맞춰 3D 에서 칠해집니다. 확정 공정표가 없으면 4단계에서 안을 채택하거나 5단계에 P6 를 올리세요.
                 {sim.error && <><br /><span className="sim-error">{sim.error}</span></>}</>}
               cta={onOpenXer && <button type="button" className="btn btn--sm" onClick={onOpenXer}>XER 파일 열기</button>} />

@@ -50,7 +50,7 @@ export function McpConnect({ projectId, onClose, example = '"연제교 상선 �
           <summary>등록 방법</summary>
           <ul className="sim-list">
             <li>등록할 주소는 브라우저 주소창의 화면 주소가 아니라 <strong>위에서 만든 연결 주소</strong>(<code>…/api/mcp/…</code>)입니다.</li>
-            <li><strong>Claude</strong>(무료·Pro·Max·Team — 무료는 사용자 지정 커넥터 1개): 설정 → 커넥터 → 사용자 지정 커넥터 추가 → 이름 "MIR", 주소 붙여넣기. 대화창의 + 메뉴에서 연결을 켜고, 프롬프트(한 바퀴·설계현황·단위공기·개략 IPS·P6 검토·BIM 연결·TBM 번역)를 골라 시작.</li>
+            <li><strong>Claude</strong>(무료·Pro·Max·Team — 무료는 사용자 지정 커넥터 1개): 설정 → 커넥터 → 사용자 지정 커넥터 추가 → 이름 "MIR", 주소 붙여넣기. 대화창의 + 메뉴에서 연결을 켜고, 프롬프트(한 바퀴·설계현황·단위공기·개략 IPS·공정표 검토·BIM 연결·TBM 번역)를 골라 시작.</li>
             <li>연결 주소는 <strong>프로젝트마다</strong> 다릅니다(지금 프로젝트 전용). 다른 현장에서 쓰려면 그 현장 화면에서 새로 만들어 커넥터 주소를 바꾸세요.</li>
             <li><strong>ChatGPT</strong>(Plus·Pro·Business, 웹): 설정 → 앱·커넥터 → 고급 → 개발자 모드 켜기 → 만들기 → 주소 붙여넣기(인증 없음). 저장 동작은 매번 확인을 묻습니다.</li>
             <li>연결이 안 되면: Vercel 미리보기 주소는 <strong>배포 보호(Vercel 로그인)</strong>가 켜져 있으면 Claude·ChatGPT 서버가 들어오지 못합니다 —

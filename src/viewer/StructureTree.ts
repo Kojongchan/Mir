@@ -199,6 +199,19 @@ export class StructureTree {
     return out;
   }
 
+  /** 이름 길(구조물 › 부위 › 구간…)로 묶음이나 부재를 찾는다. 빈칸 차이는 무시. 없으면 null. */
+  find(path: readonly string[]): number | null {
+    let level: ArrayLike<number> = this.roots, at: number | null = null;
+    for (const want of path) {
+      const key = squash(want);
+      at = null;
+      for (let i = 0; i < level.length; i++) if (squash(this.name(level[i])) === key) { at = level[i]; break; }
+      if (at === null) return null;
+      level = this.children(at);
+    }
+    return at;
+  }
+
   /** 묶음마다 숨은 부재 수(숨긴 가지 hidden 아래에 든 것). 숨긴 것이 없으면 null. */
   hiddenCounts(hidden: ReadonlySet<number>): Int32Array | null {
     if (!hidden.size) return null;

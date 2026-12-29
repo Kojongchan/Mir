@@ -127,6 +127,16 @@ export class ModelTree {
     return out;
   }
 
+  /** 뿌리부터의 이름 길에 맞는 객체 전부(같은 이름이 여럿이면 모두). */
+  find(path: readonly string[]): number[] {
+    let level: number[] = [...this.roots];
+    path.forEach((want, i) => {
+      if (i) level = level.flatMap((id) => Array.from(this.children(id)));
+      level = level.filter((id) => this.name(id) === want);
+    });
+    return path.length ? level : [];
+  }
+
   /**
    * Branches to hide so that only `keep` (each with everything below it) stays visible: every branch off the paths
    * from the roots to the kept objects, as few as possible (a file with nothing kept is one branch).

@@ -21,7 +21,10 @@ export async function fetchModelObjects(urn: string, onWait: (n: number) => void
     const r = await fetch(`/api/aps-props?urn=${encodeURIComponent(urn)}`, { headers });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error ?? `속성 읽기 실패(${r.status})`);
-    if (!body.pending) return body.objects as ModelObject[];
+    if (!body.pending) {
+      if (!Array.isArray(body.objects)) throw new Error('속성 응답을 읽지 못했습니다.');
+      return body.objects as ModelObject[];
+    }
     onWait(attempt);
     await new Promise(res => setTimeout(res, 5000));
   }

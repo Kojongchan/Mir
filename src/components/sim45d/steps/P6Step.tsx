@@ -9,7 +9,7 @@ import { AiBox, AiStatus, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 
 /**
- * 5단계 P6 검토: 확정 공정표(4단계 채택안, 또는 올린 P6 — 사람이 이미 짠 것·P6 에서 고친 것)를 4D 로 열고, 방식 3 — 규칙으로 검토(선후행·구조 순서 역전,
+ * 5단계 공정표 검토: 확정 공정표(4단계 채택안, 또는 올린 P6 — 사람이 이미 짠 것·P6 에서 고친 것)를 4D 로 열고, 방식 3 — 규칙으로 검토(선후행·구조 순서 역전,
  * 실적 누락, 공단 표준 위반)하고 AI 가 우선 조치를 설명한다. 이전 버전과 비교해 바뀐 점을 AI 가 요약한다.
  */
 interface Explain { summary: string; priorities: { title: string; rule: string; why: string; action: string; codes: string[] }[] }

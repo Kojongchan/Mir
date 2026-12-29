@@ -41,7 +41,8 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
   searchValues: ValueSearch;
   onSelect: (id: number, zoom: boolean, additive?: boolean) => void;
   /** Select every search match (`additive`: add them to the current selection). */
-  onSelectMany?: (ids: number[], additive: boolean) => void;
+  /** find: 이 목록이 나온 검색식(저장 묶음이 「찾는 방법」으로 남긴다). */
+  onSelectMany?: (ids: number[], additive: boolean, find?: { q: string; value: boolean }) => void;
   onZoom: (ids: number[]) => void;
   onHighlight: (ids: number[] | null) => void;
 }) {
@@ -128,7 +129,7 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
               {highlighted ? '강조 해제' : '모두 강조'}
             </button>
             {onSelectMany && (
-              <button type="button" className="btn btn--sm" disabled={!result.total} onClick={e => onSelectMany(result.ids, additive(e))}
+              <button type="button" className="btn btn--sm" disabled={!result.total} onClick={e => onSelectMany(result.ids, additive(e), valuePending ? undefined : { q: term, value: byValue })}
                 title="검색된 객체를 모두 선택합니다 — 선택한 뒤 숨기기·선택만 보기 (Ctrl+클릭: 지금 선택에 더하기)">모두 선택</button>
             )}
             <button type="button" className="btn btn--sm" disabled={!result.total} onClick={() => onZoom(result.ids)} title="검색된 객체가 모두 보이도록 확대">확대</button>

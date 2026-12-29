@@ -307,7 +307,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
   const choosePath = (existing: boolean) => {
     void persist(setSkipped(data, ['design', 'draft'], existing));
     setStatus(existing
-      ? '이미 짠 공정표로 진행 — 자료(모델 등)를 고른 뒤 5단계 「P6 검토」에서 공정표(XER · 엑셀)를 올리면 AI 가 검토합니다. 3·4단계는 언제든 다시 할 수 있습니다.'
+      ? '이미 짠 공정표로 진행 — 자료(모델 등)를 고른 뒤 5단계 「공정표 검토」에서 공정표(XER · 엑셀)를 올리면 AI 가 검토합니다. 3·4단계는 언제든 다시 할 수 있습니다.'
       : '새로 만들기 — 자료 → 설계현황 → 개략 IPS(안 채택 = 확정 공정표) 순서로 진행합니다.');
     go('files');
   };
@@ -442,7 +442,7 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
                 <div className="sim-cards" role="radiogroup" aria-label="진행 방식">
                   <button type="button" role="radio" aria-checked={!existingPath} className={`sim-card${!existingPath ? ' is-chosen' : ''}`} disabled={!canEdit} onClick={() => choosePath(false)}>
                     <strong>공정표 새로 만들기</strong>
-                    <span className="muted">자료 → 설계현황 → 개략 IPS(안 채택 = 확정) → P6 검토 → BIM 연결</span>
+                    <span className="muted">자료 → 설계현황 → 개략 IPS(안 채택 = 확정) → 공정표 검토 → BIM 연결</span>
                     <span className="muted">아직 공정표가 없을 때. 채택안을 P6 에서 고쳤을 때만 5단계에 올립니다.</span>
                   </button>
                   <button type="button" role="radio" aria-checked={existingPath} className={`sim-card${existingPath ? ' is-chosen' : ''}`} disabled={!canEdit} onClick={() => choosePath(true)}>

@@ -69,7 +69,7 @@ export const STEPS: StepDef[] = [
   { key: 'draft', title: 'AI 개략 IPS', short: '개략 IPS', desc: '과업시작일 기준 3안 또는 종료일 맞춤. 공기 = 수량 × 단위공기(출처), 크리티컬 포인트는 제약으로.', built: true, needs: ['qto', 'plan', 'ipsStandard'],
     guide: '과업시작일을 넣고 「공정표 만들기」 → 안을 비교해 「이 안으로 확정」하면 완료. 확정한 안이 확정 공정표입니다(P6 업로드 불필요).',
     skippable: '이미 짠 공정표를 5단계에 올릴 때' },
-  { key: 'p6', title: 'P6 검토', short: 'P6 검토', desc: '확정 공정표(4단계 채택안, 또는 올린 P6 공정표)를 선후행·구조 순서 역전과 표준 위반으로 검토합니다.', built: true, needs: ['p6'],
+  { key: 'p6', title: '공정표 검토', short: '공정표 검토', desc: '확정 공정표(4단계 채택안, 또는 올린 P6 · 엑셀 공정표)를 선후행·구조 순서 역전과 표준 위반으로 검토합니다.', built: true, needs: ['p6'],
     guide: '사람이 이미 짠 공정표가 있거나 채택안을 P6 에서 고쳤으면 여기에 올립니다(올리면 그것이 확정). 안 올리면 채택안을 검토합니다. 「확정 공정표 열어서 검토」로 결과와 AI 설명을 봅니다.',
     skippable: '채택안을 그대로 쓰고 검토를 나중에 할 때' },
   { key: 'link', title: 'BIM 연결', short: 'BIM 연결', desc: '확정 IPS 의 Activity ID 를 객체에 붙입니다(규칙 → 남는 것 AI). 모델의 기존 코드와 비교합니다.', built: true, needs: ['model', 'p6'],
