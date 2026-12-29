@@ -97,11 +97,11 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, askAi
               {works.length > 0 && (
                 <div className="sim-table-wrap">
                   <table className="sim-table" aria-label="작업 종류별 공사비">
-                    <thead><tr><th>작업</th><th>수</th><th>수량분개</th>{works[0].p6 != null && <th>공정표에 적힌 금액</th>}<th>한 작업</th></tr></thead>
+                    <thead><tr><th>작업</th><th className="num">수</th><th className="num">수량분개</th>{works[0].p6 != null && <th className="num">공정표에 적힌 금액</th>}<th className="num">한 작업</th></tr></thead>
                     <tbody>{works.map(w => (
                       <tr key={w.name}>
-                        <td>{w.name}</td><td>{w.count}</td><td>{w.split ? eok(w.split) : '—'}</td>{w.p6 != null && <td className="muted">{w.p6 ? eok(w.p6) : '—'}</td>}
-                        <td className="muted">{w.count > 1 && w.max > 0 ? `${eok(w.min)} ~ ${eok(w.max)}` : ''}</td>
+                        <td>{w.name}</td><td className="num">{w.count}</td><td className="num">{w.split ? eok(w.split) : '—'}</td>{w.p6 != null && <td className="num muted">{w.p6 ? eok(w.p6) : '—'}</td>}
+                        <td className="num muted">{w.count > 1 && w.max > 0 ? `${eok(w.min)} ~ ${eok(w.max)}` : ''}</td>
                       </tr>
                     ))}</tbody>
                   </table>

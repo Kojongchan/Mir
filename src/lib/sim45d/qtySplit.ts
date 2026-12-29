@@ -388,10 +388,10 @@ export function buildSplitData(section: string, sheet: string, boq: (BoqItem & {
   };
 }
 
-/** 검토가 필요한 항목(사용자 11-02): 집계표와 품명·규격이 다른데 단위·수량으로 맞춘 것, 집계표에서 못 찾은 것(이 대상 몫 0). 금액 큰 것부터. */
+/** 검토가 필요한 항목(사용자 11-02): 집계표와 품명·규격이 다른데 단위·수량으로 맞춘 것, 어디에도 못 넣은 것(이 대상 몫 0). 부대공으로 나눈 것은 뺀다. 금액 큰 것부터. */
 export interface ReviewItem { id: string; name: string; spec: string; unit: string; qty: number; amount: number; reason: 'renamed' | 'unmatched'; detail: string }
 export function reviewItems(data: Pick<QtySplitData, 'lines'>): ReviewItem[] {
-  return data.lines.filter(l => l.note || !l.cols).map(l => ({
+  return data.lines.filter(l => l.note || !colsOf(l)).map(l => ({
     id: l.id, name: l.name, spec: l.spec, unit: l.unit, qty: l.qty, amount: l.amount, reason: l.cols ? 'renamed' as const : 'unmatched' as const,
     detail: l.cols ? l.note! : '집계표에서 못 찾음 — 이 대상 몫 0(집계표 밖 항목인지, 품명이 크게 다른지 확인)',
   })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));

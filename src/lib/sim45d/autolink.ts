@@ -44,11 +44,11 @@ export interface LinkResult {
 // 부위 판정 순서가 중요: '교각 P2 말뚝'·'교대 A1 버림콘크리트' 는 기초, '하로교 공동구' 는 상판, '상선 교좌 P01' 은 받침.
 const PART_RULES: [LinkPart, RegExp][] = [
   ['deck', /공동구|방호벽|레벨링|슬래브/],
-  ['special', /하로교|하교로|사재교/],
+  ['special', /하로교|하교로|사재교|상현재|하로U/i], // 상현재·하로U 는 사재교·하로교의 부재 이름
   ['bearing', /받침|교좌/],
   ['coping', /코핑/],
   ['foundation', /말뚝|파일|PHC|기초|현장타설|버림/i], // 버림콘크리트는 기초 작업에 든다
-  ['abutment', /교대/],
+  ['abutment', /교대|드래그\s*플레이트/],
   ['pier', /교각|기둥/],
   ['girder', /거더|WPC|PSC|가로보|거치/i],
 ];

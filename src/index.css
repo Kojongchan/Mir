@@ -9404,6 +9404,7 @@ textarea.input {
 .sim-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sim-table th, .sim-table td { padding: 4px 8px; border-bottom: 1px solid var(--color-border-subtle); text-align: left; white-space: nowrap; }
 .sim-table th { position: sticky; top: 0; background: var(--color-bg-subtle); font-weight: 600; z-index: 1; }
+.sim-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .sim-table input[type='number'] { width: 80px; }
 .sim-table__note { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
 .sim-table tr.is-critical td:first-child { box-shadow: inset 3px 0 0 var(--color-error); }
