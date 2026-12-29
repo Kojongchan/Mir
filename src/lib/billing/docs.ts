@@ -118,7 +118,7 @@ function status(i: DocInput): string {
 function progress(i: DocInput): string {
   const { result: r } = i, moved = r.acts.filter((a) => a.pct !== a.prev).sort((a, b) => b.amount * (b.pct - b.prev) - a.amount * (a.pct - a.prev));
   const known = r.acts.reduce((s, a) => s + a.amount, 0), done = r.acts.reduce((s, a) => s + (a.amount * a.pct) / 100, 0);
-  return `<table class="grid"><tbody><tr><th>공정표</th><td>${r.sources.map((s) => `${esc(s.name)}: ${esc(s.source)}`).join('<br>')}</td></tr><tr><th>기준일까지 계획</th><td>${pct(r.planned)}</td></tr><tr><th>기준일까지 실적</th><td>${known ? pct(done / known) : '-'}</td></tr></tbody></table>
+  return `<table class="grid"><tbody><tr><th>공정표</th><td>${r.sources.map((s) => `${esc(s.name)}: ${esc(s.source)}`).join('<br>')}</td></tr><tr><th>계획(공정에 이어진 공사비 기준)</th><td>${pct(r.planned)}</td></tr><tr><th>실적(공정에 이어진 공사비 기준)</th><td>${known ? pct(done / known) : '-'}</td></tr></tbody></table>
     <h3>이번 회차에 진행한 작업 ${moved.length}개</h3>
     <table class="grid"><thead><tr><th>작업</th><th>배분 공사비</th><th>전회</th><th>금회</th><th>누계</th><th>근거</th></tr></thead><tbody>${moved.map((a) => `<tr><td>${esc(a.where)} ${esc(a.name)}</td><td class="r">${n0(a.amount)}</td><td class="r">${nq(a.prev) === '-' ? '0' : nq(a.prev)}%</td><td class="r">${nq(Math.round((a.pct - a.prev) * 100) / 100)}%</td><td class="r">${nq(a.pct)}%</td><td>${a.edited ? `정산${a.why ? `: ${esc(a.why)}` : ''}` : '실적 기록'}</td></tr>`).join('') || '<tr><td colspan="6" class="c">없음</td></tr>'}</tbody></table>`;
 }
@@ -128,7 +128,7 @@ function settle(i: DocInput): string {
   return `<p class="unit">(단위: 원)</p><table class="grid"><thead><tr><th>항목</th><th>도급 금액</th><th>전회까지</th><th>금회</th><th>누계</th><th>잔액</th><th>증빙</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.name)}</td><td class="r">${n0(x.total)}</td><td class="r">${n0(x.prev)}</td><td class="r">${n0(nowOf(x))}</td><td class="r">${n0(x.cum)}</td><td class="r">${n0(x.total - x.cum)}</td><td></td></tr>`).join('') || '<tr><td colspan="7" class="c">정산 항목이 없습니다.</td></tr>'}</tbody></table>`;
 }
 
-const logs = (i: DocInput) => `<p class="unit">${i.logs.length}건</p><table class="grid"><thead><tr><th>날짜</th><th>날씨</th><th>인원</th><th>장비</th><th>작업 내용</th></tr></thead><tbody>${i.logs.map((l) => `<tr><td class="c">${esc(l.date)}</td><td class="c">${esc(l.weather)}</td><td class="r">${l.people}</td><td class="r">${l.equipment}</td><td class="pre">${esc(l.content.split('\n').filter((s) => s.trim()).slice(0, 12).join('\n'))}</td></tr>`).join('') || '<tr><td colspan="5" class="c">이 기간의 공사일보가 없습니다.</td></tr>'}</tbody></table>`;
+const logs = (i: DocInput) => `<p class="unit">${i.logs.length}건</p><table class="grid"><thead><tr><th style="width:22mm">날짜</th><th style="width:30mm">날씨</th><th style="width:12mm">인원</th><th style="width:12mm">장비</th><th>작업 내용</th></tr></thead><tbody>${i.logs.map((l) => `<tr><td class="c">${esc(l.date)}</td><td class="c">${esc(l.weather)}</td><td class="r">${l.people}</td><td class="r">${l.equipment}</td><td class="pre">${esc(l.content.split('\n').filter((s) => s.trim()).slice(0, 12).join('\n'))}</td></tr>`).join('') || '<tr><td colspan="5" class="c">이 기간의 공사일보가 없습니다.</td></tr>'}</tbody></table>`;
 
 function claim(i: DocInput): string {
   const { result: r, form } = i, q = rates(r, form, i.contract), t = r.claims.reduce((s, c) => ({ amount: s.amount + c.amount, settled: s.settled + c.settled, claim: s.claim + c.claim, supply: s.supply + c.supply, vat: s.vat + c.vat, adv: s.adv + c.advance, before: s.before + c.settledBefore }), { amount: 0, settled: 0, claim: 0, supply: 0, vat: 0, adv: 0, before: 0 });
@@ -190,5 +190,5 @@ table{border-collapse:collapse;width:100%}.grid th,.grid td{border:1px solid #55
 .n{background:#16a34a}.b{background:#64789b}.z{background:#d6dae1}.bar{display:flex;height:9px;background:#e4e7ec}.bar i{display:block;height:100%}
 .foot{position:absolute;right:15mm;bottom:8mm;margin:0;font-size:10px;color:#777}.mark{position:absolute;inset:0;display:grid;place-items:center;font-size:96px;font-weight:800;color:rgba(200,60,60,.09);transform:rotate(-28deg);pointer-events:none}
 @page{size:A4 portrait;margin:14mm 13mm}@page land{size:A4 landscape;margin:10mm}
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}.pg,.pg.land{zoom:1;width:auto;min-height:0;margin:0;padding:0;box-shadow:none;break-after:page}.pg:last-child{break-after:auto}.land{page:land}.foot{position:static;text-align:right;margin-top:3mm}.cover{height:250mm}}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}.pg,.pg.land{zoom:1;width:auto;min-height:0;margin:0;padding:0 1px;box-shadow:none;break-after:page}.pg:last-child{break-after:auto}.land{page:land}.foot{position:static;text-align:right;margin-top:3mm}.cover{height:250mm}}
 `;

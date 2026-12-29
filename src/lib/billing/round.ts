@@ -220,8 +220,9 @@ export function buildRound(i: RoundInput): RoundResult {
     const target = Math.floor((nowOf(raw) + vatNow) / unit) * unit;
     const supplyNow = Math.round(target / (1 + vatRate)), adj = supplyNow - nowOf(raw);
     if (adj) {
-      const rated = items.filter((x) => x.how === 'rate');
-      let into = rated.find((x) => x.id === i.form.absorb) ?? rated.filter((x) => x.section === 'over').at(-1) ?? rated.at(-1) ?? items.find((x) => x.id === ADJ);
+      // 끝수는 고른 항목 → 이윤 → 도급 금액이 있는 마지막 공정률 항목 순으로(금액이 0 인 줄에 끝수만 남지 않게).
+      const rated = items.filter((x) => x.how === 'rate' && x.total > 0);
+      let into = rated.find((x) => x.id === i.form.absorb) ?? rated.find((x) => x.name === '이윤') ?? rated.filter((x) => x.section === 'over').at(-1) ?? rated.at(-1) ?? items.find((x) => x.id === ADJ);
       if (!into) { into = { id: ADJ, name: '단수 조정', section: 'over', how: 'hand', total: 0, prev: 0, phasePrev: 0, cum: 0 }; items.push(into); }
       into.cum += adj; into.adj = adj;
     }

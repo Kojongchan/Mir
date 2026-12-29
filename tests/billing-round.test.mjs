@@ -84,6 +84,9 @@ test('간접비: 공정률을 따르는 것과 실정산, 끝수는 이윤에서
   assert.equal(of(r, '이윤').adj, of(r, '이윤').cum - of(free, '이윤').cum);
   assert.equal(of(r, '간접노무비').cum, of(free, '간접노무비').cum);
   assert.equal(B.nowOf(r.supply) + B.nowOf(r.vat), B.nowOf(r.grand));
+  // 도급 금액이 0 인 줄(아직 안 정한 물가변동 등)에는 끝수를 넣지 않는다.
+  const zero = build({ form: form({ items: [...items, item('물가변동', 0, 'rate', 'over')], unit: 10000 }) });
+  assert.deepEqual([of(zero, '물가변동').cum, of(zero, '이윤').adj], [0, of(r, '이윤').adj]);
   // 공정률을 따르는 항목이 없으면 「단수 조정」 줄로 따로 보인다. 다음 회차에는 그 줄이 0 으로 돌아온다.
   const bare = build({ form: form({ unit: 10000 }) });
   assert.equal(bare.items.find(i => i.id === '_adj').cum, bare.items.find(i => i.id === '_adj').adj);

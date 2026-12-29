@@ -83,7 +83,7 @@ export function FormEditor({ form, contract, canEdit, busy, onSave, onClose }: {
         <div className="bill-form__grid">
           <label>부가가치세(%)<NumInput value={f.vat} label="부가가치세율" onCommit={(v) => put({ vat: Math.min(100, Math.max(0, v ?? 0)) })} /></label>
           <label>청구 금액 끝수 버림<select value={f.unit} onChange={(e) => put({ unit: Number(e.target.value) })}>{UNITS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
-          <label>끝수 차이를 넣을 항목<select value={f.absorb} onChange={(e) => put({ absorb: e.target.value })}><option value="">자동(이윤 등 마지막 항목)</option>{f.items.filter((x) => x.how === 'rate' && x.name).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          <label>끝수 차이를 넣을 항목<select value={f.absorb} onChange={(e) => put({ absorb: e.target.value })}><option value="">자동(이윤, 없으면 마지막 공정률 항목)</option>{f.items.filter((x) => x.how === 'rate' && x.name).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         </div>
       </fieldset>
     </section>
