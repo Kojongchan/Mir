@@ -6,6 +6,7 @@ import { earnedMonth, monthsOf, ymOf } from '../../lib/sim45d/earned';
 import { scheduleRange, timedActivities } from '../../lib/sim45d/timeline';
 import { createBillingItem, getContractAmount, listBillingItems, updateBillingItem, type BillingItem } from '../../lib/portal';
 import { listMonthlyRecords, saveMonthlyRecord, type MonthlyRecord } from '../../lib/dashboard';
+import { isMenuOn, useProjectMenus } from '../../lib/projectMenus';
 import { won } from './ProgressChart';
 
 /** 대상 이름: 공정표 맨 위 WBS(하나면 그 이름) 또는 프로젝트 이름. */
@@ -34,6 +35,8 @@ export function BillingExport({ projectId, schedule, cost, time, onClose }: {
   const [contract, setContract] = useState(0);
   const [scaled, setScaled] = useState(true);
   const [msg, setMsg] = useState('');
+  // 공정현황이 자동 계산되는 현장(2단계 시험)에는 월별 값을 넣지 않는다 — 넣으면 「고친 값」이 된다.
+  const autoOn = isMenuOn(useProjectMenus(projectId).enabled, 'tbm');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -95,7 +98,7 @@ export function BillingExport({ projectId, schedule, cost, time, onClose }: {
           </div>
           {!res.weighted && <p className="sim-review">작업별 공사비가 없습니다(9단계 수량분개를 저장하세요) — 공정률만 기간 기준으로 냅니다.</p>}
           {!res.actualsKnown && (
-            <p className="sim-review">공정표에 실적 날짜가 없어 <b>계획대로 진행했다고 보고</b> 계산합니다. 실적은 P6 실적일 또는 모델의 A5 실시일을 넣으면 반영됩니다.</p>
+            <p className="sim-review">공정표에 실적 날짜가 없어 <b>계획대로 진행했다고 보고</b> 계산합니다. 실적은 공사일보의 진도율, P6 실적일, 모델의 A5 실시일을 넣으면 반영됩니다.</p>
           )}
 
           <h4>공종별 기성(기성내역)</h4>
@@ -123,6 +126,7 @@ export function BillingExport({ projectId, schedule, cost, time, onClose }: {
             {ym} 말 계획 <b>{pct(res.plannedPct * factor)}</b> · 실적 <b>{pct(res.actualPct * factor)}</b> · 금회 기성 <b>{won(res.billing)}</b>
             {existing && <span className="muted"> (지금 기록: 계획 {existing.planned_pct}% · 실적 {existing.actual_pct}%)</span>}
           </p>
+          {autoOn ? <p className="muted">공정현황·사업개요는 이 값을 자동으로 계산해 보여 줍니다. 따로 보낼 필요가 없습니다.</p> : <>
           {share !== null ? (
             <label className="sim-billing__check">
               <input type="checkbox" checked={scaled} onChange={e => setScaled(e.target.checked)} />
@@ -133,6 +137,7 @@ export function BillingExport({ projectId, schedule, cost, time, onClose }: {
             <span className="muted">공정현황 {ym} 월별 기록(계획·실적·기성)을 넣거나 고칩니다.</span>
             <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => void applyMonthly()}>공정현황에 반영</button>
           </div>
+          </>}
           {msg && <p className="muted" role="status">{msg}</p>}
         </div>
       </div>

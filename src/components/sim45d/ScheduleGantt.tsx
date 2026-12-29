@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { P6Schedule } from '../../lib/p6/schedule';
+import type { P6Activity, P6Schedule } from '../../lib/p6/schedule';
+import { fractionOf, hasActuals } from '../../lib/sim45d/earned';
 import { DAY, phaseAt, type TimedActivity } from '../../lib/sim45d/timeline';
 import { formatCell } from './DataGrid';
 import { won } from './ProgressChart';
@@ -22,12 +23,13 @@ const COLS = [
   { key: 'finish', label: '종료', width: 82 },
   { key: 'links', label: '연결', width: 50, num: true },
   { key: 'cost', label: '공사비', width: 96, num: true },
+  { key: 'done', label: '실적 %', width: 56, num: true },
 ] as const;
 const GRID_W = COLS.reduce((s, c) => s + c.width, 0);
 
 type Row =
   | { type: 'wbs'; id: string; name: string; depth: number; start: number; end: number; collapsed: boolean; cost: number }
-  | { type: 'act'; code: string; name: string; depth: number; act: TimedActivity | undefined; dur: number; start: string; finish: string; critical: boolean };
+  | { type: 'act'; code: string; name: string; depth: number; act: TimedActivity | undefined; dur: number; start: string; finish: string; critical: boolean; src: P6Activity };
 
 export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, onSelect, linkCount, cost }: {
   schedule: P6Schedule;
@@ -59,6 +61,7 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
   const ganttW = Math.ceil(days * ppd) + 40;
   const xOf = (t: number) => ((t - range.start) / DAY) * ppd;
 
+  const known = useMemo(() => hasActuals(schedule), [schedule]);
   const rows = useMemo(() => buildRows(schedule, acts, collapsed, cost), [schedule, acts, collapsed, cost]);
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_H) + OVERSCAN);
@@ -134,6 +137,7 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
                       <div className="sgantt__td tabular" style={{ width: COLS[4].width }}>{fmtDay(r.end)}</div>
                       <div className="sgantt__td" style={{ width: COLS[5].width }} />
                       <div className="sgantt__td is-num tabular" style={{ width: COLS[6].width }} title={r.cost ? formatCell(r.cost, 'won') : undefined}>{r.cost ? won(r.cost) : ''}</div>
+                      <div className="sgantt__td" style={{ width: COLS[7].width }} />
                     </div>
                     {Number.isFinite(r.start) && <i className="sgantt__wbsbar" style={{ left: GRID_W + xOf(r.start), width: Math.max(2, xOf(r.end) - xOf(r.start)) }} />}
                   </div>
@@ -153,6 +157,7 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
                     <div className="sgantt__td tabular" style={{ width: COLS[4].width }}>{r.finish}</div>
                     <div className="sgantt__td is-num tabular" style={{ width: COLS[5].width }}>{linkCount?.get(r.code) ?? ''}</div>
                     <div className="sgantt__td is-num tabular" style={{ width: COLS[6].width }} title={cost?.has(r.code) ? formatCell(cost.get(r.code)!, 'won') : undefined}>{cost?.has(r.code) ? won(cost.get(r.code)!) : ''}</div>
+                    <div className="sgantt__td is-num tabular" style={{ width: COLS[7].width }} title={r.src.marks?.length ? '공사일보에 적은 진도율' : r.src.actualStart && !r.src.actualFinish ? '진도율 기록이 없어 기간으로 추정' : undefined}>{known && !a?.milestone && !a?.summary ? doneText(r.src, time) : ''}</div>
                   </div>
                   {a && (a.milestone
                     ? <i className={`sgantt__ms is-${phase}`} style={{ left: GRID_W + xOf(a.start) - 6 }} title={`${r.name} ${r.start}`} />
@@ -167,6 +172,13 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
       </div>
     </div>
   );
+}
+
+/** 기준일이 끝날 때까지의 실적(%). 기록이 없는 추정은 「~」를 붙이고, 시작 기록이 없으면 비운다. */
+function doneText(a: P6Activity, time: number): string {
+  const f = Math.round(fractionOf(a, time + DAY - 1, 'actual', true) * 100);
+  if (!f && !a.actualStart) return '';
+  return `${a.actualFinish || a.marks?.length ? '' : '~'}${f}`;
 }
 
 /** WBS 트리 순서로 묶음 행과 작업 행을 펼친다(접힌 묶음 아래는 생략). */
@@ -192,7 +204,7 @@ function buildRows(s: P6Schedule, acts: ReadonlyMap<string, TimedActivity>, coll
   const byStart = (x: (typeof s.activities)[number], y: (typeof s.activities)[number]) => (x.start ?? '').localeCompare(y.start ?? '') || x.code.localeCompare(y.code);
   const actRow = (a: (typeof s.activities)[number], depth: number): Row => ({
     type: 'act', code: a.code, name: a.name, depth, act: acts.get(a.code), dur: a.durationDays,
-    start: (a.start ?? '').slice(0, 10), finish: (a.finish ?? '').slice(0, 10), critical: a.totalFloatDays !== null && a.totalFloatDays <= 0,
+    start: (a.start ?? '').slice(0, 10), finish: (a.finish ?? '').slice(0, 10), critical: a.totalFloatDays !== null && a.totalFloatDays <= 0, src: a,
   });
 
   const out: Row[] = [];

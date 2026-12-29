@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { heatLevel, listAcksFor, listTbmOnDate, type TbmAck, type TbmSession } from '../lib/tbm/data';
 import { todayActs } from '../lib/sim45d/todayData';
-import type { TodayAct } from '../lib/sim45d/today';
+import { progressText, type TodayAct } from '../lib/sim45d/today';
 import { openBimView } from '../lib/bimView';
 import type { DailyLog } from '../lib/dashboard';
 
@@ -76,7 +76,8 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
           {day.acts.length ? (
             <ul>{day.acts.slice(0, 4).map((a) => {
               const done = doneToday.has(`${a.setup}|${a.code}`);
-              return <li key={`${a.setup}|${a.code}`} className={done ? 'is-done' : a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{done ? ' · 오늘 완료' : a.late ? ' · 늦음' : ''}</li>;
+              const today = log?.progress?.find((p) => p.setup === a.setup && p.code === a.code);
+              return <li key={`${a.setup}|${a.code}`} className={done ? 'is-done' : a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{done ? ' · 오늘 완료' : `${today?.pct !== undefined ? ` · 오늘 ${progressText(today)}` : ''}${a.late ? ' · 늦음' : ''}`}</li>;
             })}</ul>
           ) : <p className="muted">오늘 계획된 공정 작업이 없습니다.</p>}
           {noTbm.length > 0 && day.tbm.length > 0 && <p className="today-site__note">TBM 에 안 걸린 공정 {noTbm.length}건</p>}

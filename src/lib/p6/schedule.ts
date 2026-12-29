@@ -22,6 +22,9 @@ export interface P6Wbs {
   path: string;
 }
 
+/** 공사일보에 적은 진도율(누계 %, 그날 작업을 마친 뒤). XER 에는 없고 applyActuals 가 붙인다. */
+export interface ProgressMark { date: string; pct: number }
+
 export interface P6Activity {
   /** XER 내부 task_id(파일마다 바뀜 — 저장 키로 쓰지 않는다). */
   taskId: string;
@@ -50,6 +53,8 @@ export interface P6Activity {
   codes: Record<string, string>;
   /** UDF 라벨 → 값(숫자 UDF 는 number). */
   udfs: Record<string, string | number>;
+  /** 진도율 기록(날짜순). 있으면 실적 진척은 기간 비례가 아니라 이 값으로 본다(sim45d/earned.ts). */
+  marks?: readonly ProgressMark[];
 }
 
 export interface P6Relation {

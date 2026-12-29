@@ -5,7 +5,7 @@
  *  ③ 공사일보 → 4D: 일보에 적은 공정 실적(진행·완료) → 작업의 실적 시작·완료일 → 4D 색칠·공정률·기성.
  * 공통 열쇠는 날짜 + 작업 코드(공정 설정 id 포함) + 위치(BIM 부재).
  */
-import type { P6Schedule } from '../p6/schedule';
+import type { P6Schedule, ProgressMark } from '../p6/schedule';
 import type { ActivityActual, ModelActuals } from './modelActuals';
 import type { LinkSet } from './setup';
 import { linkEntries } from './viewerLinks';
@@ -20,6 +20,8 @@ export interface DayProgress {
   name: string;
   /** work = 오늘 진행, done = 오늘 완료. */
   state: 'work' | 'done';
+  /** 그날까지의 누계 진도율(%, 0~100). 완료는 100. 안 적었으면 없음 — 그 작업은 기간으로 추정한다. */
+  pct?: number;
 }
 
 /** TBM 줄·이슈 등에 붙이는 공정 작업 참조. */
@@ -51,19 +53,44 @@ export function actWhere(s: Pick<P6Schedule, 'wbs'>, wbsId: string): string {
   return chain.filter((n, i) => n && n !== chain[i - 1]).join(' ');
 }
 
-/** 일보 실적(여러 날) → 작업별 시작·완료일. 시작 = 처음 적힌 날, 완료 = 처음 「완료」로 적힌 날. */
-export function dailyActuals(rows: readonly { log_date: string; progress?: readonly DayProgress[] | null }[], setup: string): Map<string, { start: string; finish: string | null; days: number }> {
-  const out = new Map<string, { start: string; finish: string | null; days: number }>();
+/** 일보에 적힌 한 작업의 실적. marks = 진도율을 적은 날들(누계 %). */
+export interface DailyActual { start: string; finish: string | null; days: number; marks?: ProgressMark[] }
+
+/**
+ * 일보 실적(여러 날) → 작업별 시작·완료일과 진도율 기록. 시작 = 처음 적힌 날, 완료 = 「완료」로 적힌 날.
+ * 마지막으로 적은 값이 기준이다: 완료로 적은 뒤에 100 % 미만으로 다시 적으면(잘못 적은 것을 고침) 완료가 풀린다.
+ */
+export function dailyActuals(rows: readonly { log_date: string; progress?: readonly DayProgress[] | null }[], setup: string): Map<string, DailyActual> {
+  const out = new Map<string, DailyActual>();
   for (const r of [...rows].sort((a, b) => a.log_date.localeCompare(b.log_date))) {
     for (const p of r.progress ?? []) {
       if (p.setup !== setup || !p.code) continue;
-      const cur = out.get(p.code) ?? { start: r.log_date, finish: null, days: 0 };
+      const cur: DailyActual = out.get(p.code) ?? { start: r.log_date, finish: null, days: 0 };
       cur.days += 1;
-      if (p.state === 'done' && !cur.finish) cur.finish = r.log_date;
+      if (p.state === 'done') cur.finish ??= r.log_date;
+      else if (p.pct !== undefined) cur.finish = null;
+      if (p.pct !== undefined) cur.marks = [...(cur.marks ?? []).filter((m) => m.date !== r.log_date), { date: r.log_date, pct: p.pct }];
       out.set(p.code, cur);
     }
   }
   return out;
+}
+
+/** 그날 전까지 마지막으로 적은 진도율(없으면 null) — 일보에 오늘 값을 적을 때의 기준. */
+export function lastMark(rows: readonly { log_date: string; progress?: readonly DayProgress[] | null }[], ref: ActRef, before: string): ProgressMark | null {
+  let out: ProgressMark | null = null;
+  for (const r of rows) for (const p of r.progress ?? []) {
+    if (p.setup === ref.setup && p.code === ref.code && p.pct !== undefined && r.log_date < before && (!out || r.log_date >= out.date)) out = { date: r.log_date, pct: p.pct };
+  }
+  return out;
+}
+
+/** 계획대로면 그날 끝에 몇 % 인가(기간 비례, 날짜 단위). */
+export function plannedPct(a: Pick<TodayAct, 'plannedStart' | 'plannedFinish'>, date: string): number {
+  const day = (s: string) => Math.round(Date.parse(s) / 86_400_000);
+  const s = day(a.plannedStart), f = day(a.plannedFinish), t = day(date);
+  if (!Number.isFinite(s) || !Number.isFinite(f)) return 0;
+  return Math.round(Math.min(1, Math.max(0, (t - s + 1) / (f - s + 1))) * 100);
 }
 
 /** 그날 할 작업: 계획 기간에 그날이 들고 아직 안 끝난 작업 + 일보로 시작했고 아직 안 끝난 작업(계획보다 늦음). */
@@ -91,12 +118,12 @@ export function activitiesOn(s: P6Schedule, date: string, setup: { id: string; n
 }
 
 /** 일보 실적 → 4D 실적 형식(모델 실적과 같은 모양 — applyActuals 가 그대로 쓴다). */
-export function dailyToActuals(map: ReadonlyMap<string, { start: string; finish: string | null; days: number }>, codes: ReadonlySet<string>): ModelActuals | null {
+export function dailyToActuals(map: ReadonlyMap<string, DailyActual>, codes: ReadonlySet<string>): ModelActuals | null {
   const byCode = new Map<string, ActivityActual>();
   let latest: string | null = null;
   for (const [code, v] of map) {
     if (!codes.has(code)) continue;
-    byCode.set(code, { start: v.start, finish: v.finish, objects: v.days, done: v.finish ? v.days : 0 });
+    byCode.set(code, { start: v.start, finish: v.finish, objects: v.days, done: v.finish ? v.days : 0, ...(v.marks?.length ? { marks: v.marks } : {}) });
     for (const d of [v.start, v.finish]) if (d && (!latest || d > latest)) latest = d;
   }
   return byCode.size ? { byCode, dated: byCode.size, linked: byCode.size, latest } : null;
@@ -114,7 +141,7 @@ export function mergeActuals(a: ModelActuals | null, b: ModelActuals | null): Mo
   for (const [code, x] of b.byCode) {
     const y = byCode.get(code);
     if (!y) { byCode.set(code, x); continue; }
-    byCode.set(code, { ...mergeActual(x, y), objects: y.objects + x.objects, done: y.done + x.done });
+    byCode.set(code, { ...mergeActual(x, y), objects: y.objects + x.objects, done: y.done + x.done, ...(x.marks ?? y.marks ? { marks: x.marks ?? y.marks } : {}) });
   }
   const latest = [a.latest, b.latest].filter(Boolean).sort().at(-1) ?? null;
   return { byCode, dated: a.dated + b.dated, linked: a.linked + b.linked, latest };
@@ -126,12 +153,21 @@ export function actEntries(links: LinkSet['links'], codes: readonly string[]): s
   return linkEntries(links.filter((l) => want.has(l.code)), codes);
 }
 
-/** 일보 실적 줄 합치기 — 같은 작업이면 상태만 바꾸고, 없던 것은 더한다. */
+/** 진도율 → 그 줄(100 이상이면 완료). */
+export const withPct = (p: DayProgress, pct: number): DayProgress => {
+  const v = Math.min(100, Math.max(0, Math.round(pct)));
+  return { ...p, pct: v, state: v >= 100 ? 'done' : 'work' };
+};
+
+/** 실적 한 줄의 표시(「완료」·「60%」·「진행」). */
+export const progressText = (p: DayProgress): string => (p.state === 'done' ? '완료' : p.pct !== undefined ? `${p.pct}%` : '진행');
+
+/** 일보 실적 줄 합치기 — 같은 작업이면 상태만 바꾸고(적어 둔 진도율은 그대로), 없던 것은 더한다. */
 export function mergeProgress(cur: readonly DayProgress[], add: readonly DayProgress[]): DayProgress[] {
   const out = cur.map((p) => ({ ...p }));
   for (const a of add) {
     const hit = out.find((p) => p.setup === a.setup && p.code === a.code);
-    if (hit) { if (a.state === 'done') hit.state = 'done'; } else out.push({ ...a });
+    if (hit) { if (a.state === 'done') Object.assign(hit, withPct(hit, 100)); else hit.pct ??= a.pct; } else out.push({ ...a });
   }
   return out;
 }
@@ -140,6 +176,9 @@ export function mergeProgress(cur: readonly DayProgress[], add: readonly DayProg
 export function cleanProgress(v: unknown): DayProgress[] {
   if (!Array.isArray(v)) return [];
   return v.filter((p): p is DayProgress => !!p && typeof p === 'object' && typeof (p as DayProgress).setup === 'string' && typeof (p as DayProgress).code === 'string')
-    .map((p): DayProgress => ({ setup: p.setup, code: p.code, name: String(p.name ?? p.code).slice(0, 200), state: p.state === 'done' ? 'done' : 'work' }))
+    .map((p): DayProgress => {
+      const row: DayProgress = { setup: p.setup, code: p.code, name: String(p.name ?? p.code).slice(0, 200), state: 'work' };
+      return p.state === 'done' ? withPct(row, 100) : typeof p.pct === 'number' && Number.isFinite(p.pct) ? withPct(row, p.pct) : row;
+    })
     .slice(0, 60);
 }

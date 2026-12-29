@@ -3,9 +3,9 @@
  * 계산은 today.ts(순수).
  */
 import { supabase } from '../supabase';
-import { adoptedSchedule } from './confirmed';
+import { confirmedSchedule } from './confirmedLoad';
 import { listSetups } from './setupStore';
-import { actEntries, activitiesOn, cleanProgress, dailyActuals, type ActRef, type DayProgress, type TodayAct } from './today';
+import { actEntries, activitiesOn, cleanProgress, dailyActuals, lastMark, type ActRef, type DayProgress, type TodayAct } from './today';
 
 /** 일보에 적힌 공정 실적(날짜순). `upTo` 가 있으면 그날까지. 칸이 없으면(0056 전) 빈 목록. */
 export async function listDailyProgress(projectId: string, upTo?: string): Promise<{ log_date: string; progress: DayProgress[] }[]> {
@@ -17,22 +17,21 @@ export async function listDailyProgress(projectId: string, upTo?: string): Promi
 }
 
 /**
- * 그날 할 공정 작업(현장의 모든 공정 설정). 확정 공정표가 채택한 개략 IPS 인 것만 — P6 파일을 올린 설정은 아직 건너뛴다(skipped).
+ * 그날 할 공정 작업(현장의 모든 공정 설정). 올린 P6(XER)는 자료관리에서 받아 읽고, 못 읽으면(엑셀·받기 실패) skipped.
+ * lastPct: 그날 전까지 마지막으로 적은 진도율(없으면 null).
  * 「끝남」은 그 전날까지의 일보 실적으로 판단한다(그날 아침 TBM 이 먼저라).
  */
-export async function todayActs(projectId: string, date: string): Promise<{ acts: TodayAct[]; skipped: string[]; setups: number }> {
+export async function todayActs(projectId: string, date: string): Promise<{ acts: TodayAct[]; skipped: string[]; setups: number; lastPct: (ref: ActRef) => number | null }> {
   const { records } = await listSetups(projectId);
-  if (!records.length) return { acts: [], skipped: [], setups: 0 };
+  if (!records.length) return { acts: [], skipped: [], setups: 0, lastPct: () => null };
   const rows = (await listDailyProgress(projectId, date)).filter((r) => r.log_date < date);
   const acts: TodayAct[] = [], skipped: string[] = [];
   for (const r of records) {
-    if (r.data.files?.p6?.length) { skipped.push(r.name); continue; }
-    let s: ReturnType<typeof adoptedSchedule>;
-    try { s = adoptedSchedule(r.data); } catch { continue; }
-    if (!s) continue;
+    const s = await confirmedSchedule(r.data);
+    if (!s) { if (r.data.files?.p6?.length) skipped.push(r.name); continue; }
     acts.push(...activitiesOn(s, date, { id: r.id, name: r.name }, dailyActuals(rows, r.id)));
   }
-  return { acts, skipped, setups: records.length };
+  return { acts, skipped, setups: records.length, lastPct: (ref) => lastMark(rows, ref, date)?.pct ?? null };
 }
 
 /** 고른 공정 작업들에 연결된 부재를 찾을 속성 항목(통합모델이 이것으로 정확히 고른다). */

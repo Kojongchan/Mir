@@ -26,10 +26,10 @@ import { buildXer, readSchedule, type P6Schedule } from '../../lib/p6/schedule';
 import { decodeXer, parseXer } from '../../lib/p6/xer';
 import { fetchModelObjects, type ModelObject } from '../../lib/sim45d/modelObjects';
 import { compareWithModel } from '../../lib/sim45d/qtyCompare';
-import { actualsFromModel, type ModelActuals } from '../../lib/sim45d/modelActuals';
-import { dailyActuals, dailyToActuals, mergeActuals } from '../../lib/sim45d/today';
+import type { ModelActuals } from '../../lib/sim45d/modelActuals';
+import { dailyActuals, dailyToActuals } from '../../lib/sim45d/today';
+import { setupActuals } from '../../lib/sim45d/setupActuals';
 import { listDailyProgress } from '../../lib/sim45d/todayData';
-import { wbsScope } from '../../lib/sim45d/wbsScope';
 import { splitActivities, splitQuantities } from '../../lib/sim45d/qtySplit';
 import { useDevice } from '../../lib/device';
 
@@ -243,11 +243,9 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
     try {
       const objects = (await Promise.all(models.map(m => fetchModelObjects(m.urn!, () => {})))).flat();
       setModelObjects(objects);
-      const top = s.wbs.find(w => !w.parentId);
-      const rule = confirmedSource(d)?.kind === 'draft' && top ? wbsScope(s).under(top.id) : undefined;
-      const m = actualsFromModel(objects, codes, { links: (d.links ?? []).flatMap(l => l.links), rule });
-      setModelActuals(mergeActuals(m.byCode.size ? m : null, daily));
-      if (m.byCode.size) setStatus(st => `${st} · 모델 실적(A5 실시) ${m.byCode.size}개 작업에 반영(객체 ${m.linked}/${m.dated})`);
+      const { model: m, merged } = setupActuals(d, s, objects, daily);
+      setModelActuals(merged);
+      if (m?.byCode.size) setStatus(st => `${st} · 모델 실적(A5 실시) ${m.byCode.size}개 작업에 반영(객체 ${m.linked}/${m.dated})`);
       if (dailyNote) setStatus(st => `${st}${dailyNote}`);
     } catch (e) {
       setModelActuals(daily);

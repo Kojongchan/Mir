@@ -6,6 +6,7 @@ import { ScheduleGantt } from './ScheduleGantt';
 import { ProgressChart, fmtDay, won } from './ProgressChart';
 import { PLAY_SPEED_LABEL, type PlaySpeed, type Sim45d } from './useSim45d';
 import { DAY, progressAt } from '../../lib/sim45d/timeline';
+import { progressOf } from '../../lib/sim45d/earned';
 import { QTY_CLASS_LABEL, QTY_TOLERANCE, qtyVariance, type BoqLine, type QtyRow } from '../../lib/sim45d/types';
 import { ModelQty, type ModelQtySource } from './ModelQty';
 
@@ -52,6 +53,8 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
   const s = sim.schedule;
   const range = sim.range;
   const progress = useMemo(() => (range ? progressAt(sim.acts, sim.time, sim.cost.size ? sim.cost : undefined) : null), [sim.acts, sim.time, sim.cost, range]);
+  // 공정률은 공정현황과 같은 계산(기준일이 끝날 때까지): 계획은 계획 날짜, 실적은 기록된 만큼만.
+  const rate = useMemo(() => (s ? progressOf(s, sim.cost, sim.time + DAY - 1) : null), [s, sim.cost, sim.time]);
   const linkCount = useMemo(() => new Map([...sim.links].map(([k, v]) => [k, v.length])), [sim.links]);
 
   const pickTab = (t: Tab) => { setTab(t); remember(TAB_KEY, t); if (collapsed) setCollapsed(false); };
@@ -113,10 +116,10 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
         ))}
         <div className="spacer" />
         {progress && (
-          <span className="sim-dock__kpi tabular" title="기준일의 계획 공정률 · 진행 중 작업 · 완료 작업">
-            계획 공정률 <strong>{(progress.progress * 100).toFixed(1)}%</strong>
+          <span className="sim-dock__kpi tabular" title="기준일까지의 계획·실적 공정률(공정현황과 같은 계산) · 진행 중 작업 · 완료 작업">
+            {rate && <>계획 공정률 <strong>{(rate.planned * 100).toFixed(1)}%</strong>{rate.actual !== null && <> · 실적 <strong>{(rate.actual * 100).toFixed(1)}%</strong></>}</>}
             <span className="muted"> · 진행 {progress.activeCount} · 완료 {progress.doneCount}</span>
-            {progress.cost !== null && <span className="muted"> · 누적 공사비 {won(progress.cost)} / {won(progress.costTotal ?? 0)}</span>}
+            {rate && sim.cost.size > 0 && <span className="muted"> · {rate.actual === null ? '계획' : '실적'} 공사비 {won((rate.actual ?? rate.planned) * rate.total)} / {won(rate.total)}</span>}
           </span>
         )}
         <button type="button" className="btn btn--sm btn--ghost ic-only" onClick={() => { setMaximized(m => !m); setCollapsed(false); }}
@@ -146,7 +149,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
                   <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>기성·공정현황으로 보내기</button>
                 </div>
               )}
-              <ProgressChart acts={sim.acts} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
+              <ProgressChart schedule={s} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
             </div>
           ) : tab === 'boq' ? (
             <BoqTab rows={sim.boq} note={sim.split

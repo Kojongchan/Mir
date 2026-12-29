@@ -3,7 +3,7 @@
  * 순수 계산. 부재 ↔ 작업은 6단계 BIM 연결(없으면 모델 코드)을 거꾸로 쓴다 — 새로 입력하는 것은 없다(CDE: 정보는 한 곳에, D46).
  */
 import type { P6Activity, P6Schedule } from './p6/schedule';
-import { actWhere, mergeActual, type DayProgress } from './sim45d/today';
+import { actWhere, mergeActual, progressText, type DailyActual, type DayProgress } from './sim45d/today';
 
 /** plan-*: 실적 기록이 없어 계획 날짜로만 본 상태 — 실제로 끝났다고 말하지 않는다. */
 export type MemberState = 'future' | 'active' | 'late' | 'done' | 'plan-active' | 'plan-done';
@@ -25,7 +25,7 @@ export interface MemberSetup {
   /** 계획 그대로의 공정표(실적을 넣기 전). */
   schedule: P6Schedule;
   /** 일보에 적힌 실적: 작업 코드 → 시작·완료. */
-  actuals: ReadonlyMap<string, Actual>;
+  actuals: ReadonlyMap<string, Pick<DailyActual, 'start' | 'finish' | 'marks'>>;
   /** 모델 속성의 실적(A5 실시공정)도 쓰는 대상인가(자료에 모델을 고른 대상 — 4D 와 같게). */
   modelDates: boolean;
   /** 작업 코드 → 공사비(계약 기준). */
@@ -46,6 +46,8 @@ export interface MemberAct {
   /** 합친 실적(상태 판단용)과 적힌 곳별 실적. */
   actual: Actual | null;
   sources: (Actual & { from: ActualSource })[];
+  /** 공사일보에 마지막으로 적은 진도율(누계 %). */
+  pct: number | null;
   state: MemberState;
   cost: number | null;
   /** 이 작업에 연결된 부재 수와 그중 지금 고른 것. */
@@ -114,7 +116,7 @@ function toMemberAct(setup: MemberSetup, a: P6Activity, ids: readonly number[], 
   const picked = ids.filter((id) => inside.has(id)).length || ([...inside].some((n) => nodeActs.get(n)?.includes(key)) ? 1 : 0);
   return {
     key, setup: setup.id, setupName: setup.name, code: a.code, name: a.name, where: actWhere(setup.schedule, a.wbsId),
-    planStart, planFinish, actual, sources,
+    planStart, planFinish, actual, sources, pct: log?.marks?.at(-1)?.pct ?? null,
     state: memberState(planStart, planFinish, actual ?? { start: null, finish: null }, today),
     cost: setup.cost.get(a.code) ?? null, members: ids.length, picked,
   };
@@ -133,7 +135,7 @@ export function memberEvents(input: {
   const out: MemberEvent[] = [];
   for (const l of input.logs) {
     const hits = l.progress.filter((p) => keys.has(actKey(p.setup, p.code)));
-    if (hits.length) out.push({ kind: 'log', date: l.log_date, id: l.id, title: '공사일보', note: hits.map((p) => `${p.name.split(' ').slice(-2).join(' ')} ${p.state === 'done' ? '완료' : '진행'}`).join(' · ') });
+    if (hits.length) out.push({ kind: 'log', date: l.log_date, id: l.id, title: '공사일보', note: hits.map((p) => `${p.name.split(' ').slice(-2).join(' ')} ${progressText(p)}`).join(' · ') });
   }
   for (const t of input.tbms) {
     if (t.acts.some((a) => keys.has(actKey(a.setup, a.code))) || (t.objects.length > 0 && input.touches(t.objects))) {

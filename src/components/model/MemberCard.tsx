@@ -115,7 +115,7 @@ function ActRow({ a, today, projectId }: { a: MemberAct; today: string; projectI
         <dt>실적</dt>
         <dd>
           {!a.sources.length && <span className="muted">기록 없음</span>}
-          {a.sources.map((s) => <div key={s.from}>{day(s.start)} ~ {s.finish ? day(s.finish) : '진행 중'}<span className="muted"> · {ACTUAL_SOURCE_LABEL[s.from]}</span></div>)}
+          {a.sources.map((s) => <div key={s.from}>{day(s.start)} ~ {s.finish ? day(s.finish) : s.from === 'log' && a.pct !== null ? `진행 중 ${a.pct}%` : '진행 중'}<span className="muted"> · {ACTUAL_SOURCE_LABEL[s.from]}</span></div>)}
         </dd>
         {a.cost !== null && a.cost > 0 && (
           <><dt>공사비</dt><dd>{won(a.cost)}원 <span className="muted">작업 전체{a.members > 1 && ` · 부재 ${a.members.toLocaleString()}개`}</span></dd></>

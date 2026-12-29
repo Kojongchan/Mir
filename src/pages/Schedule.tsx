@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProjectRole } from '../auth/useProjectRole';
+import { AutoProgress } from '../components/progress/AutoProgress';
+import { useSiteProgress } from '../components/progress/useSiteProgress';
 import { TrendChart } from '../components/TrendChart';
+import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { errMessage } from '../lib/errors';
 import {
   ddayLabel,
@@ -49,6 +52,10 @@ export function Schedule() {
   const [monthly, setMonthly] = useState<MonthlyRecord[]>([]);
   const [rec, setRec] = useState({ ym: todayISO().slice(0, 7), planned_pct: 0, actual_pct: 0, billing_amount: 0 });
   const [msg, setMsg] = useState('');
+  // 공정률 자동 계산(2단계 시험 — TBM 시험 메뉴를 켠 현장만). 확정 공정표가 없으면 예전처럼 손 입력.
+  const { enabled: menus, ready } = useProjectMenus(projectId);
+  const autoOn = isMenuOn(menus, 'tbm');
+  const auto = useSiteProgress(projectId, autoOn);
   const trackRef = useRef<HTMLDivElement>(null);
   const [trackW, setTrackW] = useState(1000);
   useEffect(() => {
@@ -126,6 +133,10 @@ export function Schedule() {
         <button onClick={() => navigate(`/project/${projectId}/4d5d`)}>공정·공사비(4D/5D) 열기 →</button>
       </div>
 
+      {ready && auto.load?.progress && <AutoProgress projectId={projectId} load={auto.load} monthly={monthly} canEdit={canEdit} onChanged={refreshMonthly} />}
+      {ready && auto.loading && <section className="card auto-prog__loading" aria-busy="true"><span className="skeleton" /><p className="muted">공정표와 실적을 모아 공정률을 계산하는 중…</p></section>}
+      {auto.error && <p className="auto-prog__warn">공정률 자동 계산을 하지 못했습니다: {auto.error}</p>}
+
       {/* ---- 마일스톤 타임라인 ---- */}
       <section className="card">
         <h3>마일스톤 타임라인 <span className="muted">(착공 → 준공)</span></h3>
@@ -154,8 +165,8 @@ export function Schedule() {
         )}
       </section>
 
-      {/* ---- 진도 곡선 (S-curve) ---- */}
-      <section className="card">
+      {/* ---- 진도 곡선 (S-curve) — 자동 계산이 되는 현장은 위에 ---- */}
+      {ready && !auto.loading && !auto.load?.progress && <section className="card">
         <h3>진도 곡선 <span className="muted">(월별 계획 vs 실적 %)</span></h3>
         <TrendChart
           height={240}
@@ -213,7 +224,7 @@ export function Schedule() {
           </p>
         )}
         {msg && <p className="muted dash-msg">{msg}</p>}
-      </section>
+      </section>}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Area,
@@ -19,6 +19,9 @@ import { Icon } from '../components/icons/Icon';
 import { countOpenIssues } from '../lib/issues';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { TodaySite } from '../components/TodaySite';
+import { basisText } from '../components/progress/AutoProgress';
+import { useSiteProgress } from '../components/progress/useSiteProgress';
+import { currentLine, monthLines } from '../lib/sim45d/siteProgress';
 import {
   addMilestone,
   daysSince,
@@ -78,6 +81,7 @@ export function Dashboard() {
   // 처음 읽는 동안 0 %·0건으로 보이지 않게(실제 값으로 읽힌다).
   const [loaded, setLoaded] = useState(false);
   const [edit, setEdit] = useState(false);
+  const auto = useSiteProgress(projectId, tbmOn);
   const [msg, setMsg] = useState('');
 
   // editable draft of project_info
@@ -178,15 +182,21 @@ export function Dashboard() {
 
   // chronological series for charts (lists come newest-first)
   const logsAsc = [...logs].reverse();
-  const progress = (info && Number(info.progress_pct)) || 0;
+  // 공정률: 자동 계산이 되는 현장은 공정현황과 같은 값(이번 달을 고쳤으면 고친 값), 아니면 손 입력.
+  const autoP = auto.load?.progress ?? null;
+  const autoLines = useMemo(() => (autoP ? monthLines(autoP.months, monthly) : null), [autoP, monthly]);
+  const nowLine = autoLines ? currentLine(autoLines) : null;
+  const progress = autoP ? nowLine?.actual ?? autoP.actual ?? 0 : (info && Number(info.progress_pct)) || 0;
+  const plannedNow = nowLine?.planned ?? autoP?.planned ?? 0;
   const sinceStart = daysSince(info?.start_date ?? null);
   const latest = logs[0];
   const manpowerData = logsAsc.map((l) => ({ d: l.log_date.slice(5), 인력: l.manpower }));
-  const monthlyData = monthly.map((m) => ({
+  const monthlyData = autoLines ? autoLines.map((l) => ({ ym: l.ym, 계획: l.planned, 실적: l.actual })) : monthly.map((m) => ({
     ym: m.ym,
     계획: Number(m.planned_pct),
     실적: Number(m.actual_pct),
   }));
+  const billed = autoLines ? autoLines.reduce((s, l) => s + (l.actual === null ? 0 : l.billing ?? 0), 0) : monthly.reduce((s, m) => s + Number(m.billing_amount), 0);
 
   return (
     <div className="dash">
@@ -216,11 +226,12 @@ export function Dashboard() {
       <section className="bento-grid">
         {/* HERO — 전체 진행률 */}
         <article className="bento-hero">
-          <div className="kpi__label">전체 진행률</div>
+          <div className="kpi__label">{autoP ? '공정률 (자동 계산)' : '전체 진행률'}</div>
           <div className="kpi__value tabular">
-            {progress.toFixed(0)}<span className="unit">%</span>
+            {auto.loading ? '…' : autoP ? (autoP.known || nowLine?.editId ? progress.toFixed(1) : '—') : progress.toFixed(0)}<span className="unit">%</span>
           </div>
           <progress className="progress-bar" value={Math.min(100, progress)} max={100} />
+          {autoP && <button type="button" className="kpi__meta bento-hero__link" onClick={() => navigate(`/project/${projectId}/schedule`)}>계획 {plannedNow.toFixed(1)}% · {basisText(autoP)} →</button>}
           {info?.summary && <div className="kpi__meta">{info.summary}</div>}
         </article>
 
@@ -307,7 +318,7 @@ export function Dashboard() {
 
         {/* CHART — 기성 계획 vs 실적 (2계열: 범례 + 색+선유형 이중 인코딩) */}
         <article className="bento-chart card">
-          <h3>기성 현황 <span className="muted">(계획 vs 실적 %)</span></h3>
+          <h3>{autoP ? '공정률' : '기성 현황'} <span className="muted">(계획 vs 실적 %)</span></h3>
           <div className="dash-chart">
             {monthlyData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -327,7 +338,7 @@ export function Dashboard() {
           <div className="dash-chart-legend" aria-hidden>
             <span><i style={{ borderTopColor: 'var(--chart-1)' }} /> 실적</span>
             <span><i style={{ borderTopColor: 'var(--chart-2)', borderTopStyle: 'dashed' }} /> 계획</span>
-            <span className="muted">누적 기성 {formatAmount(monthly.reduce((s, m) => s + Number(m.billing_amount), 0))}원</span>
+            <span className="muted">{autoP ? '누적 실적 금액' : '누적 기성'} {formatAmount(billed)}원</span>
           </div>
         </article>
 
@@ -355,7 +366,7 @@ export function Dashboard() {
           <div className="dash-edit-row">
             <label>착공일<input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></label>
             <label>준공 예정<input type="date" value={draft.end_date} onChange={(e) => setDraft({ ...draft, end_date: e.target.value })} /></label>
-            <label>전체 진행률(%)<input type="number" min={0} max={100} step={0.1} value={draft.progress_pct} onChange={(e) => setDraft({ ...draft, progress_pct: Number(e.target.value) })} /></label>
+            {!autoP && <label>전체 진행률(%)<input type="number" min={0} max={100} step={0.1} value={draft.progress_pct} onChange={(e) => setDraft({ ...draft, progress_pct: Number(e.target.value) })} /></label>}
             <button className="primary" onClick={onSaveInfo}>저장</button>
           </div>
           <div className="dash-edit-row">
@@ -397,8 +408,9 @@ export function Dashboard() {
         </section>
       )}
 
-      {/* ---- 월별 실적 편집 표 ---- */}
-      {edit && (
+      {/* ---- 월별 실적 편집 표 — 자동 계산이 되는 현장은 공정현황의 「고치기」로 ---- */}
+      {edit && autoP && <p className="muted">공정률은 공정현황에서 자동으로 계산됩니다. 고칠 달이 있으면 <button className="cde-link" onClick={() => navigate(`/project/${projectId}/schedule`)}>공정현황 → 고치기</button>를 쓰세요.</p>}
+      {edit && !autoP && (
         <section className="dash-edit card">
           <h3>월별 계획·실적·기성 입력</h3>
           <div className="dash-edit-row">

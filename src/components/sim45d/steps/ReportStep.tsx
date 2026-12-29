@@ -3,7 +3,8 @@ import { AiConnectContext } from './aiConnect';
 import { listDailyLogs } from '../../../lib/dashboard';
 import { checkSchedule } from '../../../lib/p6/check';
 import { accBoqSheet, boqLines, boqSections, guessBoqSection, type BoqLine } from '../../../lib/sim45d/docText';
-import { phaseAt, progressAt } from '../../../lib/sim45d/timeline';
+import { phaseAt } from '../../../lib/sim45d/timeline';
+import { progressOf } from '../../../lib/sim45d/earned';
 import { AiBox, AiStatus, fmtWon, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 import { codeMapOf } from '../../../lib/sim45d/setup';
@@ -44,19 +45,20 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
   const facts = () => {
     if (!s) return {};
     const t = sim.time;
-    const p = progressAt(sim.acts, t, sim.cost.size ? sim.cost : undefined);
+    const p = progressOf(s, sim.cost, t + DAY - 1);
     const names = new Map(s.activities.map(a => [a.code, a.name]));
     const by = (filter: (a: (typeof sim.acts)[number]) => boolean, limit = 40) => sim.acts.filter(a => !a.summary && filter(a)).slice(0, limit)
       .map(a => ({ code: a.code, name: names.get(a.code), start: ymd(a.start), finish: ymd(a.end - 1) }));
     return {
       공정표: { 이름: s.projectName, 기준일: s.dataDate?.slice(0, 10), 작업수: s.activities.length, 시작: sim.range && ymd(sim.range.start), 종료: sim.range && ymd(sim.range.end) },
       조회일: ymd(t),
-      조회일_계획공정률: `${(p.progress * 100).toFixed(1)}%`,
+      조회일_계획공정률: `${(p.planned * 100).toFixed(1)}%`,
+      ...(p.actual !== null ? { 조회일_실적공정률: `${(p.actual * 100).toFixed(1)}%` } : {}),
       조회일_진행중_작업수: sim.acts.filter(a => !a.summary && phaseAt(a, t) === 'active').length,
       조회일_진행중_작업: by(a => phaseAt(a, t) === 'active'),
       앞으로_30일_안에_끝나는_작업: by(a => a.end - 1 >= t && a.end - 1 < t + 30 * DAY),
       앞으로_30일_안에_시작하는_작업: by(a => a.start >= t && a.start < t + 30 * DAY),
-      ...(sim.cost.size ? { 조회일_누적공사비_계획: fmtWon(p.cost ?? 0), 총공사비_계획: fmtWon(p.costTotal ?? 0) } : {}),
+      ...(sim.cost.size ? { 조회일_누적공사비_계획: fmtWon(p.planned * p.total), ...(p.actual !== null ? { 조회일_누적공사비_실적: fmtWon(p.actual * p.total) } : {}), 총공사비_계획: fmtWon(p.total) } : {}),
       검토결과_건수: check?.counts ?? {},
       BIM_연결_객체수: linkCount,
     };

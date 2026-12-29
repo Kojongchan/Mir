@@ -65,11 +65,3 @@ test('4D state: active painted, future hidden (or grey), done and unlinked untou
   assert.equal(done.painted, 0);
   assert.deepEqual(done.hidden, []);
 });
-
-test('S-curve rises from 0 to 1 across the range', () => {
-  const curve = tl.sCurve(acts, tl.scheduleRange(acts), undefined, 10);
-  assert.equal(curve.length, 11);
-  assert.equal(curve[0].progress, 0);
-  assert.equal(curve[10].progress, 1);
-  for (let i = 1; i < curve.length; i++) assert.ok(curve[i].progress >= curve[i - 1].progress);
-});

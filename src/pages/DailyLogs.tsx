@@ -23,7 +23,8 @@ import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { getTbm, getTbmAreaImage, listAcksFor, listTbmOnDate } from '../lib/tbm/data';
 import { dailyFromTbm, mergeContent, mergeCrews, type DailyFromTbm } from '../lib/tbm/daily';
 import { openBimView } from '../lib/bimView';
-import { cleanProgress, mergeProgress, type DayProgress, type TodayAct } from '../lib/sim45d/today';
+import { cleanProgress, mergeProgress, progressText, type ActRef, type DayProgress, type TodayAct } from '../lib/sim45d/today';
+import { DayProgressRows } from '../components/progress/DayProgressRows';
 import { todayActs } from '../lib/sim45d/todayData';
 
 type Form = {
@@ -92,7 +93,7 @@ function printLog(log: DailyLog, projectName: string, w: Window | null = window.
     <tr><th colspan="2">계</th><td class="n">${sumOf(equips) || log.equipment}</td></tr></tbody></table>
 </div>
 <table><tr><th>작업 내용</th></tr><tr><td class="content">${esc(log.content || '')}</td></tr></table>
-${log.progress?.length ? `<table><thead><tr><th>공정 실적 (4D 작업)</th><th style="width:16%">작업 코드</th><th style="width:12%">상태</th></tr></thead><tbody>${log.progress.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.code)}</td><td>${p.state === 'done' ? '완료' : '진행'}</td></tr>`).join('')}</tbody></table>` : ''}
+${log.progress?.length ? `<table><thead><tr><th>공정 실적 (4D 작업)</th><th style="width:16%">작업 코드</th><th style="width:12%">진도율(누계)</th></tr></thead><tbody>${log.progress.map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.code)}</td><td>${progressText(p)}</td></tr>`).join('')}</tbody></table>` : ''}
 ${log.safety ? `<table><tr><th colspan="4">안전 관리 (TBM ${log.safety.tbm.length}건 · 확인 서명 ${log.safety.attendees}명${log.safety.bad.length ? ` · 몸 상태 나쁨 ${log.safety.bad.length}명` : ''})</th></tr>
   <tr><th>TBM</th><th>작업반·반장</th><th>작업 위치·위험</th><th>서명</th></tr>
   ${log.safety.tbm.map((t) => `<tr><td>${esc(t.title)}</td><td>${esc([t.crew, t.leader].filter(Boolean).join(' · ') || '—')}</td><td>${esc([t.place, t.hazards.join('·')].filter(Boolean).join(' / ') || '—')}</td><td class="n">${t.acks}명${t.bad ? ` (나쁨 ${t.bad})` : ''}</td></tr>`).join('')}
@@ -134,13 +135,13 @@ export function DailyLogs() {
   const [tbmOpen, setTbmOpen] = useState(false);
   const [pick, setPick] = useState({ weather: true, content: true, crews: true, safety: true, photos: true, progress: true });
   // 메뉴 연계 ③: 그날 공정(4D) 작업 — 일보 공정 실적으로 더해 4D 실적이 된다.
-  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; skipped: string[] } | null>(null);
+  const [acts, setActs] = useState<{ date: string; list: TodayAct[]; skipped: string[]; lastPct: (ref: ActRef) => number | null } | null>(null);
   const [actsOpen, setActsOpen] = useState(false);
   useEffect(() => {
     setActs(null); setActsOpen(false);
     if (!tbmOn || !form.log_date) return;
     let live = true;
-    void todayActs(projectId, form.log_date).then((r) => { if (live) setActs({ date: form.log_date, list: r.acts, skipped: r.skipped }); }).catch(() => {});
+    void todayActs(projectId, form.log_date).then((r) => { if (live) setActs({ date: form.log_date, list: r.acts, skipped: r.skipped, lastPct: r.lastPct }); }).catch(() => {});
     return () => { live = false; };
   }, [tbmOn, projectId, form.log_date]);
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
@@ -283,7 +284,6 @@ export function DailyLogs() {
     setForm((f) => ({ ...f, progress: mergeProgress(f.progress, list.map((a) => ({ setup: a.setup, code: a.code, name: a.text, state: 'work' as const }))) }));
     setActsOpen(false);
   };
-  const setProgress = (i: number, state: DayProgress['state']) => setForm((f) => ({ ...f, progress: f.progress.map((p, k) => (k === i ? { ...p, state } : p)) }));
   const freshActs = (acts?.list ?? []).filter((a) => !form.progress.some((p) => p.setup === a.setup && p.code === a.code));
 
   const setCrew = (i: number, patch: Partial<CrewLine>) => setForm((f) => ({ ...f, crews: f.crews.map((c, k) => (k === i ? { ...c, ...patch } : c)) }));
@@ -404,7 +404,7 @@ export function DailyLogs() {
           <div className="daily-prog">
             <div className="daily-form__h">
               <strong>공정 실적 (4D)</strong>
-              <span className="muted">적은 작업은 공정·공사비(4D) 화면의 실적 시작·완료일이 됩니다</span>
+              <span className="muted">그날까지의 누계 진도율(%). 4D 와 공정현황의 공정률이 이 값으로 계산됩니다</span>
               {freshActs.length > 0 && <button type="button" className="btn btn--sm" aria-expanded={actsOpen} onClick={() => setActsOpen((o) => !o)}>오늘 공정에서 더하기 ({freshActs.length})</button>}
             </div>
             {actsOpen && (
@@ -422,20 +422,10 @@ export function DailyLogs() {
               </div>
             )}
             {form.progress.length === 0 ? (
-              <p className="muted daily-form__empty">{acts && !acts.list.length ? (acts.skipped.length ? `이 날 공정 작업이 없습니다(P6 파일로 올린 공정 「${acts.skipped.join('·')}」은 아직 못 불러옵니다).` : '이 날 계획된 공정(4D) 작업이 없습니다.') : '오늘 진행·완료한 공정 작업을 더하면 4D 실적으로 이어집니다.'}</p>
+              <p className="muted daily-form__empty">{acts && !acts.list.length ? (acts.skipped.length ? `이 날 공정 작업이 없습니다(「${acts.skipped.join('·')}」의 공정표 파일을 읽지 못했습니다).` : '이 날 계획된 공정(4D) 작업이 없습니다.') : '오늘 한 공정 작업을 더하고 진도율을 적으면 공정률이 자동으로 계산됩니다.'}</p>
             ) : (
-              <ul className="daily-prog__list">
-                {form.progress.map((p, i) => (
-                  <li key={`${p.setup}|${p.code}`}>
-                    <span className="daily-prog__name">{p.name}<small>{p.code}</small></span>
-                    <span className="daily-prog__state" role="radiogroup" aria-label={`${p.name} 상태`}>
-                      <button type="button" className={p.state === 'work' ? 'is-on' : ''} aria-pressed={p.state === 'work'} onClick={() => setProgress(i, 'work')}>진행 중</button>
-                      <button type="button" className={p.state === 'done' ? 'is-on is-done' : ''} aria-pressed={p.state === 'done'} onClick={() => setProgress(i, 'done')}>오늘 완료</button>
-                    </span>
-                    <button type="button" className="ic-only" aria-label={`${p.name} 빼기`} onClick={() => setForm((f) => ({ ...f, progress: f.progress.filter((_, k) => k !== i) }))}>✕</button>
-                  </li>
-                ))}
-              </ul>
+              <DayProgressRows rows={form.progress} date={form.log_date} acts={acts?.list ?? []} lastPct={acts?.lastPct ?? (() => null)}
+                onChange={(progress) => setForm((f) => ({ ...f, progress }))} />
             )}
           </div>
         )}
@@ -534,7 +524,7 @@ export function DailyLogs() {
                             <strong>공정 실적 (4D) — {(l.progress ?? []).length}건</strong>
                             <ul className="daily-prog__list">
                               {(l.progress ?? []).map((p) => (
-                                <li key={`${p.setup}|${p.code}`}><span className="daily-prog__name">{p.name}<small>{p.code}</small></span><span className={`daily-prog__badge${p.state === 'done' ? ' is-done' : ''}`}>{p.state === 'done' ? '완료' : '진행'}</span></li>
+                                <li key={`${p.setup}|${p.code}`}><span className="daily-prog__name">{p.name}<small>{p.code}</small></span><span className={`daily-prog__badge${p.state === 'done' ? ' is-done' : ''}`}>{progressText(p)}</span></li>
                               ))}
                             </ul>
                             <Link to={`/project/${projectId}/4d5d`} className="daily-prog__link">공정·공사비(4D)에서 보기 →</Link>
