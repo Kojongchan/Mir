@@ -2,75 +2,77 @@
 /**
  * 신엔진 시험(D41) — WebGPU 덩어리(클러스터) 엔진. 기존 3D 엔진(src/viewer2)과 코드·상태·데이터를 공유하지 않는다.
  *
- * 매 프레임: 그래픽 칩이 올라와 있는 덩어리마다 ① 거리별 단계 고르기(화면 오차 ≤ 기준 px) ② 화면 밖 제외를 하고, 남은
- * 덩어리만 간접 그리기(drawIndirect) 한 번으로 그린다. 페이지(덩어리 묶음)는 보는 곳에 필요한 것만 받아 오고, 굵은 단계부터
- * 올라오므로 받는 중에도 구멍 대신 거친 모양이 보인다.
+ * 모델 전체를 늘 메모리에 띄워 두고(보통 4 cm 정밀도 — residency.ts), 매 그림 그래픽 칩이 ① 거리별 단계 ② 화면 밖 ③ 다른 것에 가려진
+ * 덩어리를 스스로 골라내 보이는 것만 그린다(visibility.ts). 4 cm 보다 잔 모양이 1화소를 넘는 아주 가까운 곳만 더 받는다.
+ * 처음 열 때는 화면에 필요한 것부터 받고, 굵은 단계부터 올라오므로 받는 중에도 구멍 대신 거친 모양이 보인다.
  */
 import CameraControls from 'camera-controls';
 import { Box3, Matrix4, PerspectiveCamera, Quaternion, Raycaster, Sphere, Spherical, Vector2, Vector3, Vector4 } from 'three';
-import { CLUSTER_WORDS, NO_PAGE, type DecodedPage, type LabIndex, type LabPage } from './format';
-import { COMPOSITE_WGSL, CULL_WGSL, DRAW_WGSL, FIX_WGSL } from './shaders';
+import { ATTR_WORDS, CLUSTER_WORDS, NO_PAGE, VERTEX_WORDS, tileTable, type LabIndex, type PackedPage } from './format';
+import type { WorkerJob, WorkerReply } from './pageWorker';
+import { Rooms, nextRun, planWhole, type PlanPage, type WholePlan } from './residency';
+import { COMPOSITE_WGSL, DRAW_WGSL, FIX_WGSL } from './shaders';
 import { TerrainLayer } from './terrain';
+import { COUNTER_WORDS, DRAW_AT, LIST_SIZE, Visibility, readCounters, type VisibilityCounts } from './visibility';
 
 CameraControls.install({ THREE: { Vector2, Vector3, Vector4, Quaternion, Matrix4, Spherical, Box3, Sphere, Raycaster } });
 
 const SAMPLES = 4;
+/** 가까운 면(m). */
+const NEAR = 0.05;
 const CLEAR = { r: 0.78, g: 0.84, b: 0.9, a: 1 };
-const MAX_IN_FLIGHT = 10;
+const MB = 1048576;
+/** 동시에 받는 묶음: 화면에 필요한 것 · 전체 띄우기(뒤에서). 저장된 것을 읽을 때는 더 많이. */
+const URGENT_JOBS = 10, BACK_JOBS = 3, BACK_JOBS_CACHED = 8;
+const URGENT_BYTES = 1 * MB, BACK_BYTES = 2 * MB;
+/** 급한 정도에 더하는 값: 화면 안 > 곧 볼 곳(prepare) > 화면 밖. */
+const ON_SCREEN = 1e9, SOON = 1e6;
+/** 올라온 쪽을 그래픽 메모리에 올리는 데 한 장에서 쓸 시간(ms) — 움직이는 중에도 끊기지 않게. */
+const UPLOAD_MS = 5;
 
-/** 첫 칸부터 맞는 빈자리를 찾는 구간 할당(놓으면 이웃 빈자리와 합침). */
-/** GPU 에 둘 형상 상한(MB): 기기 메모리에 맞춰(내장 그래픽은 시스템 메모리를 나눠 씀). 8 GB 이상 768, 4 GB 512, 그 아래 384. */
-function defaultPoolMB(): number {
+/** 형상에 쓸 그래픽 메모리(MB): 전체 띄우기 몫의 상한 · 가까운 곳 몫. 기기 메모리에 맞춘다(내장 그래픽은 시스템 메모리를 나눠 씀). */
+function defaultRoom(): { whole: number; near: number } {
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  return mem >= 8 ? 768 : mem >= 4 ? 512 : 384;
+  return mem >= 8 ? { whole: 560, near: 160 } : mem >= 4 ? { whole: 280, near: 96 } : { whole: 180, near: 64 };
 }
 
-class RangeAllocator {
-  private free: [number, number][];
-  used = 0;
-  constructor(readonly capacity: number) { this.free = [[0, capacity]]; }
-  alloc(n: number): number {
-    for (let i = 0; i < this.free.length; i++) {
-      const [s, len] = this.free[i];
-      if (len < n) continue;
-      if (len === n) this.free.splice(i, 1); else this.free[i] = [s + n, len - n];
-      this.used += n;
-      return s;
-    }
-    return -1;
-  }
-  release(s: number, n: number): void {
-    let i = 0;
-    while (i < this.free.length && this.free[i][0] < s) i++;
-    this.free.splice(i, 0, [s, n]);
-    this.used -= n;
-    // 앞뒤와 합치기
-    if (i + 1 < this.free.length && this.free[i][0] + this.free[i][1] === this.free[i + 1][0]) { this.free[i][1] += this.free[i + 1][1]; this.free.splice(i + 1, 1); }
-    if (i > 0 && this.free[i - 1][0] + this.free[i - 1][1] === this.free[i][0]) { this.free[i - 1][1] += this.free[i][1]; this.free.splice(i, 1); }
-  }
-  /** 쓰인 칸의 끝(이 뒤는 비어 있음). */
-  get high(): number {
-    const last = this.free[this.free.length - 1];
-    return last && last[0] + last[1] === this.capacity ? last[0] : this.capacity;
-  }
-}
+type DrawPipes = { opaque: GPURenderPipeline; glassBack: GPURenderPipeline; glass: GPURenderPipeline };
 
-type Frontier = { q: number; x: number; y: number; z: number; r: number; e: number };
 type Resident = {
-  global: number; tile: number; c0: number; cn: number; v0: number; vn: number; t0: number; tn: number;
-  frontier: Frontier[]; dependents: number; lastWanted: number; root: boolean; bytes: number;
-  /** 이번 화면에서 이 페이지를 원하는 정도(화면 오차 px, 클수록 급함) — 풀이 찼을 때 덜 급한 것부터 내린다. */
+  global: number;
+  /** 덩어리 칸의 시작과 수, 쪽 칸. */
+  c0: number; cn: number; slot: number;
+  /** 잡은 자리와 크기(Rooms: 덩어리 · 꼭짓점 · 삼각형 · 색번호 · 쪽 칸). */
+  at: number[]; need: number[];
+  /** 더 고운 묶음들(묶음마다 구·오차 5칸)과 그 쪽, 모두 감싸는 구. */
+  fine: Float32Array; finePage: Uint32Array; bound: Float32Array;
+  /** 더 고운 묶음 가운데 늘 떠 있지 않은 것이 있나 — 없으면 전체가 뜬 뒤에는 살펴볼 것이 없다. */
+  loose: boolean;
+  dependents: number; lastWanted: number; bytes: number;
+  /** 이번 화면에서 이 쪽을 원하는 정도(클수록 급함) — 자리가 찼을 때 덜 급한 것부터 내린다. */
   pri: number;
 };
 
+/** 단계별 GPU 시간(ms) — 기기가 시간 재기를 지원할 때만. */
+export type GpuTimes = { pick: number; first: number; hidden: number; second: number; finish: number; total: number };
+
 export type LabStats = {
   fps: number; clusters: number; triangles: number; resident: number; requests: number; loadedMB: number;
+  /** 가까운 곳 몫이 찬 정도(%). */
   poolPct: number; gpu: string; frameMs: number; tau: number; firstMs: number | null; settledMs: number | null;
+  /** 움직이는 동안 실제로 그린 장수와 초당 장수(화면 갱신 횟수가 아니라). */
   moveFps: number; moveFrames: number;
   /** 지형(항공사진) 삼각형(이번 그림) · 올라온 지형 조각 수. */
   terrainTriangles: number; terrainTiles: number;
   /** 그리는 화소(가로×세로). */
   drawW: number; drawH: number;
+  /** 전체 띄우기: 올라온 쪽 / 전체 쪽 · 정밀도(m) · 다 뜬 때(ms, 아직이면 null). */
+  wholeDone: number; wholeTotal: number; wholeError: number; wholeMs: number | null;
+  /** 가림 시험에 들어간 덩어리(단계·화면 밖을 통과한 것). */
+  candidates: number;
+  gpuMs: GpuTimes | null;
+  /** 형상에 잡은 그래픽 메모리(MB). */
+  poolMB: number;
 };
 
 export type LabOptions = {
@@ -84,7 +86,7 @@ export type LabOptions = {
   onError?: (message: string) => void;
   /** 작업자 스크립트 주소(시험용 묶음에서만; 앱은 비워 둔다). */
   workerUrl?: string | URL;
-  /** GPU 에 둘 형상 상한(MB, 기본 256) — 꼭짓점·삼각형·덩어리 풀을 이 비율로 나눈다. */
+  /** 전체 띄우기에 쓸 그래픽 메모리 상한(MB) — 이 안에 전체가 들어가는 가장 고운 정밀도를 고른다. 비우면 기기 메모리에 맞춤. */
   poolMB?: number;
 };
 
@@ -93,8 +95,7 @@ export class LabEngine {
   readonly controls: CameraControls;
   /** 허용 화면 오차(px). 작을수록 곱게(삼각형↑). */
   tau = 1;
-  /** 점검 스위치(셰이더 counts.z): 1 화면 밖 제외 끔, 2 단계 고르기 끔. */
-  debugFlags = 0;
+  private occlusion = true;
   private device!: GPUDevice;
   private context!: GPUCanvasContext;
   private format!: GPUTextureFormat;
@@ -104,62 +105,75 @@ export class LabEngine {
   private disposed = false;
   private index: LabIndex | null = null;
   private opts!: LabOptions;
-  /**
-   * 페이지 묶음(v1 = 변환본 타일, v2 = 공간 블록)과 전역 페이지 번호. 기댐(먼저 있어야 할 페이지)은 전역 번호로 풀어 둔다.
-   * v2 는 꼭짓점마다 원본 타일 번호(위치 흐름 넷째 칸)로 좌표를 되돌린다(vtxTile).
-   */
-  private pageBase: number[] = [];
-  private pageTile: Int32Array = new Int32Array(0); // 전역 페이지 → 묶음 번호
-  private pageLocal: Int32Array = new Int32Array(0);
-  private groups: { file: string; pages: LabPage[] }[] = [];
-  private pageDeps: number[][] = [];
-  /** schedule() 한 번 안에서 본 페이지(번호표·그때 우선순위). */
-  private needSeen = new Uint32Array(0);
-  private needPri = new Float32Array(0);
-  private needStamp = 0;
+  /** 모든 쪽(전역 번호 순, 파일 이름까지 정해 둠)과 먼저 있어야 할 쪽(전역 번호). */
+  private pages: (PlanPage & { base: number; tile: number })[] = [];
+  private deps: number[][] = [];
   private rootPages: number[] = [];
-  private vtxTile = false;
-  private state: Uint8Array = new Uint8Array(0); // 0 없음 · 1 받는 중 · 2 올라옴
+  /** 늘 띄워 두는 쪽들. */
+  private whole: WholePlan = { error: Infinity, pages: [], gpuBytes: 0, downloadBytes: 0 };
+  private pinned: Uint8Array = new Uint8Array(0);
+  private wholeCursor = 0;
+  private wholeDone = 0;
+  /** 0 없음 · 1 받는 중(또는 올릴 차례를 기다림) · 2 올라옴 */
+  private state: Uint8Array = new Uint8Array(0);
   private residents = new Map<number, Resident>();
   private residentBits: Uint32Array<ArrayBuffer> = new Uint32Array(0);
+  /** schedule() 한 번 안에서 본 쪽(번호표·그때 급한 정도). */
+  private needSeen = new Uint32Array(0);
+  private needPri = new Float64Array(0);
+  private needStamp = 0;
+  private scheduledAt = 0;
+  /** 곧 볼 것 같은 곳: 그곳을 화면에 맞췄을 때의 가운데·반지름과 가장 가까운 거리(m). */
+  private soon: { x: number; y: number; z: number; r: number; near: number }[] = [];
+  /** 받았지만 먼저 있어야 할 쪽을 기다리거나 올릴 차례를 기다리는 쪽. */
+  private arrived = new Map<number, { page: PackedPage; bytes: number }>();
   private workers: Worker[] = [];
   private nextWorker = 0;
   private nextJob = 1;
-  private jobs = new Map<number, (r: { pages?: DecodedPage[]; bytes?: number; error?: string }) => void>();
-  private inFlight = 0;
+  private jobs = new Map<number, { pages: number[]; back: boolean; at: number }>();
+  private urgentJobs = 0;
+  private backJobs = 0;
+  /** 이번에 저장된 것에서 읽었나(그러면 더 많이 한꺼번에). */
+  private fromCache = false;
+  private failures = 0;
+  private retryAt = 0;
+  /** 지금 화면에 필요한데 아직 안 올라온 쪽 수(0 이면 이 시점은 다 고움)와, 그 수가 지금 카메라 것인지. */
+  private urgentOpen = 1;
+  private asked = false;
   private loadedBytes = 0;
   private lastTick = 0;
-  private clusterAlloc!: RangeAllocator;
-  private vertexAlloc!: RangeAllocator;
-  private triangleAlloc!: RangeAllocator;
+  private rooms!: Rooms;
+  private pageHigh = 0;
+  private roomMB = 0;
   // GPU 자원
   private frameBuf!: GPUBuffer;
   private clusterBuf!: GPUBuffer;
   private vertexBuf!: GPUBuffer;
   private triangleBuf!: GPUBuffer;
+  private attrBuf!: GPUBuffer;
+  private pageBuf!: GPUBuffer;
   private tileBuf!: GPUBuffer;
   private residentBuf!: GPUBuffer;
-  private visibleBuf!: GPUBuffer;
-  private argsBuf!: GPUBuffer;
-  private argsRead!: GPUBuffer;
   private objectBuf!: GPUBuffer;
+  private vis!: Visibility;
+  private counts: VisibilityCounts = readCounters(new Uint32Array(COUNTER_WORDS));
+  private countRead!: GPUBuffer;
+  private timeRead: GPUBuffer | null = null;
+  private timeBuf: GPUBuffer | null = null;
+  private times: GPUQuerySet | null = null;
+  private gpuMs: GpuTimes | null = null;
   private terrain: TerrainLayer | null = null;
   private selected = 0;
   /** 부재별 상태(셰이더 objects 와 같은 내용): 1 숨김 · 2 선택 · 4 강조. */
   private objState = new Uint32Array(1 << 20);
-  /** 받을 차례의 급한 정도(요청 때 기록). */
-  private reqPri = new Map<number, number>();
   /** 풀이 차서 못 올린 요청의 급한 정도: 이보다 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉬고(같은 페이지를 다시 받는 것 방지). */
   private blockedPri = 0;
-  private cullPipe!: GPUComputePipeline;
-  private opaquePipe!: GPURenderPipeline;
-  /** 투명 부재: 뒷면 먼저, 앞면 나중(기존 화면 three 의 양면 투명과 같은 순서) — 한 번에 섞으면 안쪽 면이 위에 덮여 비어 보였다. */
-  private glassBackPipe!: GPURenderPipeline;
-  private glassPipe!: GPURenderPipeline;
+  /** 그리기 파이프라인: 단면이 꺼져 있을 때 / 켜져 있을 때(화소 버림이 있어 따로). */
+  private pipes!: { plain: DrawPipes; clip: DrawPipes | null };
   private compositePipe!: GPURenderPipeline;
-  private cullGroup!: GPUBindGroup;
-  private drawGroups!: [GPUBindGroup, GPUBindGroup];
-  private makeDrawGroups: () => void = () => {};
+  private drawLayout!: GPUBindGroupLayout;
+  private drawGroup!: GPUBindGroup;
+  private makeDrawGroup: () => void = () => {};
   private compositeLayout!: GPUBindGroupLayout;
   /** 누른 곳의 깊이 읽기(회전 중심 = 누른 곳, 기존 화면과 같은 느낌). */
   private probePipe!: GPUComputePipeline;
@@ -190,27 +204,32 @@ export class LabEngine {
   /** 화면 저장 요청: 다음 그림을 따로 받아 둔다(rgba). */
   private captureReq: ((img: { w: number; h: number; data: Uint8ClampedArray } | null) => void) | null = null;
   private capturePipe: GPURenderPipeline | null = null;
-  /** GPU 덩어리 기록의 사본(측정 스냅·광선이 「지금 그려진 덩어리」를 고르려고 — 형상은 그때 GPU 에서 읽는다). */
+  /** GPU 덩어리 기록·색번호표의 사본(측정 스냅·광선이 「지금 그려진 덩어리」를 고르려고 — 형상은 그때 GPU 에서 읽는다). */
   private mirror: Uint32Array = new Uint32Array(0);
+  private mirrorF: Float32Array = new Float32Array(0);
+  /** 쪽마다 투명 덩어리의 칸(투명이 있는 쪽만). */
+  private glass = new Map<number, number[]>();
+  private attrMirror: Uint32Array = new Uint32Array(0);
   private compositeGroup: GPUBindGroup | null = null;
   private targets: { w: number; h: number; color: GPUTexture; colorR: GPUTexture; id: GPUTexture; idR: GPUTexture; depth: GPUTexture; colorF: GPUTexture; idF: GPUTexture } | null = null;
   /** 틈 메우기 단계(합성 전) — 그림·번호를 colorF·idF 로. */
   private fixPipe!: GPURenderPipeline;
   private fixGroup: GPUBindGroup | null = null;
   private crackFill = true;
-  private visibleHalf = 0;
   private tileData: Float32Array<ArrayBuffer> = new Float32Array(0);
+  private planes: number[][] = [];
   private reading = false;
   /** GPU 가 아직 끝내지 못한 그림 수 — 2장을 넘으면 새로 그리지 않는다(느린 그래픽에서 입력 지연·밀림 방지). */
   private framesInFlight = 0;
-  private lastRead = 0;
-  private drawn = { clusters: 0, triangles: 0 };
+  private lastStats = 0;
   private frameTimes: number[] = [];
   private lastFrameMs = 0;
   private openedAt = 0;
   private firstMs: number | null = null;
   private settledMs: number | null = null;
-  private moved = { frames: 0, ms: 0 };
+  private wholeMs: number | null = null;
+  /** 카메라가 움직인 동안: 실제로 그린 장수와 흐른 시간. 움직임이 이어지는 사이의 시간만 센다. */
+  private moved = { frames: 0, ms: 0, lastDraw: 0 };
   private lastLoop = 0;
   private resizeObs: ResizeObserver;
 
@@ -223,7 +242,7 @@ export class LabEngine {
     this.controls.maxDistance = 200000;
     this.controls.smoothTime = 0.12;
     this.controls.draggingSmoothTime = 0.06;
-    this.controls.addEventListener('update', () => { this.dirty = true; this.blockedPri = 0; });
+    this.controls.addEventListener('update', () => { this.dirty = true; this.blockedPri = 0; this.asked = false; });
     this.resizeObs = new ResizeObserver(() => { this.dirty = true; });
     this.resizeObs.observe(canvas);
   }
@@ -238,13 +257,13 @@ export class LabEngine {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('이 PC 의 그래픽 장치에서 WebGPU 를 쓸 수 없습니다(오래된 그래픽·원격 데스크톱·가속 꺼짐 등). chrome://gpu 에서 WebGPU 줄을 확인하세요.');
     const lim = adapter.limits;
-    // 항공사진(KTX2) 압축 형식: 장치가 받는 것만.
-    const features = (['texture-compression-bc', 'texture-compression-etc2', 'texture-compression-astc'] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
+    // 항공사진(KTX2) 압축 형식과 단계별 시간 재기: 장치가 받는 것만.
+    const features = (['texture-compression-bc', 'texture-compression-etc2', 'texture-compression-astc', 'timestamp-query'] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({
       requiredFeatures: features,
       requiredLimits: {
-        maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 1024 * 1048576),
-        maxBufferSize: Math.min(lim.maxBufferSize, 1024 * 1048576),
+        maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 1024 * MB),
+        maxBufferSize: Math.min(lim.maxBufferSize, 1024 * MB),
         maxStorageBuffersPerShaderStage: Math.min(lim.maxStorageBuffersPerShaderStage, 8),
       },
     });
@@ -269,33 +288,22 @@ export class LabEngine {
 
   private setupPipelines(): void {
     const d = this.device;
+    const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const B = (binding: number, visibility: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility, buffer: { type } });
-    const cullLayout = d.createBindGroupLayout({ entries: [
-      B(0, GPUShaderStage.COMPUTE, 'uniform'), B(1, GPUShaderStage.COMPUTE, 'read-only-storage'), B(2, GPUShaderStage.COMPUTE, 'read-only-storage'),
-      B(3, GPUShaderStage.COMPUTE, 'storage'), B(4, GPUShaderStage.COMPUTE, 'storage'),
-    ] });
-    const V = GPUShaderStage.VERTEX;
-    const drawLayout = d.createBindGroupLayout({ entries: [
-      // 0(그림 공통 값)은 조각 단계도 읽는다(단면 버림).
-      B(0, V | GPUShaderStage.FRAGMENT, 'uniform'), B(1, V, 'read-only-storage'), B(2, V, 'read-only-storage'), B(3, V, 'read-only-storage'),
-      B(4, V, 'read-only-storage'), B(5, V, 'read-only-storage'), B(6, V, 'read-only-storage'), B(7, V, 'read-only-storage'),
-    ] });
+    // 0(그림 공통 값)은 조각 단계도 읽는다(단면 버림).
+    this.drawLayout = d.createBindGroupLayout({ entries: [B(0, V | F, 'uniform'), ...[1, 2, 3, 4, 5, 6].map((i) => B(i, V, 'read-only-storage'))] });
     this.compositeLayout = d.createBindGroupLayout({ entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: F, texture: { sampleType: 'float' } },
+      { binding: 1, visibility: F, texture: { sampleType: 'float' } },
+      { binding: 2, visibility: F, buffer: { type: 'uniform' } },
     ] });
     this.flagsBuf = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.cullPipe = d.createComputePipeline({
-      layout: d.createPipelineLayout({ bindGroupLayouts: [cullLayout] }),
-      compute: { module: d.createShaderModule({ code: CULL_WGSL }), entryPoint: 'cull' },
-    });
-    const drawModule = d.createShaderModule({ code: DRAW_WGSL });
-    const drawPipe = (glass: boolean, cullMode: GPUCullMode = 'none') => d.createRenderPipeline({
-      layout: d.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
-      vertex: { module: drawModule, entryPoint: 'vs' },
+    const module = d.createShaderModule({ code: DRAW_WGSL }), layout = d.createPipelineLayout({ bindGroupLayouts: [this.drawLayout] });
+    const pipe = (clip: boolean, glass: boolean, cullMode: GPUCullMode): GPURenderPipelineDescriptor => ({
+      layout,
+      vertex: { module, entryPoint: 'vs' },
       fragment: {
-        module: drawModule, entryPoint: 'fs',
+        module, entryPoint: 'fs', constants: { CLIP: clip ? 1 : 0 },
         targets: [
           { format: 'rgba8unorm-srgb', blend: glass ? { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } : undefined },
           { format: 'rgba8unorm' },
@@ -305,9 +313,10 @@ export class LabEngine {
       depthStencil: { format: 'depth32float', depthWriteEnabled: !glass, depthCompare: 'greater' },
       multisample: { count: SAMPLES },
     });
-    this.opaquePipe = drawPipe(false);
-    this.glassBackPipe = drawPipe(true, 'front');
-    this.glassPipe = drawPipe(true, 'back');
+    // 투명 부재: 뒷면 먼저, 앞면 나중(기존 화면 three 의 양면 투명과 같은 순서) — 한 번에 섞으면 안쪽 면이 위에 덮여 비어 보였다.
+    this.pipes = { plain: { opaque: d.createRenderPipeline(pipe(false, false, 'none')), glassBack: d.createRenderPipeline(pipe(false, true, 'front')), glass: d.createRenderPipeline(pipe(false, true, 'back')) }, clip: null };
+    void Promise.all([d.createRenderPipelineAsync(pipe(true, false, 'none')), d.createRenderPipelineAsync(pipe(true, true, 'front')), d.createRenderPipelineAsync(pipe(true, true, 'back'))])
+      .then(([opaque, glassBack, glass]) => { this.pipes.clip = { opaque, glassBack, glass }; if (this.clip.length) this.dirty = true; }).catch(() => {});
     const fixModule = d.createShaderModule({ code: FIX_WGSL });
     this.fixPipe = d.createRenderPipeline({
       layout: d.createPipelineLayout({ bindGroupLayouts: [this.compositeLayout] }),
@@ -335,136 +344,128 @@ export class LabEngine {
     this.probeBuf = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.probeOut = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.probeRead = d.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    (this as unknown as { cullLayout: GPUBindGroupLayout }).cullLayout = cullLayout;
-    (this as unknown as { drawLayout: GPUBindGroupLayout }).drawLayout = drawLayout;
+    this.countRead = d.createBuffer({ size: COUNTER_WORDS * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    if (d.features.has('timestamp-query')) {
+      this.times = d.createQuerySet({ type: 'timestamp', count: 6 });
+      this.timeBuf = d.createBuffer({ size: 48, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      this.timeRead = d.createBuffer({ size: 48, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    }
   }
 
-  /** 데이터 열기: 목록(index.json) + 모든 타일의 첫 페이지(roots.bin). */
+  /** 데이터 열기: 목록(index.json) → 전체 띄울 정밀도 정하기 → 가장 굵은 단계(roots.bin)부터. */
   async open(index: LabIndex, opts: LabOptions): Promise<void> {
     this.index = index;
     this.opts = opts;
     this.openedAt = performance.now();
-    const d = this.device;
-    const lim = d.limits;
-    const maxBind = lim.maxStorageBufferBindingSize;
-    // 풀 크기: 꼭짓점 70 %, 삼각형 20 %, 덩어리 기록 10 %(전체 모델 평균 비율).
-    const pool = (opts.poolMB ?? defaultPoolMB()) * 1048576;
-    const slotCap = Math.floor(Math.min(pool * 0.1 / (CLUSTER_WORDS * 4), maxBind / (CLUSTER_WORDS * 4)) / 64) * 64;
-    const vertCap = Math.floor(Math.min(pool * 0.7 / 20, maxBind / 20));
-    const triCap = Math.floor(Math.min(pool * 0.2 / 4, maxBind / 4));
-    this.clusterAlloc = new RangeAllocator(slotCap);
-    this.vertexAlloc = new RangeAllocator(vertCap);
-    this.triangleAlloc = new RangeAllocator(triCap);
-    // 페이지 번호: v1 = 타일마다 페이지(기댐은 타일 안 번호, 뿌리 = 타일마다 첫 페이지), v2 = 블록마다(기댐 전역, 뿌리 목록)
-    this.vtxTile = index.v >= 2 && !!index.nodes;
-    this.groups = this.vtxTile ? index.nodes!.map((n) => ({ file: n.file, pages: n.pages })) : index.tiles.map((t) => ({ file: t.file ?? '', pages: t.pages ?? [] }));
-    let total = 0;
-    this.pageBase = this.groups.map((g) => { const b = total; total += g.pages.length; return b; });
-    // v2: 빌더가 매긴 블록별 시작 번호(블록이 끝난 순서) — 기댐·바깥 페이지 번호가 이 번호라 그대로 써야 한다.
-    if (this.vtxTile && index.nodes!.every((n) => Number.isInteger(n.base))) this.pageBase = index.nodes!.map((n) => n.base!);
-    this.pageTile = new Int32Array(total);
-    this.pageLocal = new Int32Array(total);
-    this.pageDeps = new Array(total);
-    this.groups.forEach((g, k) => g.pages.forEach((pg, i) => {
-      const q = this.pageBase[k] + i;
-      this.pageTile[q] = k; this.pageLocal[q] = i;
-      this.pageDeps[q] = this.vtxTile ? pg.deps : pg.deps.map((dd) => this.pageBase[k] + dd);
-    }));
-    this.rootPages = this.vtxTile ? (index.roots ?? []) : this.groups.map((_, k) => this.pageBase[k]);
-    this.state = new Uint8Array(total);
-    this.needSeen = new Uint32Array(total);
-    this.needPri = new Float32Array(total);
-    this.residentBits = new Uint32Array(Math.ceil(total / 32) + 1);
-    const S = GPUBufferUsage.STORAGE, C = GPUBufferUsage.COPY_DST;
-    this.frameBuf = d.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | C });
-    this.clusterBuf = d.createBuffer({ size: slotCap * CLUSTER_WORDS * 4, usage: S | C | GPUBufferUsage.COPY_SRC });
-    this.vertexBuf = d.createBuffer({ size: vertCap * 20, usage: S | C | GPUBufferUsage.COPY_SRC });
-    this.triangleBuf = d.createBuffer({ size: triCap * 4, usage: S | C | GPUBufferUsage.COPY_SRC });
-    this.tileBuf = d.createBuffer({ size: Math.max(1, index.tiles.length) * 32, usage: S | C });
-    this.residentBuf = d.createBuffer({ size: this.residentBits.byteLength, usage: S | C });
-    this.visibleHalf = slotCap;
-    this.mirror = new Uint32Array(slotCap * CLUSTER_WORDS).fill(0xffffffff);
-    this.visibleBuf = d.createBuffer({ size: slotCap * 2 * 4, usage: S });
-    this.argsBuf = d.createBuffer({ size: 64, usage: S | C | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC });
-    this.argsRead = d.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | C });
-    this.objectBuf = d.createBuffer({ size: 4 * 1_048_576, usage: S | C });
-    this.centreBuf = d.createBuffer({ size: 16, usage: S | C });
-    // 빈 칸 표시(모든 단어 0xFF)
-    const blank = new Uint32Array(Math.min(slotCap * CLUSTER_WORDS, 4_194_304)).fill(0xffffffff);
-    for (let at = 0; at < slotCap * CLUSTER_WORDS; at += blank.length) {
-      const n = Math.min(blank.length, slotCap * CLUSTER_WORDS - at);
-      d.queue.writeBuffer(this.clusterBuf, at * 4, blank, 0, n);
-    }
-    this.tileData = new Float32Array(index.tiles.length * 8);
-    index.tiles.forEach((t, k) => { this.tileData[k * 8 + 4] = t.s[0]; this.tileData[k * 8 + 5] = -t.s[2]; this.tileData[k * 8 + 6] = t.s[1]; });
-    const cullLayout = (this as unknown as { cullLayout: GPUBindGroupLayout }).cullLayout;
-    const drawLayout = (this as unknown as { drawLayout: GPUBindGroupLayout }).drawLayout;
-    this.cullGroup = d.createBindGroup({ layout: cullLayout, entries: [
-      { binding: 0, resource: { buffer: this.frameBuf } }, { binding: 1, resource: { buffer: this.clusterBuf } },
-      { binding: 2, resource: { buffer: this.residentBuf } }, { binding: 3, resource: { buffer: this.visibleBuf } },
-      { binding: 4, resource: { buffer: this.argsBuf } },
-    ] });
-    this.makeDrawGroups = () => {
-      const drawGroup = (offset: number) => d.createBindGroup({ layout: drawLayout, entries: [
-        { binding: 0, resource: { buffer: this.frameBuf } }, { binding: 1, resource: { buffer: this.clusterBuf } },
-        { binding: 2, resource: { buffer: this.vertexBuf } }, { binding: 3, resource: { buffer: this.triangleBuf } },
-        { binding: 4, resource: { buffer: this.tileBuf } },
-        { binding: 5, resource: { buffer: this.visibleBuf, offset: offset * 4, size: slotCap * 4 } },
-        { binding: 6, resource: { buffer: this.objectBuf } },
-        { binding: 7, resource: { buffer: this.centreBuf } },
-      ] });
-      this.drawGroups = [drawGroup(0), drawGroup(slotCap)];
-    };
-    this.makeDrawGroups();
+    this.planPages(index);
+    const room = defaultRoom(), limit = Math.min(this.device.limits.maxStorageBufferBindingSize, this.device.limits.maxBufferSize);
+    // 전체 띄우기 몫 안에서, 그리고 버퍼 하나의 상한 안에서 가장 고운 정밀도.
+    let budget = (opts.poolMB ?? room.whole) * MB;
+    const near = room.near * MB;
+    const sum = (plan: WholePlan) => plan.pages.reduce((a, q) => { const p = this.pages[q]; a.c += p.c; a.v += p.v; a.t += p.t; return a; }, { c: 0, v: 0, t: 0 });
+    let plan = planWhole(this.pages, this.deps, this.rootPages, budget), size = sum(plan);
+    while (size.v * VERTEX_WORDS * 4 > limit * 0.75 && budget > 8 * MB) { budget /= 2; plan = planWhole(this.pages, this.deps, this.rootPages, budget); size = sum(plan); }
+    this.whole = plan;
+    this.pinned = new Uint8Array(this.pages.length);
+    for (const q of plan.pages) this.pinned[q] = 1;
+    // 가까운 곳 몫은 모델 평균 비율로 나눈다(꼭짓점 55 · 삼각형 35 · 덩어리 8 · 색번호 2 %).
+    const cap = (n: number, share: number, bytes: number) => Math.floor(Math.min(n + (near * share) / bytes, limit / bytes));
+    const caps = [Math.ceil(cap(size.c, 0.08, CLUSTER_WORDS * 4) / 64) * 64, cap(size.v, 0.55, VERTEX_WORDS * 4), cap(size.t, 0.35, 4),
+      cap((plan.pages.length + 1200) * 500, 0.02, ATTR_WORDS * 4), plan.pages.length + 2048];
+    this.rooms = new Rooms(caps, [size.c, size.v, size.t, plan.pages.length * 300, plan.pages.length]);
+    this.allocate(caps[0], caps[1], caps[2], caps[3], caps[4]);
     // 작업자
     const n = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    const tiles = tileTable(index.tiles);
     for (let i = 0; i < n; i++) {
       const w = opts.workerUrl ? new Worker(opts.workerUrl, { type: 'module' }) : new Worker(new URL('./pageWorker.ts', import.meta.url), { type: 'module' });
-      w.onmessage = (e: MessageEvent) => { const job = this.jobs.get(e.data.id); this.jobs.delete(e.data.id); job?.(e.data); };
+      w.postMessage({ kind: 'init', tiles });
+      w.onmessage = (e: MessageEvent<WorkerReply>) => this.onReply(e.data);
       this.workers.push(w);
     }
     this.frameAll();
-    // 모든 타일의 첫 페이지(가장 굵은 단계)를 한 파일로.
-    const pageOf = (q: number) => this.groups[this.pageTile[q]].pages[this.pageLocal[q]];
-    const ranges = this.rootPages.map((q) => { const pg = pageOf(q); return [pg.off, pg.off + pg.len - 1] as [number, number]; });
-    const roots = await this.run({ url: opts.urlOf('roots.bin'), key: opts.cacheKeyOf?.('roots.bin') ?? `${opts.key}/roots.bin`, ranges });
-    if (roots.error || !roots.pages) throw new Error(`첫 페이지를 받지 못했습니다: ${roots.error}`);
-    this.loadedBytes += roots.bytes ?? 0;
-    roots.pages.forEach((p, k) => this.upload(this.rootPages[k], p, true, 0));
+    // 가장 굵은 단계를 먼저 올린다 — 이것만으로 모델 전체의 모양이 보인다.
+    await new Promise<void>((resolve, reject) => {
+      this.rootWait = { left: new Set(this.rootPages), resolve, reject };
+      const byFile = new Map<string, number[]>();
+      for (const q of this.rootPages) { const f = this.pages[q].file; byFile.set(f, [...(byFile.get(f) ?? []), q]); }
+      for (const list of byFile.values()) this.send(list, false);
+    });
+    if (this.disposed) return;
     this.dirty = true;
-    // 지형(항공사진): 구조물 첫 페이지 뒤에 받는다(기존 화면과 같은 지형 파일).
+    // 지형(항공사진): 기존 화면과 같은 지형 파일.
     if (index.terrain?.length) {
       this.terrain = new TerrainLayer(this.device, this.frameBuf, SAMPLES);
-      this.terrain.setup(index.terrain, opts.urlOf, opts.onError);
+      this.terrain.setup(index.terrain, opts.urlOf, (f) => this.cacheKey(f), opts.onError);
     }
     this.lastLoop = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
+  private rootWait: { left: Set<number>; resolve: () => void; reject: (e: Error) => void } | null = null;
+  private cacheKey(file: string): string { return this.opts.cacheKeyOf?.(file) ?? `${this.opts.key}/${file}`; }
 
-  private run(msg: Record<string, unknown>): Promise<{ pages?: DecodedPage[]; bytes?: number; error?: string }> {
-    return new Promise((resolve) => {
-      const id = this.nextJob++;
-      this.jobs.set(id, resolve);
-      const w = this.workers[this.nextWorker++ % this.workers.length];
-      w.postMessage({ id, ...msg });
+  /** 쪽 목록을 전역 번호로 편다: v2 = 블록마다(기댐이 전역 번호) · v1 = 타일마다(기댐이 타일 안 번호, 뿌리 = 타일마다 첫 쪽). */
+  private planPages(index: LabIndex): void {
+    const v2 = index.v >= 2 && !!index.nodes;
+    const groups = v2 ? index.nodes!.map((n) => ({ file: n.file, pages: n.pages, base: n.base })) : index.tiles.map((t) => ({ file: t.file ?? '', pages: t.pages ?? [], base: undefined }));
+    let at = 0;
+    const numbered = v2 && groups.every((g) => Number.isInteger(g.base));
+    groups.forEach((g, k) => {
+      // v2: 빌더가 매긴 블록별 시작 번호(블록이 끝난 순서) — 기댐·바깥 쪽 번호가 이 번호라 그대로 써야 한다.
+      const base = numbered ? g.base! : at;
+      at += g.pages.length;
+      g.pages.forEach((p, i) => {
+        this.pages[base + i] = { ...p, file: p.file ?? g.file, base, tile: v2 ? -1 : k };
+        this.deps[base + i] = v2 ? p.deps : p.deps.map((d) => base + d);
+      });
+      if (!v2) this.rootPages.push(base);
     });
+    if (v2) this.rootPages = index.roots ?? [];
+    const total = this.pages.length;
+    this.state = new Uint8Array(total);
+    this.needSeen = new Uint32Array(total);
+    this.needPri = new Float64Array(total);
+    this.residentBits = new Uint32Array(Math.ceil(total / 32) + 1);
+  }
+
+  private allocate(slotCap: number, vertCap: number, triCap: number, attrCap: number, pageCap: number): void {
+    const d = this.device, S = GPUBufferUsage.STORAGE, C = GPUBufferUsage.COPY_DST, R = GPUBufferUsage.COPY_SRC, index = this.index!;
+    this.frameBuf = d.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | C });
+    this.clusterBuf = d.createBuffer({ size: slotCap * CLUSTER_WORDS * 4, usage: S | C });
+    this.vertexBuf = d.createBuffer({ size: vertCap * VERTEX_WORDS * 4, usage: S | C | R });
+    this.triangleBuf = d.createBuffer({ size: triCap * 4, usage: S | C | R });
+    this.attrBuf = d.createBuffer({ size: attrCap * ATTR_WORDS * 4, usage: S | C });
+    this.pageBuf = d.createBuffer({ size: pageCap * 64, usage: S | C });
+    this.tileBuf = d.createBuffer({ size: Math.max(1, index.tiles.length) * 32, usage: S | C });
+    this.residentBuf = d.createBuffer({ size: this.residentBits.byteLength, usage: S | C });
+    this.roomMB = Math.round((slotCap * CLUSTER_WORDS * 4 + vertCap * VERTEX_WORDS * 4 + triCap * 4 + attrCap * ATTR_WORDS * 4) / MB);
+    this.mirror = new Uint32Array(slotCap * CLUSTER_WORDS);
+    this.mirrorF = new Float32Array(this.mirror.buffer);
+    this.attrMirror = new Uint32Array(attrCap * ATTR_WORDS);
+    this.objectBuf = d.createBuffer({ size: 4 * 1_048_576, usage: S | C });
+    this.centreBuf = d.createBuffer({ size: 16, usage: S | C });
+    this.tileData = new Float32Array(index.tiles.length * 8);
+    index.tiles.forEach((t, k) => { this.tileData[k * 8 + 4] = t.s[0]; this.tileData[k * 8 + 5] = -t.s[2]; this.tileData[k * 8 + 6] = t.s[1]; });
+    this.vis = new Visibility(d, { frame: this.frameBuf, clusters: this.clusterBuf, triangles: this.triangleBuf, resident: this.residentBuf, pages: this.pageBuf }, slotCap, pageCap, SAMPLES);
+    this.makeDrawGroup = () => {
+      this.drawGroup = d.createBindGroup({ layout: this.drawLayout, entries: [this.frameBuf, this.clusterBuf, this.vertexBuf, this.attrBuf, this.tileBuf, this.objectBuf, this.centreBuf]
+        .map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    };
+    this.makeDrawGroup();
   }
 
   /** 구조물 전체 상자(타일셋 좌표, 지형 제외), 열기 전이면 null. */
   structureBox(): Box3 | null {
-    const idx = this.index;
-    if (!idx?.tiles.length) return null;
+    if (!this.rootPages.length) return null;
     const box = new Box3();
-    for (const q of this.rootPages) { const b = this.groups[this.pageTile[q]].pages[this.pageLocal[q]].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
+    for (const q of this.rootPages) { const b = this.pages[q].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
     return box;
   }
 
   /** 전체가 보이게(대각선 위에서). */
   frameAll(): void {
-    const idx = this.index;
-    if (!idx) return;
-    const box = new Box3();
-    for (const q of this.rootPages) { const b = this.groups[this.pageTile[q]].pages[this.pageLocal[q]].box; box.expandByPoint(new Vector3(b[0], b[1], b[2])); box.expandByPoint(new Vector3(b[3], b[4], b[5])); }
+    const box = this.structureBox();
+    if (!box) return;
     const c = box.getCenter(new Vector3()), size = box.getSize(new Vector3());
     const r = size.length() / 2;
     const dist = r / Math.sin((this.camera.fov * Math.PI) / 360) * 0.9;
@@ -498,71 +499,107 @@ export class LabEngine {
     this.controls.update(0);
   }
 
-  /** 페이지 하나를 GPU 에 올린다(덩어리 기록의 위치·번호를 풀 기준으로 고쳐 씀). */
-  private upload(global: number, p: DecodedPage, root: boolean, bytes: number): boolean {
-    this.uploadSeq++;
-    const tile = this.pageTile[global], base = this.pageBase[tile];
-    let c0 = this.clusterAlloc.alloc(p.clusterCount), v0 = -1, t0 = -1;
-    if (c0 >= 0) v0 = this.vertexAlloc.alloc(p.vertexCount);
-    if (v0 >= 0) t0 = this.triangleAlloc.alloc(p.triangleCount);
-    if (c0 < 0 || v0 < 0 || t0 < 0) {
-      if (c0 >= 0) this.clusterAlloc.release(c0, p.clusterCount);
-      if (v0 >= 0) this.vertexAlloc.release(v0, p.vertexCount);
-      this.evict(0.6, root ? Infinity : (this.reqPri.get(global) ?? 0));
-      c0 = this.clusterAlloc.alloc(p.clusterCount); v0 = c0 >= 0 ? this.vertexAlloc.alloc(p.vertexCount) : -1; t0 = v0 >= 0 ? this.triangleAlloc.alloc(p.triangleCount) : -1;
-      if (c0 < 0 || v0 < 0 || t0 < 0) {
-        if (c0 >= 0) this.clusterAlloc.release(c0, p.clusterCount);
-        if (v0 >= 0) this.vertexAlloc.release(v0, p.vertexCount);
-        this.state[global] = 0;
-        // 자리가 없다: 이만큼 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉰다.
-        this.blockedPri = Math.max(this.blockedPri, this.reqPri.get(global) ?? 0);
-        this.reqPri.delete(global);
-        return false;
-      }
+  // ───────────── 받기 ─────────────
+
+  /** 한 파일에서 잇달아 있는 쪽들을 받게 한다. */
+  private send(list: number[], back: boolean): void {
+    if (!list.length) return;
+    const file = this.pages[list[0]].file, id = this.nextJob++;
+    for (const q of list) this.state[q] = 1;
+    this.jobs.set(id, { pages: list, back, at: performance.now() });
+    if (back) this.backJobs++; else this.urgentJobs++;
+    const job: WorkerJob = { id, url: this.opts.urlOf(file), key: this.cacheKey(file), low: back,
+      pages: list.map((q) => { const p = this.pages[q]; return { q, off: p.off, len: p.len, base: p.base, tile: p.tile }; }) };
+    this.workers[this.nextWorker++ % this.workers.length].postMessage(job);
+  }
+
+  private onReply(r: WorkerReply): void {
+    if (this.disposed) return;
+    const job = this.jobs.get(r.id);
+    if (r.page && r.q !== undefined) {
+      this.failures = 0;
+      this.fromCache = !!r.cached;
+      this.loadedBytes += r.bytes ?? 0;
+      this.arrived.set(r.q, { page: r.page, bytes: r.bytes ?? 0 });
+      if (this.rootWait) this.placeArrived(Infinity);
+      return;
     }
-    this.reqPri.delete(global);
-    const u = p.clusters, f = new Float32Array(u.buffer, u.byteOffset, u.length);
-    const frontier = new Map<number, Frontier>();
-    for (let k = 0; k < p.clusterCount; k++) {
-      const o = k * CLUSTER_WORDS;
-      const local = u[o + 14];
-      if (local !== NO_PAGE) {
-        const q = (local & 0x80000000) !== 0 ? (local & 0x7fffffff) : base + local;
-        u[o + 14] = q;
-        // 같은 페이지를 가리키는 덩어리들의 「고운 단계 묶음」 구를 모두 감싸는 구 + 가장 큰 오차(요청 우선순위가 셰이더의
-        // 덩어리별 판단보다 작아지지 않게 — 예전엔 한 묶음의 중심만 써서 일부 페이지가 요청되지 않고 굵은 단계가 남았다).
-        const e = f[o + 8], cx = f[o + 4], cy = f[o + 5], cz = f[o + 6], cr = f[o + 7], prev = frontier.get(q);
-        if (!prev) frontier.set(q, { q, x: cx, y: cy, z: cz, r: cr, e });
-        else {
-          const dx = cx - prev.x, dy = cy - prev.y, dz = cz - prev.z, d = Math.hypot(dx, dy, dz);
-          if (d + cr > prev.r) {
-            if (d + prev.r <= cr) { prev.x = cx; prev.y = cy; prev.z = cz; prev.r = cr; }
-            else {
-              const r = (d + prev.r + cr) / 2, k = (r - prev.r) / d;
-              prev.x += dx * k; prev.y += dy * k; prev.z += dz * k; prev.r = r;
-            }
-          }
-          prev.e = Math.max(prev.e, e);
+    if (!job) return;
+    this.jobs.delete(r.id);
+    if (job.back) this.backJobs--; else this.urgentJobs--;
+    if (r.error) {
+      for (const q of job.pages) if (this.state[q] === 1 && !this.arrived.has(q)) this.state[q] = 0;
+      this.wholeCursor = 0;
+      if (this.rootWait) { this.rootWait.reject(new Error(`첫 페이지를 받지 못했습니다: ${r.error}`)); this.rootWait = null; return; }
+      // 끊겼다 이어질 수 있어 조금씩 늦춰 다시 받는다.
+      this.retryAt = performance.now() + Math.min(30000, 500 * 2 ** this.failures++);
+      if (this.failures === 4) this.opts.onError?.(`형상 파일을 받지 못하고 있습니다(${r.error}) — 다시 시도하는 중입니다.`);
+    }
+  }
+
+  /** 받아 둔 쪽을 올린다: 먼저 있어야 할 쪽이 모두 올라온 것부터(겹쳐 그리지 않으려는 규칙), ms 만큼만. */
+  private placeArrived(ms: number): void {
+    if (!this.arrived.size) return;
+    const t0 = performance.now();
+    let again = true;
+    while (again) {
+      again = false;
+      for (const [q, a] of this.arrived) {
+        if (this.deps[q].some((d) => this.state[d] !== 2)) continue;
+        this.arrived.delete(q);
+        if (this.upload(q, a.page, a.bytes)) {
+          again = true;
+          if (this.rootWait?.left.delete(q) && !this.rootWait.left.size) { this.rootWait.resolve(); this.rootWait = null; }
         }
+        if (performance.now() - t0 > ms) return;
       }
-      const vw = u[o + 15], tw = u[o + 16], info = u[o + 17];
-      const vc = vw >>> 24, tc = tw >>> 24;
-      u[o + 15] = v0 + (vw & 0xffffff);
-      u[o + 16] = t0 + (tw & 0xffffff);
-      u[o + 17] = (this.vtxTile ? 0 : tile & 0x7ff) | (vc << 11) | (tc << 19) | ((info >>> 31) << 27);
     }
-    const q = this.device.queue;
-    q.writeBuffer(this.clusterBuf, c0 * CLUSTER_WORDS * 4, u, 0, p.clusterCount * CLUSTER_WORDS);
-    this.mirror.set(u.subarray(0, p.clusterCount * CLUSTER_WORDS), c0 * CLUSTER_WORDS);
-    q.writeBuffer(this.vertexBuf, v0 * 20, p.vertices, 0, p.vertexCount * 5);
-    q.writeBuffer(this.triangleBuf, t0 * 4, p.triangles, 0, p.triangleCount);
-    const r: Resident = { global, tile, c0, cn: p.clusterCount, v0, vn: p.vertexCount, t0, tn: p.triangleCount, frontier: [...frontier.values()], dependents: 0, lastWanted: performance.now(), root, bytes, pri: 0 };
-    this.residents.set(global, r);
-    this.state[global] = 2;
-    this.setBit(global, true);
-    for (const dep of this.pageDeps[global]) { const res = this.residents.get(dep); if (res) res.dependents++; }
+  }
+
+  /** 쪽 하나를 GPU 에 올린다(덩어리 기록의 위치를 풀 기준으로 고쳐 씀). */
+  private upload(q: number, p: PackedPage, bytes: number): boolean {
+    const always = !!this.pinned[q], pri = always ? Infinity : this.needPri[q], need = [p.clusterCount, p.vertexCount, p.triangleCount, p.attrCount, 1];
+    let at = this.rooms.take(need, always);
+    if (!at) { this.evict(0.6, pri); at = this.rooms.take(need, always); }
+    if (!at) {
+      this.state[q] = 0;
+      // 자리가 없다: 이만큼 덜 급한 요청은 카메라가 움직이거나 자리가 날 때까지 쉰다. 늘 띄울 쪽이면(드묾) 조금 뒤 다시.
+      if (!always) this.blockedPri = Math.max(this.blockedPri, pri); else { this.wholeCursor = 0; this.retryAt = performance.now() + 2000; }
+      return false;
+    }
+    const [c0, v0, t0, a0, slot] = at, u = p.clusters, w = this.device.queue;
+    const glass: number[] = [];
+    for (let k = 0, o = 0; k < p.clusterCount; k++, o += CLUSTER_WORDS) {
+      u[o + 15] += v0; u[o + 16] += t0; u[o + 18] += a0;
+      if (((u[o + 17] >>> 27) & 1) && ((u[o + 17] >>> 19) & 0xff)) glass.push(c0 + k);
+    }
+    if (glass.length) this.glass.set(q, glass);
+    w.writeBuffer(this.clusterBuf, c0 * CLUSTER_WORDS * 4, u);
+    this.mirror.set(u, c0 * CLUSTER_WORDS);
+    w.writeBuffer(this.vertexBuf, v0 * VERTEX_WORDS * 4, p.vertices);
+    w.writeBuffer(this.triangleBuf, t0 * 4, p.triangles);
+    w.writeBuffer(this.attrBuf, a0 * ATTR_WORDS * 4, p.attrs);
+    this.attrMirror.set(p.attrs, a0 * ATTR_WORDS);
+    this.vis.clearSeen(c0, p.clusterCount);
+    this.writeSlot(slot, this.pages[q].box, c0, p.clusterCount, p.parentBound);
+    this.pageHigh = Math.max(this.pageHigh, slot + 1);
+    this.residents.set(q, { global: q, c0, cn: p.clusterCount, slot, at, need,
+      fine: p.fine, finePage: p.finePage, bound: p.fineBound, loose: p.finePage.some((n) => !this.pinned[n]), dependents: 0, lastWanted: performance.now(), bytes, pri: 0 });
+    this.state[q] = 2;
+    this.setBit(q, true);
+    for (const dep of this.deps[q]) { const r = this.residents.get(dep); if (r) r.dependents++; }
+    if (this.pinned[q]) this.wholeDone++;
+    this.uploadSeq++;
     this.dirty = true;
     return true;
+  }
+
+  /** 쪽 칸(PAGES 셰이더의 Page): 상자 · 덩어리 시작과 수 · 부모 단계 구와 오차. 수 0 = 빈 칸. */
+  private writeSlot(slot: number, box: ArrayLike<number>, start: number, count: number, parent: ArrayLike<number>): void {
+    const b = new ArrayBuffer(64), f = new Float32Array(b), u = new Uint32Array(b);
+    f.set([box[0], box[1], box[2]], 0); u[3] = start; f.set([box[3], box[4], box[5]], 4); u[7] = count;
+    f.set([parent[0], parent[1], parent[2], parent[3], parent[4]], 8);
+    this.device.queue.writeBuffer(this.pageBuf, slot * 64, b);
   }
 
   private setBit(global: number, on: boolean): void {
@@ -571,38 +608,37 @@ export class LabEngine {
     this.device.queue.writeBuffer(this.residentBuf, w * 4, this.residentBits, w, 1);
   }
 
-  /** 풀이 차면 오래 안 쓴 페이지부터 내린다(그 페이지에 기대는 더 고운 페이지가 없을 때만). */
   /**
-   * 풀이 target 비율 아래가 될 때까지 내린다(더 고운 페이지가 기대지 않는 것만). 먼저 이번 화면에 필요 없는 것을 오래된 순으로,
-   * 그래도 모자라면(forPri > 0: 들어올 페이지의 급한 정도) 지금 화면에 쓰이지만 그보다 덜 급한 것을 덜 급한 순으로.
+   * 가까운 곳 몫을 비운다(늘 띄워 두는 쪽은 절대 내리지 않는다): 이번 화면에 필요 없는 것을 오래된 순으로, 그래도 모자라면(forPri > 0:
+   * 들어올 쪽의 급한 정도) 지금 화면에 쓰이지만 그보다 덜 급한 것을 덜 급한 순으로. target = 가까운 곳 몫이 이 비율 아래가 될 때까지.
    */
   private evict(target: number, forPri = 0): void {
-    const full = () => Math.max(this.vertexAlloc.used / this.vertexAlloc.capacity, this.triangleAlloc.used / this.triangleAlloc.capacity, this.clusterAlloc.used / this.clusterAlloc.capacity);
-    if (full() < target) return;
+    if (this.rooms.near < target) return;
     const now = performance.now();
-    const free = [...this.residents.values()].filter((r) => !r.root && r.dependents === 0);
+    const free = [...this.residents.values()].filter((r) => !this.pinned[r.global] && r.dependents === 0);
     const stale = free.filter((r) => now - r.lastWanted > 500).sort((a, b) => a.lastWanted - b.lastWanted);
     let freed = 0;
-    for (const r of stale) { if (full() < target) break; this.drop(r); freed++; }
+    for (const r of stale) { if (this.rooms.near < target) break; this.drop(r); freed++; }
     // 필요 없던 것을 내려 자리가 났으면 쉬던 요청을 다시 받는다(덜 급한 것을 밀어낸 경우는 그대로 — 서로 밀어내기 방지).
     if (freed) this.blockedPri = 0;
-    if (full() >= target && forPri > 0) {
-      const less = free.filter((r) => now - r.lastWanted <= 500 && r.pri < forPri && this.residents.has(r.global)).sort((a, b) => a.pri - b.pri);
-      for (const r of less) { if (full() < target) break; this.drop(r); }
+    if (this.rooms.near >= target && forPri > 0) {
+      // 방금 고를 때 쓰이지 않은 것부터, 그다음 덜 급한 것부터.
+      const last = this.scheduledAt, used = (r: Resident) => (r.lastWanted >= last ? 1 : 0);
+      const less = free.filter((r) => now - r.lastWanted <= 500 && (!used(r) || r.pri < forPri)).sort((a, b) => used(a) - used(b) || a.pri - b.pri);
+      for (const r of less) { if (this.rooms.near < target) break; this.drop(r); }
     }
   }
 
   private drop(r: Resident): void {
-    const blank = new Uint32Array(r.cn * CLUSTER_WORDS).fill(0xffffffff);
-    this.device.queue.writeBuffer(this.clusterBuf, r.c0 * CLUSTER_WORDS * 4, blank);
-    this.mirror.fill(0xffffffff, r.c0 * CLUSTER_WORDS, (r.c0 + r.cn) * CLUSTER_WORDS);
-    this.clusterAlloc.release(r.c0, r.cn);
-    this.vertexAlloc.release(r.v0, r.vn);
-    this.triangleAlloc.release(r.t0, r.tn);
+    this.writeSlot(r.slot, [0, 0, 0, 0, 0, 0], 0, 0, [0, 0, 0, 0, 0]);
+    // 사본에서는 삼각형 수를 0 으로(측정·보행이 옛 덩어리를 고르지 않게).
+    for (let k = 0; k < r.cn; k++) this.mirror[(r.c0 + k) * CLUSTER_WORDS + 17] = 0;
+    this.rooms.give(r.at, r.need, !!this.pinned[r.global]);
     this.residents.delete(r.global);
+    this.glass.delete(r.global);
     this.state[r.global] = 0;
     this.setBit(r.global, false);
-    for (const dep of this.pageDeps[r.global]) { const res = this.residents.get(dep); if (res) res.dependents--; }
+    for (const dep of this.deps[r.global]) { const res = this.residents.get(dep); if (res) res.dependents--; }
     this.dirty = true;
   }
 
@@ -612,67 +648,103 @@ export class LabEngine {
     return (e * pxPerUnit) / d;
   }
 
-  /** 받을 페이지 고르기: 올라온 페이지의 덩어리 중 더 고운 단계가 필요한 것(화면 오차 > 기준)의 페이지, 큰 오차부터. */
-  private schedule(pxPerUnit: number): void {
-    const idx = this.index;
-    if (!idx) return;
-    const now = performance.now();
-    const want: { q: number; pri: number }[] = [];
-    /**
-     * 페이지 q 가 필요하다: 올라와 있으면 「쓰는 중」 표시, 아니면 먼저 있어야 할 페이지(q 의 묶음이 줄어 만든 더 굵은 덩어리가 든
-     * 페이지 — 겹쳐 그리지 않으려는 규칙)까지 함께 요청한다. 예전엔 먼저 있어야 할 페이지가 없으면 q 를 건너뛰기만 해서, 그 페이지가
-     * 따로 필요하지 않은 시점에선 q 가 영영 요청되지 않고 굵은 단계가 남았다(처음 연 시점이 덜 고움).
-     */
-    // 한 번 고르는 동안 같은 페이지는 (더 큰 우선순위로 올 때만) 다시 본다 — v2 는 기댐이 넓어 다시 보면 기하급수로 늘었다(화면 멈춤).
-    const stamp = ++this.needStamp;
-    const need = (q: number, pri: number, depth: number): void => {
-      if (this.needSeen[q] === stamp && this.needPri[q] >= pri) return;
-      this.needSeen[q] = stamp; this.needPri[q] = pri;
-      const st = this.state[q];
-      if (st === 2) {
-        const res = this.residents.get(q);
-        if (res) { if (res.lastWanted !== now) res.pri = 0; res.lastWanted = now; res.pri = Math.max(res.pri, pri); }
-        return;
-      }
-      if (st === 1 || depth > 64) return;
-      let ready = true;
-      for (const g of this.pageDeps[q]) {
-        if (this.state[g] !== 2) ready = false;
-        need(g, pri, depth + 1);
-      }
-      if (ready && pri > this.blockedPri) want.push({ q, pri });
-    };
-    for (const r of this.residents.values()) {
-      for (const fr of r.frontier) {
-        const pri = this.projErr(fr.x, fr.y, fr.z, fr.r, fr.e, pxPerUnit);
-        if (pri > this.tau) need(fr.q, pri, 0);
-      }
-      if (r.root) r.lastWanted = now;
-    }
-    if (!want.length) return;
-    want.sort((a, b) => b.pri - a.pri);
-    const seen = new Set<number>();
-    for (const w of want) {
-      if (this.inFlight >= MAX_IN_FLIGHT) break;
-      if (seen.has(w.q)) continue;
-      seen.add(w.q);
-      this.reqPri.set(w.q, w.pri);
-      this.request(w.q);
-    }
+  /** 구가 지금 화면에 걸치는가(카메라 기준 평면은 draw 가 정해 둔다). */
+  private onScreen(x: number, y: number, z: number, r: number): boolean {
+    const c = this.camera.position, dx = x - c.x, dy = y - c.y, dz = z - c.z;
+    for (const p of this.planes) if (p[0] * dx + p[1] * dy + p[2] * dz + p[3] < -r) return false;
+    return true;
   }
 
-  private request(global: number): void {
-    const grp = this.groups[this.pageTile[global]], page = grp.pages[this.pageLocal[global]];
-    const file = page.file ?? grp.file;
-    this.state[global] = 1;
-    this.inFlight++;
-    void this.run({ url: this.opts.urlOf(file), key: this.opts.cacheKeyOf?.(file) ?? `${this.opts.key}/${file}`, start: page.off, end: page.off + page.len - 1 }).then((res) => {
-      this.inFlight--;
-      if (this.disposed) return;
-      if (res.error || !res.pages?.[0]) { this.state[global] = 0; return; }
-      this.loadedBytes += res.bytes ?? 0;
-      this.upload(global, res.pages[0], false, res.bytes ?? 0);
-    });
+  /**
+   * 무엇을 받을지: ① 지금 화면을 1화소까지 곱게 하는 데 필요한 쪽(화면 오차가 큰 것부터) ② 전체 띄우기의 남은 쪽(굵은 단계부터)
+   * ③ 다 뜬 뒤에는 화면 밖이지만 가까운 곳(고개를 돌리면 바로 보이게).
+   */
+  private schedule(pxPerUnit: number): void {
+    const now = performance.now(), tau = this.tau, stamp = ++this.needStamp;
+    this.scheduledAt = now;
+    const want: number[] = [];
+    const need = (q: number, pri: number, depth: number): void => {
+      // 한 번 고르는 동안 같은 쪽은 (더 급할 때만) 다시 본다 — 다시 보면 기하급수로 늘어 화면이 멈췄다.
+      const first = this.needSeen[q] !== stamp;
+      if (!first && this.needPri[q] >= pri) return;
+      this.needSeen[q] = stamp; this.needPri[q] = pri;
+      if (this.state[q] === 2) {
+        const r = this.residents.get(q)!;
+        if (r.lastWanted !== now) r.pri = 0;
+        r.lastWanted = now; r.pri = Math.max(r.pri, pri);
+        return;
+      }
+      if (depth > 64) return;
+      // 먼저 있어야 할 쪽(이 쪽의 묶음이 줄어 만든 더 굵은 덩어리가 든 쪽)도 함께 받는다 — 올리는 순서는 placeArrived 가 지킨다.
+      for (const g of this.deps[q]) need(g, pri, depth + 1);
+      if (first) want.push(q);
+    };
+    const all = !this.wholeReady;
+    for (const r of this.residents.values()) {
+      const b = r.bound;
+      if (!all && !r.loose) continue;
+      if (!(b[3] >= 0) || this.projErr(b[0], b[1], b[2], b[3], b[4], pxPerUnit) <= tau) continue;
+      const f = r.fine;
+      for (let i = 0, o = 0; i < r.finePage.length; i++, o += 5) {
+        const pri = this.projErr(f[o], f[o + 1], f[o + 2], f[o + 3], f[o + 4], pxPerUnit);
+        if (pri > tau) need(r.finePage[i], this.onScreen(f[o], f[o + 1], f[o + 2], f[o + 3]) ? pri + ON_SCREEN : pri, 0);
+      }
+    }
+    // 곧 볼 것 같은 곳(고른 부재 등): 그곳에 화면을 맞췄다고 치고 같은 규칙으로 — 누르는 순간 이미 와 있게.
+    for (const s of this.soon) for (const r of this.residents.values()) {
+      if (!all && !r.loose) continue;
+      const b = r.bound;
+      if (!(b[3] >= 0) || Math.hypot(b[0] - s.x, b[1] - s.y, b[2] - s.z) > b[3] + s.r || (b[4] * pxPerUnit) / s.near <= tau) continue;
+      const f = r.fine;
+      for (let i = 0, o = 0; i < r.finePage.length; i++, o += 5) {
+        const pri = (f[o + 4] * pxPerUnit) / s.near;
+        if (pri > tau && Math.hypot(f[o] - s.x, f[o + 1] - s.y, f[o + 2] - s.z) <= f[o + 3] + s.r) need(r.finePage[i], Math.min(pri, 1e5) + SOON, 0);
+      }
+    }
+    // 기대는 쪽이 자리가 없어 못 올라와 함께 묶인 것은 버린다(다시 필요하면 저장소에서 바로 다시 읽는다).
+    for (const q of this.arrived.keys()) if (!this.pinned[q] && this.needSeen[q] !== stamp && this.deps[q].some((d) => this.state[d] === 0)) { this.arrived.delete(q); this.state[q] = 0; }
+    this.asked = true;
+    this.urgentOpen = want.reduce((n, q) => n + (this.needPri[q] >= ON_SCREEN && this.needPri[q] > this.blockedPri ? 1 : 0), 0);
+    if (now < this.retryAt) return;
+    const missing = (q: number) => this.state[q] === 0;
+    const open = want.filter((q) => missing(q) && this.needPri[q] > this.blockedPri).sort((a, b) => this.needPri[b] - this.needPri[a] || a - b);
+    /** 급한 쪽 하나와, 파일에서 바로 이어진 급한 쪽들을 한 번에. */
+    const together = (q: number, wanted: (n: number) => boolean): number[] => {
+      const run = [q];
+      let bytes = this.pages[q].len;
+      const add = (n: number, end: number, front: boolean) => {
+        const p = this.pages[n], e = this.pages[end];
+        if (!p || !missing(n) || !wanted(n) || p.file !== e.file || (front ? p.off + p.len !== e.off : e.off + e.len !== p.off) || bytes + p.len > URGENT_BYTES) return false;
+        if (front) run.unshift(n); else run.push(n);
+        bytes += p.len;
+        return true;
+      };
+      while (add(run[run.length - 1] + 1, run[run.length - 1], false)) { /* 뒤로 */ }
+      while (add(run[0] - 1, run[0], true)) { /* 앞으로 */ }
+      return run;
+    };
+    const ask = (from: number, limit: number) => {
+      for (const q of open) {
+        if (this.urgentJobs >= limit) return;
+        if (this.needPri[q] < from || !missing(q)) continue;
+        this.send(together(q, (n) => this.needSeen[n] === stamp && this.needPri[n] >= from), false);
+      }
+    };
+    ask(ON_SCREEN, URGENT_JOBS);
+    ask(SOON, BACK_JOBS);
+    if (this.wholeDone < this.whole.pages.length) {
+      if (this.urgentOpen > 0 && !this.fromCache) return; // 화면부터
+      while (this.backJobs < (this.fromCache ? BACK_JOBS_CACHED : BACK_JOBS)) {
+        const { run, next } = nextRun(this.pages, this.whole.pages, missing, this.wholeCursor, BACK_BYTES);
+        this.wholeCursor = next;
+        if (!run.length) break;
+        this.send(run, true);
+      }
+    } else {
+      ask(0, BACK_JOBS);
+      // 지형도 남은 조각까지 — 어디를 보든 사진이 늦게 바뀌지 않게.
+      if (!this.jobs.size && this.terrain?.shown && !this.terrain.missing) this.terrain.fillRest(() => { this.dirty = true; });
+    }
   }
 
   private ensureTargets(): void {
@@ -693,6 +765,7 @@ export class LabEngine {
       depth: tex('depth32float', SAMPLES, A | T),
       colorF: tex('rgba8unorm-srgb', 1, A | T), idF: tex('rgba8unorm', 1, A | T),
     };
+    this.vis.setDepth(this.targets.depth);
     this.probeGroup = d.createBindGroup({ layout: this.probePipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: this.targets.depth.createView() }, { binding: 1, resource: { buffer: this.probeBuf } }, { binding: 2, resource: { buffer: this.probeOut } },
     ] });
@@ -706,7 +779,10 @@ export class LabEngine {
     ] });
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
+
+  private get pxPerUnit(): number { return (this.targets?.h ?? 1) / 2 / Math.tan((this.camera.fov * Math.PI) / 360); }
 
   private loop = (now: number): void => {
     if (this.disposed) return;
@@ -714,91 +790,136 @@ export class LabEngine {
     const dt = (now - this.lastLoop) / 1000;
     this.lastLoop = now;
     for (const l of this.beforeFrame) if (l(dt)) this.dirty = true;
-    const moved = this.controls.update(Math.min(dt, 0.1));
-    if (moved) { this.dirty = true; if (dt < 1) { this.moved.frames++; this.moved.ms += dt * 1000; } }
+    const moving = this.controls.update(Math.min(dt, 0.1));
+    if (moving) this.dirty = true; else this.moved.lastDraw = 0;
     this.ensureTargets();
-    const t = this.targets!;
-    const pxPerUnit = t.h / 2 / Math.tan((this.camera.fov * Math.PI) / 360);
-    if (now - this.lastTick > 100 || (this.inFlight < 2 && now - this.lastTick > 30)) {
+    this.placeArrived(UPLOAD_MS);
+    if ((now - this.lastTick > 60 || (!this.asked && now - this.lastTick > 30)) && (this.dirty || !this.asked || this.jobs.size > 0 || this.arrived.size > 0 || this.urgentOpen > 0 || this.wholeDone < this.whole.pages.length || now - this.lastTick > 500)) {
       this.lastTick = now;
-      this.schedule(pxPerUnit);
-      this.evict(0.85);
+      this.aim();
+      this.schedule(this.pxPerUnit);
+      this.evict(0.92);
     }
     if (this.dirty && this.framesInFlight < 2) {
       this.dirty = false;
-      this.draw(pxPerUnit);
+      this.draw(this.pxPerUnit);
+      // 움직이는 동안 실제로 그린 그림만 센다(예전엔 화면 갱신마다 세어, 밀려서 못 그린 것까지 들어갔다).
+      if (moving) { if (this.moved.lastDraw) { this.moved.frames++; this.moved.ms += now - this.moved.lastDraw; } this.moved.lastDraw = now; }
       this.framesInFlight++;
       this.device.queue.onSubmittedWorkDone().then(() => { this.framesInFlight--; }, () => { this.framesInFlight = 0; });
     }
-    if (now - this.lastRead > 500 && !this.reading) this.readStats();
-    if (this.firstMs === null && this.drawn.clusters > 0) this.firstMs = Math.round(now - this.openedAt);
-    if (this.firstMs !== null && this.settledMs === null && this.inFlight === 0 && now - this.openedAt > 500) this.settledMs = Math.round(now - this.openedAt);
+    if (now - this.lastStats > 500) { this.lastStats = now; this.opts.onStats?.(this.stats()); }
+    if (this.firstMs === null && this.counts.clusters > 0) this.firstMs = Math.round(now - this.openedAt);
+    if (this.firstMs !== null && this.settledMs === null && this.crisp && now - this.openedAt > 500) this.settledMs = Math.round(now - this.openedAt);
+    if (this.wholeMs === null && this.whole.pages.length > 0 && this.wholeDone >= this.whole.pages.length) this.wholeMs = Math.round(now - this.openedAt);
   };
 
-  private draw(pxPerUnit: number): void {
-    const d = this.device, t = this.targets!, cam = this.camera;
-    const t0 = performance.now();
+  /** 지금 카메라의 보기 행렬(회전만) × reversed-Z 무한 원근과 화면 밖 평면(카메라 기준). */
+  private aim(): Matrix4 {
+    const cam = this.camera;
     cam.updateMatrixWorld();
-    // 보기 행렬(회전만) × reversed-Z 무한 원근
     const view = cam.matrixWorldInverse.clone();
     view.elements[12] = view.elements[13] = view.elements[14] = 0;
-    const fy = 1 / Math.tan((cam.fov * Math.PI) / 360), near = 0.05;
-    const proj = new Matrix4().set(fy / cam.aspect, 0, 0, 0, 0, fy, 0, 0, 0, 0, 0, near, 0, 0, -1, 0);
-    const vp = proj.multiply(view);
-    const m = vp.elements;
-    const row = (i: number) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
+    const fy = 1 / Math.tan((cam.fov * Math.PI) / 360);
+    const vp = new Matrix4().set(fy / cam.aspect, 0, 0, 0, 0, fy, 0, 0, 0, 0, 0, NEAR, 0, 0, -1, 0).multiply(view);
+    const m = vp.elements, row = (i: number) => [m[i], m[4 + i], m[8 + i], m[12 + i]];
     const r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
-    const planes = [r3.map((v, i) => v + r0[i]), r3.map((v, i) => v - r0[i]), r3.map((v, i) => v + r1[i]), r3.map((v, i) => v - r1[i]), r3.map((v, i) => v - r2[i])]
+    this.planes = [r3.map((v, i) => v + r0[i]), r3.map((v, i) => v - r0[i]), r3.map((v, i) => v + r1[i]), r3.map((v, i) => v - r1[i]), r3.map((v, i) => v - r2[i])]
       .map((p) => { const l = Math.hypot(p[0], p[1], p[2]) || 1; return p.map((v) => v / l); });
+    return vp;
+  }
+
+  /** 지금 그릴 투명 덩어리(EARLY 셰이더와 같은 규칙) — 먼 것부터. */
+  private glassNow(pxPerUnit: number): (readonly [number, number])[] {
+    const M = this.mirror, f = this.mirrorF, bits = this.residentBits, tau = this.tau, c = this.camera.position;
+    const out: [number, number, number][] = [];
+    for (const list of this.glass.values()) for (const s of list) {
+      const b = s * CLUSTER_WORDS;
+      if (this.projErr(f[b + 9], f[b + 10], f[b + 11], f[b + 12], f[b + 13], pxPerUnit) <= tau) continue;
+      const rp = M[b + 14];
+      if (rp !== NO_PAGE && ((bits[rp >>> 5] >>> (rp & 31)) & 1) && this.projErr(f[b + 4], f[b + 5], f[b + 6], f[b + 7], f[b + 8], pxPerUnit) > tau) continue;
+      const x = f[b], y = f[b + 1], z = f[b + 2], r = f[b + 3];
+      if (!this.explode && (!this.onScreen(x, y, z, r) || this.clip.some((p) => p.n[0] * x + p.n[1] * y + p.n[2] * z + p.d < -r))) continue;
+      out.push([s, (M[b + 17] >>> 19) & 0xff, Math.hypot(x - c.x, y - c.y, z - c.z)]);
+    }
+    out.sort((a, b) => b[2] - a[2] || a[0] - b[0]);
+    return out as unknown as [number, number][];
+  }
+
+  private draw(pxPerUnit: number): void {
+    const d = this.device, t = this.targets!, cam = this.camera, vis = this.vis;
+    const t0 = performance.now();
+    vis.fit(this.counts);
+    const vp = this.aim(), planes = this.planes, cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
+    vis.begin(this.glassNow(pxPerUnit)); // 번호 칸이 늘 수 있어 공통 값보다 먼저
     const buf = new ArrayBuffer(512), fv = new Float32Array(buf), uv = new Uint32Array(buf);
-    fv.set(m, 0);
-    fv.set([cam.position.x, cam.position.y, cam.position.z, pxPerUnit], 16);
-    fv.set([this.tau, near, t.w, t.h], 20);
+    fv.set(vp.elements, 0);
+    fv.set([cx, cy, cz, pxPerUnit], 16);
+    fv.set([this.tau, NEAR, t.w, t.h], 20);
     planes.forEach((p, i) => fv.set(p, 24 + i * 4));
-    uv[44] = this.clusterAlloc.high; uv[45] = this.visibleHalf; uv[46] = this.debugFlags; uv[47] = this.vtxTile ? 1 : 0;
+    uv.set([this.pageHigh, LIST_SIZE, this.occlusion && !this.explode ? 1 : 0, vis.opaqueCap], 44);
     // 단면: 카메라 기준으로 옮긴 평면(배정밀도로 계산해 float32 로)
-    this.clip.forEach((c, i) => fv.set([c.n[0], c.n[1], c.n[2], c.d + c.n[0] * cam.position.x + c.n[1] * cam.position.y + c.n[2] * cam.position.z], 48 + i * 4));
-    uv[72] = this.clip.length;
+    this.clip.forEach((c, i) => fv.set([c.n[0], c.n[1], c.n[2], c.d + c.n[0] * cx + c.n[1] * cy + c.n[2] * cz], 48 + i * 4));
+    uv.set([this.clip.length, vis.glassCap, vis.levels], 72);
     if (this.explode) fv.set([...this.explode.at, this.explode.factor], 76);
     d.queue.writeBuffer(this.frameBuf, 0, buf);
     d.queue.writeBuffer(this.flagsBuf, 0, new Uint32Array([this.outlines ? 0 : 1, this.crackFill ? 1 : 0, 0, 0]));
     // 타일 → 카메라 기준 이동(배정밀도로 빼서 float32 로)
-    const idx = this.index!;
-    idx.tiles.forEach((tile, k) => {
-      this.tileData[k * 8] = tile.t[0] - cam.position.x;
-      this.tileData[k * 8 + 1] = -tile.t[2] - cam.position.y;
-      this.tileData[k * 8 + 2] = tile.t[1] - cam.position.z;
+    this.index!.tiles.forEach((tile, k) => {
+      this.tileData[k * 8] = tile.t[0] - cx;
+      this.tileData[k * 8 + 1] = -tile.t[2] - cy;
+      this.tileData[k * 8 + 2] = tile.t[1] - cz;
     });
     d.queue.writeBuffer(this.tileBuf, 0, this.tileData);
-    d.queue.writeBuffer(this.argsBuf, 0, new Uint32Array([384, 0, 0, 0, 384, 0, 0, 0, 0, 0, 0, 0]));
     // 누른 곳 깊이 읽기를 기다리는 중이면 이번 그림의 깊이를 남겨 둔다.
     const probe = !this.probeBusy && this.probes.length ? this.probes.shift()! : null;
     if (probe) { d.queue.writeBuffer(this.probeBuf, 0, new Uint32Array([Math.min(probe.x, t.w - 1), Math.min(probe.y, t.h - 1), 0, 0])); }
     const vpInv = probe ? vp.clone().invert() : null;
     const enc = d.createCommandEncoder();
-    const cp = enc.beginComputePass();
-    cp.setPipeline(this.cullPipe);
-    cp.setBindGroup(0, this.cullGroup);
-    cp.dispatchWorkgroups(Math.max(1, Math.ceil(this.clusterAlloc.high / 64)));
-    cp.end();
-    const rp = enc.beginRenderPass({
+    const time = this.times && !this.reading ? this.times : null;
+    const stamp = (begin: number | undefined, end: number) => (time ? { timestampWrites: { querySet: time, ...(begin !== undefined ? { beginningOfPassWriteIndex: begin } : {}), endOfPassWriteIndex: end } } : {});
+    const pipes = this.clip.length && this.pipes.clip ? this.pipes.clip : this.pipes.plain;
+    // ①② 고르기 → 지난 그림에서 보인 것
+    const early = enc.beginComputePass(stamp(0, 1));
+    vis.encodeEarly(early, this.pageHigh);
+    early.end();
+    // 먼저 그리기(지형도 — 땅속을 가리는 가장 큰 가림막)
+    const one = enc.beginRenderPass({
       colorAttachments: [
-        { view: t.color.createView(), resolveTarget: t.colorR.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'discard' },
-        { view: t.id.createView(), resolveTarget: t.idR.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'discard' },
+        { view: t.color.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'store' },
+        { view: t.id.createView(), clearValue: CLEAR, loadOp: 'clear', storeOp: 'store' },
       ],
-      depthStencilAttachment: { view: t.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: probe ? 'store' : 'discard' },
+      depthStencilAttachment: { view: t.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      ...stamp(undefined, 2),
     });
-    rp.setPipeline(this.opaquePipe);
-    rp.setBindGroup(0, this.drawGroups[0]);
-    rp.drawIndirect(this.argsBuf, 0);
-    // 지형은 불투명 구조물 뒤에(구조물에 가린 화소는 깊이로 먼저 걸러진다).
-    this.terrain?.draw(rp, cam.position, planes, pxPerUnit, this.tau, near, () => { this.dirty = true; });
-    rp.setBindGroup(0, this.drawGroups[1]);
-    rp.setPipeline(this.glassBackPipe);
-    rp.drawIndirect(this.argsBuf, 16);
-    rp.setPipeline(this.glassPipe);
-    rp.drawIndirect(this.argsBuf, 16);
-    rp.end();
+    one.setPipeline(pipes.opaque);
+    one.setBindGroup(0, this.drawGroup);
+    one.setIndexBuffer(vis.indices, 'uint32');
+    one.drawIndexedIndirect(vis.args, DRAW_AT.early);
+    this.terrain?.draw(one, cam.position, planes, pxPerUnit, this.tau, NEAR, this.clip.length > 0, () => { this.dirty = true; });
+    one.end();
+    // ③ 그 깊이에 나머지를 대 보고
+    const late = enc.beginComputePass(stamp(undefined, 3));
+    vis.encodeLate(late);
+    late.end();
+    // 새로 드러난 것을 같은 그림에 마저
+    const two = enc.beginRenderPass({
+      colorAttachments: [
+        { view: t.color.createView(), resolveTarget: t.colorR.createView(), loadOp: 'load', storeOp: 'discard' },
+        { view: t.id.createView(), resolveTarget: t.idR.createView(), loadOp: 'load', storeOp: 'discard' },
+      ],
+      depthStencilAttachment: { view: t.depth.createView(), depthLoadOp: 'load', depthStoreOp: probe ? 'store' : 'discard' },
+      ...stamp(undefined, 4),
+    });
+    two.setBindGroup(0, this.drawGroup);
+    two.setIndexBuffer(vis.indices, 'uint32');
+    two.setPipeline(pipes.opaque);
+    two.drawIndexedIndirect(vis.args, DRAW_AT.late);
+    two.setPipeline(pipes.glassBack);
+    two.drawIndexedIndirect(vis.args, DRAW_AT.glass);
+    two.setPipeline(pipes.glass);
+    two.drawIndexedIndirect(vis.args, DRAW_AT.glass);
+    two.end();
     // 틈 메우기(꺼져 있으면 그대로 옮김) → 합성은 그 결과로(외곽선도 메운 번호로)
     const fp = enc.beginRenderPass({ colorAttachments: [
       { view: t.colorF.createView(), loadOp: 'clear', storeOp: 'store', clearValue: CLEAR },
@@ -809,7 +930,7 @@ export class LabEngine {
     fp.draw(3);
     fp.end();
     const target = this.offTex ? this.offTex.createView() : this.context.getCurrentTexture().createView();
-    const out = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR }] });
+    const out = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: CLEAR }], ...stamp(undefined, 5) });
     out.setPipeline(this.compositePipe);
     out.setBindGroup(0, this.compositeGroup!);
     out.draw(3);
@@ -843,7 +964,13 @@ export class LabEngine {
       pp.end();
       enc.copyBufferToBuffer(this.probeOut, 0, this.probeRead, 0, 16);
     }
+    const read = !this.reading;
+    if (read) {
+      enc.copyBufferToBuffer(vis.counters, 0, this.countRead, 0, COUNTER_WORDS * 4);
+      if (time) { enc.resolveQuerySet(time, 0, 6, this.timeBuf!, 0); enc.copyBufferToBuffer(this.timeBuf!, 0, this.timeRead!, 0, 48); }
+    }
     d.queue.submit([enc.finish()]);
+    if (read) this.readBack(!!time);
     if (capture && capBuf && capTex) {
       const w = t.w, h = t.h, row = capRow, cb = capBuf, ct = capTex;
       void cb.mapAsync(GPUMapMode.READ).then(() => {
@@ -875,47 +1002,69 @@ export class LabEngine {
     while (this.frameTimes.length && now - this.frameTimes[0] > 1000) this.frameTimes.shift();
   }
 
-  private readStats(): void {
+  /** 이 그림의 셈(그린 덩어리·삼각형·번호 칸)과 단계별 시간을 읽어 온다 — 읽는 동안 그린 그림은 건너뛴다. */
+  private readBack(timed: boolean): void {
     this.reading = true;
-    this.lastRead = performance.now();
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.argsBuf, 0, this.argsRead, 0, 64);
-    this.device.queue.submit([enc.finish()]);
-    void this.argsRead.mapAsync(GPUMapMode.READ).then(() => {
-      const a = new Uint32Array(this.argsRead.getMappedRange().slice(0));
-      this.argsRead.unmap();
-      this.drawn = { clusters: a[1] + a[5], triangles: a[8] + a[9] };
+    const wait: Promise<unknown>[] = [this.countRead.mapAsync(GPUMapMode.READ)];
+    if (timed) wait.push(this.timeRead!.mapAsync(GPUMapMode.READ));
+    void Promise.all(wait).then(() => {
+      this.counts = readCounters(new Uint32Array(this.countRead.getMappedRange().slice(0)));
+      this.countRead.unmap();
+      if (timed) {
+        const t = new BigUint64Array(this.timeRead!.getMappedRange().slice(0));
+        this.timeRead!.unmap();
+        const ms = (a: number, b: number) => { const v = Number(t[b] - t[a]) / 1e6; return v >= 0 && v < 5000 ? +v.toFixed(2) : NaN; };
+        const g = { pick: ms(0, 1), first: ms(1, 2), hidden: ms(2, 3), second: ms(3, 4), finish: ms(4, 5), total: ms(0, 5) };
+        // 기기가 시계를 되돌리는 일이 드물게 있다 — 그런 그림은 버린다.
+        if (Object.values(g).every(Number.isFinite)) { this.gpuMs = g; for (const l of this.timeListeners) l(g); }
+      }
+      this.countSeq++;
       this.reading = false;
-      this.opts.onStats?.(this.stats());
+      // 번호 칸이 모자라 빠뜨린 것이 있으면 칸을 늘려 바로 다시.
+      if (this.counts.over) this.dirty = true;
     }).catch(() => { this.reading = false; });
+  }
+  private countSeq = 0;
+  private timeListeners = new Set<(t: GpuTimes) => void>();
+  /** 그림마다의 GPU 시간(지원하는 기기만) — 성능 재기용. */
+  onGpuTime(listener: (t: GpuTimes) => void): () => void {
+    this.timeListeners.add(listener);
+    return () => { this.timeListeners.delete(listener); };
   }
 
   stats(): LabStats {
-    // 열기 전(풀 없음)에도 부를 수 있게.
-    const share = (a?: RangeAllocator) => (a ? a.used / Math.max(1, a.capacity) : 0);
-    const pool = Math.max(share(this.vertexAlloc), share(this.triangleAlloc), share(this.clusterAlloc));
+    const c = this.counts;
     return {
-      fps: this.frameTimes.length, clusters: this.drawn.clusters, triangles: this.drawn.triangles, resident: this.residents.size,
-      requests: this.inFlight, loadedMB: Math.round(this.loadedBytes / 1048576), poolPct: Math.round(pool * 100), gpu: this.gpuName,
+      fps: this.frameTimes.length, clusters: c.clusters, triangles: Math.round(c.triangles), resident: this.residents.size,
+      requests: this.jobs.size + this.arrived.size + (this.terrain?.missing ?? 0), loadedMB: Math.round(this.loadedBytes / MB), poolPct: Math.round((this.rooms?.near ?? 0) * 100), gpu: this.gpuName,
       frameMs: +this.lastFrameMs.toFixed(1), tau: this.tau, firstMs: this.firstMs, settledMs: this.settledMs,
       moveFps: this.moved.ms > 0 ? +(this.moved.frames / (this.moved.ms / 1000)).toFixed(1) : 0, moveFrames: this.moved.frames,
       terrainTriangles: Math.round(this.terrain?.drawnTriangles ?? 0), terrainTiles: this.terrain?.count ?? 0,
       drawW: this.targets?.w ?? 0, drawH: this.targets?.h ?? 0,
+      wholeDone: this.wholeDone, wholeTotal: this.whole.pages.length, wholeError: this.whole.error, wholeMs: this.wholeMs,
+      candidates: c.candidates, gpuMs: this.gpuMs, poolMB: this.roomMB,
     };
   }
 
+  /** 지금 시점에서 화면이 다 곱게 떴는가(1화소 기준으로 더 받을 것이 화면 안에 없음). */
+  get crisp(): boolean { return this.asked && this.urgentOpen === 0 && (this.terrain?.missing ?? 0) === 0; }
+  /** 모델 전체가 메모리에 떴는가. */
+  get wholeReady(): boolean { return this.whole.pages.length > 0 && this.wholeDone >= this.whole.pages.length; }
+
   setTau(px: number): void { this.tau = Math.max(0.25, px); this.dirty = true; }
+
+  /** 가림 제외 끄기(점검용 — 켠 그림과 똑같은지 보려고). */
+  setOcclusion(on: boolean): void { this.occlusion = on; this.dirty = true; }
 
   /** 측정용: GPU 가 밀린 그림을 다 끝낸 뒤 한 장 더 그려, 그 그림의 수치(덩어리·삼각형)를 돌려준다. */
   async measure(): Promise<LabStats> {
+    const t0 = performance.now(), pause = () => new Promise((r) => setTimeout(r, 8));
     await this.device.queue.onSubmittedWorkDone();
+    while (this.reading && performance.now() - t0 < 10000) await pause();
+    const seq = this.countSeq;
     this.dirty = true;
-    const t0 = performance.now();
-    while (this.dirty && performance.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 16));
+    while (this.countSeq === seq && performance.now() - t0 < 30000) await pause();
     await this.device.queue.onSubmittedWorkDone();
-    while (this.reading && performance.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 16));
-    this.readStats();
-    while (this.reading && performance.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 16));
     return this.stats();
   }
 
@@ -932,59 +1081,6 @@ export class LabEngine {
     for (let y = 0; y < h; y++) data.set(src.subarray(y * row, y * row + w * 4), y * w * 4);
     buf.unmap(); buf.destroy();
     return { w, h, data };
-  }
-
-  /** 점검용: GPU 의 덩어리 기록·올라온 페이지 표를 읽어 온다. */
-  async debugDump(): Promise<{ clusters: Uint32Array; resident: Uint32Array; high: number; pages: number[] }> {
-    const high = this.clusterAlloc.high, size = Math.max(4, high * CLUSTER_WORDS * 4);
-    const buf = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.clusterBuf, 0, buf, 0, size);
-    this.device.queue.submit([enc.finish()]);
-    await buf.mapAsync(GPUMapMode.READ);
-    const clusters = new Uint32Array(buf.getMappedRange().slice(0));
-    buf.unmap(); buf.destroy();
-    return { clusters, resident: this.residentBits.slice(), high, pages: [...this.residents.keys()] };
-  }
-
-  /** 점검용: 덩어리마다 GPU 꼭짓점을 풀어 화면 밖 제외 구 안에 있는지(좌표가 제자리인지) 센다. */
-  async debugCheck(): Promise<{ checked: number; bad: number; samples: unknown[] }> {
-    const read = async (src: GPUBuffer, size: number) => {
-      const buf = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      const enc = this.device.createCommandEncoder();
-      enc.copyBufferToBuffer(src, 0, buf, 0, size);
-      this.device.queue.submit([enc.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const out = new Uint32Array(buf.getMappedRange().slice(0));
-      buf.unmap(); buf.destroy();
-      return out;
-    };
-    const cl = await read(this.clusterBuf, this.clusterAlloc.high * CLUSTER_WORDS * 4);
-    const vx = await read(this.vertexBuf, Math.ceil((this.vertexAlloc.high * 20) / 4) * 4);
-    const tr = await read(this.triangleBuf, this.triangleAlloc.high * 4);
-    const f = new Float32Array(cl.buffer);
-    let checked = 0, bad = 0;
-    const samples: unknown[] = [];
-    const idx = this.index!;
-    for (let s = 0; s < this.clusterAlloc.high; s++) {
-      const o = s * CLUSTER_WORDS, info = cl[o + 17];
-      if (info === 0xffffffff) continue;
-      const tile = info & 0x7ff, tc = (info >>> 19) & 0xff, t0 = idx.tiles[tile];
-      let worst = 0;
-      for (let q = 0; q < tc; q++) {
-        const pk = tr[cl[o + 16] + q];
-        for (let j = 0; j < 3; j++) {
-          const v = (cl[o + 15] + ((pk >>> (8 * j)) & 255)) * 5, a = vx[v], b = vx[v + 1];
-          const t = this.vtxTile ? idx.tiles[b >>> 16] : t0;
-          const X = t.t[0] + t.s[0] * Math.max(((a << 16) >> 16) / 32767, -1), Y = t.t[1] + t.s[1] * Math.max((a >> 16) / 32767, -1), Z = t.t[2] + t.s[2] * Math.max(((b << 16) >> 16) / 32767, -1);
-          const d = Math.hypot(X - f[o], -Z - f[o + 1], Y - f[o + 2]) - f[o + 3];
-          if (d > worst) worst = d;
-        }
-      }
-      checked++;
-      if (worst > 0.05) { bad++; if (samples.length < 5) samples.push({ s, tile, tc, worst: +worst.toFixed(2), r: f[o + 3], v0: cl[o + 15], t0: cl[o + 16] }); }
-    }
-    return { checked, bad, samples };
   }
 
   /** 화면 위치(클라이언트 좌표)의 부재 번호(없으면 0) — 마지막 그림의 부재 번호 그림에서 읽는다. */
@@ -1067,6 +1163,19 @@ export class LabEngine {
     this.centreTarget();
     void this.controls.fitToSphere(new Sphere(c, r), animate);
     this.dirty = true;
+  }
+
+  /**
+   * 곧 볼 것 같은 곳(목록에서 고른 부재·관측점 등)을 미리 받아 둔다 — 「확대」를 누르는 순간 이미 와 있게. boxes 는 타일셋 좌표 상자들
+   * (frameBox 와 같은 거리에서 본다고 치고 고른다), 빈 목록이면 그만둔다.
+   */
+  prepare(boxes: ArrayLike<number>[]): void {
+    const half = (this.camera.fov * Math.PI) / 360;
+    this.soon = boxes.slice(0, 8).map((b) => {
+      const r = Math.max(Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2 * 1.1, 1);
+      return { x: (b[0] + b[3]) / 2, y: (b[1] + b[4]) / 2, z: (b[2] + b[5]) / 2, r, near: Math.max(r / Math.sin(half) - r, 1) };
+    });
+    this.asked = false;
   }
 
   /** 지형 보이기·숨기기. */
@@ -1170,7 +1279,7 @@ export class LabEngine {
       this.centreBuf.destroy();
       this.centreBuf = this.device.createBuffer({ size: Math.max(16, c.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       this.device.queue.writeBuffer(this.centreBuf, 0, c);
-      this.makeDrawGroups();
+      this.makeDrawGroup();
       this.explode = { centres: c, at, factor };
     } else this.explode = { centres: this.explode.centres, at, factor };
     this.dirty = true;
@@ -1228,7 +1337,7 @@ export class LabEngine {
     return (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.canvas.clientHeight);
   }
 
-  /** 지금 화면 한 장(rgba). `settle`: 받는 중인 페이지가 다 올라온 뒤(최대 20초). */
+  /** 지금 화면 한 장(rgba). `settle`: 이 화면에 필요한 쪽이 다 올라온 뒤(최대 20초). */
   async grab(opts: { settle?: boolean; onProgress?: (p: { seconds: number; loading: number }) => void } = {}): Promise<{ w: number; h: number; data: Uint8ClampedArray } | null> {
     if (this.disposed || !this.targets) return null;
     if (opts.settle) {
@@ -1236,8 +1345,8 @@ export class LabEngine {
       let quiet = 0;
       while (performance.now() - t0 < 20000) {
         await new Promise((r) => setTimeout(r, 200));
-        opts.onProgress?.({ seconds: Math.round((performance.now() - t0) / 1000), loading: this.inFlight });
-        quiet = this.inFlight === 0 && !this.dirty ? quiet + 1 : 0;
+        opts.onProgress?.({ seconds: Math.round((performance.now() - t0) / 1000), loading: this.urgentOpen });
+        quiet = this.crisp && !this.dirty ? quiet + 1 : 0;
         if (quiet >= 3) break;
       }
     }
@@ -1284,22 +1393,25 @@ export class LabEngine {
    * 화면 밖 제외는 하지 않는다(광선이 화면 밖으로 나갈 수 있어서).
    */
   private drawnNear(near: (cx: number, cy: number, cz: number, r: number) => boolean, max: number): number[] {
-    const t = this.targets, M = this.mirror;
-    if (!t || !M.length) return [];
-    const f = new Float32Array(M.buffer, M.byteOffset, M.length);
-    const pxPerUnit = t.h / 2 / Math.tan((this.camera.fov * Math.PI) / 360), tau = this.tau, bits = this.residentBits;
+    if (!this.targets || !this.residents.size) return [];
+    const M = this.mirror, f = this.mirrorF;
+    const pxPerUnit = this.pxPerUnit, tau = this.tau, bits = this.residentBits;
     const out: number[] = [];
-    for (let s = 0, high = this.clusterAlloc.high; s < high && out.length < max; s++) {
-      const b = s * CLUSTER_WORDS, info = M[b + 17];
-      if (info === 0xffffffff || ((info >>> 19) & 0xff) === 0) continue;
-      // 가까운가를 먼저(싸다) — 대부분 여기서 걸러진다
-      const cx = f[b], cy = f[b + 1], cz = f[b + 2], r = f[b + 3];
-      if (!near(cx, cy, cz, r)) continue;
-      if (this.projErr(f[b + 9], f[b + 10], f[b + 11], f[b + 12], f[b + 13], pxPerUnit) <= tau) continue;
-      const rp = M[b + 14];
-      if (rp !== NO_PAGE && this.projErr(f[b + 4], f[b + 5], f[b + 6], f[b + 7], f[b + 8], pxPerUnit) > tau && ((bits[rp >>> 5] >>> (rp & 31)) & 1)) continue;
-      if (this.clip.some((c) => c.n[0] * cx + c.n[1] * cy + c.n[2] * cz + c.d < -r)) continue;
-      out.push(s);
+    for (const page of this.residents.values()) {
+      // 쪽 상자가 멀면 통째로 건너뛴다(전체가 떠 있어 쪽이 천 개가 넘는다).
+      const B = this.pages[page.global].box;
+      if (!near((B[0] + B[3]) / 2, (B[1] + B[4]) / 2, (B[2] + B[5]) / 2, Math.hypot(B[3] - B[0], B[4] - B[1], B[5] - B[2]) / 2)) continue;
+      for (let s = page.c0; s < page.c0 + page.cn && out.length < max; s++) {
+        const b = s * CLUSTER_WORDS;
+        if (((M[b + 17] >>> 19) & 0xff) === 0) continue;
+        const cx = f[b], cy = f[b + 1], cz = f[b + 2], r = f[b + 3];
+        if (!near(cx, cy, cz, r)) continue;
+        if (this.projErr(f[b + 9], f[b + 10], f[b + 11], f[b + 12], f[b + 13], pxPerUnit) <= tau) continue;
+        const rp = M[b + 14];
+        if (rp !== NO_PAGE && this.projErr(f[b + 4], f[b + 5], f[b + 6], f[b + 7], f[b + 8], pxPerUnit) > tau && ((bits[rp >>> 5] >>> (rp & 31)) & 1)) continue;
+        if (this.clip.some((c) => c.n[0] * cx + c.n[1] * cy + c.n[2] * cz + c.d < -r)) continue;
+        out.push(s);
+      }
     }
     return out;
   }
@@ -1310,19 +1422,20 @@ export class LabEngine {
   private async eachDrawnTriangle(slots: number[], visit: (a: Float64Array, b: Float64Array, c: Float64Array, id: number) => void, sliceMs = 0): Promise<void> {
     const idx = this.index, M = this.mirror;
     if (!idx || !slots.length || this.disposed) return;
-    const parts: { tile: number; vOff: number; vc: number; tOff: number; tc: number }[] = [];
+    const parts: { attr: number; vOff: number; vc: number; tOff: number; tc: number }[] = [];
+    const VB = VERTEX_WORDS * 4;
     let size = 0;
     for (const s of slots) {
       const b = s * CLUSTER_WORDS, info = M[b + 17];
       const vc = (info >>> 11) & 0xff, tc = (info >>> 19) & 0xff;
-      parts.push({ tile: info & 0x7ff, vOff: size, vc, tOff: size + vc * 20, tc });  // v2: 꼭짓점마다 타일(아래)
-      size += vc * 20 + tc * 4;
+      parts.push({ attr: M[b + 18], vOff: size, vc, tOff: size + vc * VB, tc });
+      size += vc * VB + tc * 4;
     }
     const d = this.device, buf = d.createBuffer({ size: Math.max(4, size), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = d.createCommandEncoder();
     slots.forEach((s, k) => {
       const b = s * CLUSTER_WORDS, p = parts[k];
-      if (p.vc) enc.copyBufferToBuffer(this.vertexBuf, M[b + 15] * 20, buf, p.vOff, p.vc * 20);
+      if (p.vc) enc.copyBufferToBuffer(this.vertexBuf, M[b + 15] * VB, buf, p.vOff, p.vc * VB);
       if (p.tc) enc.copyBufferToBuffer(this.triangleBuf, M[b + 16] * 4, buf, p.tOff, p.tc * 4);
     });
     d.queue.submit([enc.finish()]);
@@ -1335,11 +1448,10 @@ export class LabEngine {
       for (const p of parts) {
         // sliceMs > 0: 그만큼 쓰면 한 번 쉬어 화면이 멈칫하지 않게(보행 충돌 색인)
         if (sliceMs > 0 && performance.now() - slice > sliceMs) { await new Promise((r) => setTimeout(r, 0)); slice = performance.now(); if (this.disposed) return; }
-        const clusterTile = idx.tiles[p.tile], v0 = p.vOff / 4;
-        if (!clusterTile && !this.vtxTile) continue;
+        const v0 = p.vOff / 4, X = this.attrMirror;
         const put = (out: Float64Array, v: number) => {
-          const w0 = all[v0 + v * 5], w1 = all[v0 + v * 5 + 1];
-          const tile = this.vtxTile ? idx.tiles[w1 >>> 16] : clusterTile;
+          const w0 = all[v0 + v * VERTEX_WORDS], w1 = all[v0 + v * VERTEX_WORDS + 1];
+          const tile = idx.tiles[X[(p.attr + (w1 >>> 16)) * ATTR_WORDS]];
           const x = Math.max(((w0 << 16) >> 16) / 32767, -1), y = Math.max((w0 >> 16) / 32767, -1), z = Math.max(((w1 << 16) >> 16) / 32767, -1);
           // glTF 노드 (X, Y, Z) = t + s·q → 타일셋 (X, −Z, Y)
           out[0] = tile.t[0] + tile.s[0] * x; out[1] = -(tile.t[2] + tile.s[2] * z); out[2] = tile.t[1] + tile.s[1] * y;
@@ -1350,7 +1462,7 @@ export class LabEngine {
           const i0 = packed & 0xff, i1 = (packed >>> 8) & 0xff, i2 = (packed >>> 16) & 0xff;
           if (i0 >= p.vc || i1 >= p.vc || i2 >= p.vc) continue;
           put(A, i0); put(B, i1); put(C, i2);
-          const id = all[v0 + i0 * 5 + 3];
+          const id = X[(p.attr + (all[v0 + i0 * VERTEX_WORDS + 1] >>> 16)) * ATTR_WORDS + 2];
           if (ex && id * 4 + 3 < ex.centres.length && ex.centres[id * 4 + 3] > 0) {
             // 분해 중이면 그려진 자리(벌어진 자리)로
             for (let a = 0; a < 3; a++) { const dd = (ex.centres[id * 4 + a] - ex.at[a]) * ex.factor; A[a] += dd; B[a] += dd; C[a] += dd; }
@@ -1463,8 +1575,10 @@ export class LabEngine {
     this.targets?.colorF.destroy(); this.targets?.idF.destroy();
     this.offTex?.destroy();
     for (const b of [this.probeBuf, this.probeOut, this.probeRead, this.flagsBuf]) b?.destroy();
-    this.viewListeners.clear(); this.frameListeners.clear(); this.beforeFrame.clear(); this.jumpListeners.clear();
-    for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.tileBuf, this.residentBuf, this.visibleBuf, this.argsBuf, this.argsRead, this.objectBuf, this.centreBuf]) b?.destroy();
+    this.viewListeners.clear(); this.frameListeners.clear(); this.beforeFrame.clear(); this.jumpListeners.clear(); this.timeListeners.clear();
+    this.vis?.dispose();
+    this.times?.destroy();
+    for (const b of [this.frameBuf, this.clusterBuf, this.vertexBuf, this.triangleBuf, this.attrBuf, this.pageBuf, this.tileBuf, this.residentBuf, this.objectBuf, this.centreBuf, this.countRead, this.timeBuf, this.timeRead]) b?.destroy();
     this.device?.destroy();
   }
 }

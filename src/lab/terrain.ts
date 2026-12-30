@@ -10,6 +10,7 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import type { LabTerrainNode } from './format';
+import { bytesOf } from './pageCache';
 import { FRAME_WGSL } from './shaders';
 
 export const TERRAIN_WGSL = /* wgsl */`
@@ -17,6 +18,7 @@ ${FRAME_WGSL}
 @group(0) @binding(1) var<storage, read> offsets: array<vec4f>;
 @group(1) @binding(0) var photo: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
+override CLIP: bool = false;
 
 struct VOut {
   @builtin(position) pos: vec4f,
@@ -45,7 +47,7 @@ struct FOut {
 
 @fragment
 fn fs(i: VOut) -> FOut {
-  if (clipped(i.rel)) { discard; }
+  if (CLIP && clipped(i.rel)) { discard; }
   var n = normalize(i.normal);
   if (dot(n, i.rel) > 0.0) { n = -n; }
   let sun = normalize(vec3f(0.3, -0.4, 1.0));
@@ -72,6 +74,8 @@ type TerrainTile = {
 /** 지형 단계 트리의 노드(기존 화면과 같은 규칙: 화면 오차가 기준보다 크면 아래 단계로 바꿔 그림 — REPLACE). */
 type TerrainNode = {
   url: string;
+  /** 브라우저 저장소 이름 — 서명 주소는 열 때마다 달라 브라우저 캐시가 듣지 않는다. */
+  key: string;
   error: number;
   children: number[];
   center: [number, number, number];
@@ -103,6 +107,8 @@ export class TerrainLayer {
   private ktx: KTX2Loader | null = null;
   private onError?: (m: string) => void;
   private readonly pipe: GPURenderPipeline;
+  /** 단면이 켜졌을 때(화소 버림이 있어 따로). */
+  private readonly clipPipe: GPURenderPipeline;
   private readonly texLayout: GPUBindGroupLayout;
   private readonly offsets: GPUBuffer;
   private readonly offsetData: Float32Array<ArrayBuffer>;
@@ -113,6 +119,8 @@ export class TerrainLayer {
   shown = true;
   /** 이번 그림에 그린 지형 삼각형 수. */
   drawnTriangles = 0;
+  /** 이번 화면에 필요한데 아직 안 올라온 조각 수. */
+  missing = 0;
 
   constructor(private readonly device: GPUDevice, frameBuf: GPUBuffer, samples: number, private readonly max = 256) {
     const d = device;
@@ -125,7 +133,7 @@ export class TerrainLayer {
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
     ] });
     const module = d.createShaderModule({ code: TERRAIN_WGSL });
-    this.pipe = d.createRenderPipeline({
+    const pipe = (clip: boolean) => d.createRenderPipeline({
       layout: d.createPipelineLayout({ bindGroupLayouts: [layout0, this.texLayout] }),
       vertex: {
         module, entryPoint: 'vs',
@@ -135,11 +143,13 @@ export class TerrainLayer {
           { shaderLocation: 2, offset: 24, format: 'float32x2' },
         ] }],
       },
-      fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }] },
+      fragment: { module, entryPoint: 'fs', constants: { CLIP: clip ? 1 : 0 }, targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' },
       multisample: { count: samples },
     });
+    this.pipe = pipe(false);
+    this.clipPipe = pipe(true);
     this.offsetData = new Float32Array(max * 4);
     this.offsets = d.createBuffer({ size: this.offsetData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.group0 = d.createBindGroup({ layout: layout0, entries: [{ binding: 0, resource: { buffer: frameBuf } }, { binding: 1, resource: { buffer: this.offsets } }] });
@@ -150,14 +160,20 @@ export class TerrainLayer {
 
   /** 올라온 지형 노드 수. */
   get count(): number { return this.nodes.filter((n) => n.state === 2).length; }
-  /** 지형 노드가 모두 정해졌는지(올라옴·실패) — 화면 다시 그리기 그만두는 기준. */
-  get settled(): boolean { return this.loading === 0 && this.nodes.every((n) => n.state >= 2 || n.state === 0); }
+  get total(): number { return this.nodes.length; }
+  /** 지형도 전체를 띄워 둔다: 화면에 필요한 것이 다 왔을 때 남은 조각을 뒤에서 하나씩(굵은 단계부터). 남은 것이 있으면 true. */
+  fillRest(onLoaded: () => void): boolean {
+    const i = this.nodes.findIndex((n) => n.state === 0);
+    if (i < 0) return this.loading > 0;
+    if (this.loading === 0) this.request(i, onLoaded);
+    return true;
+  }
 
   /**
    * 지형 단계 트리를 정한다(받기는 그릴 때 필요한 것부터). urlOf: 파일 이름 → 서명 주소.
    * 예전 형식(파일 이름 목록)은 원본 단계만 있는 평평한 트리로 본다.
    */
-  setup(list: (string | LabTerrainNode)[], urlOf: (f: string) => string, onError?: (m: string) => void): void {
+  setup(list: (string | LabTerrainNode)[], urlOf: (f: string) => string, keyOf: (f: string) => string, onError?: (m: string) => void): void {
     this.onError = onError;
     const dev = this.device;
     this.ktx = new KTX2Loader().setTranscoderPath('/basis/');
@@ -174,7 +190,7 @@ export class TerrainLayer {
       const center: [number, number, number] = b ? [b[0], b[1], b[2]] : [0, 0, 0];
       // 3D Tiles 상자의 세 반축은 서로 직교 → 꼭짓점까지 거리 = 세 반축 길이의 제곱합의 제곱근.
       const radius = b ? Math.hypot(Math.hypot(b[3], b[4], b[5]), Math.hypot(b[6], b[7], b[8]), Math.hypot(b[9], b[10], b[11])) : Infinity;
-      this.nodes.push({ url: urlOf(t.file), error: t.error, children: [], center, radius, state: 0, tiles: [] });
+      this.nodes.push({ url: urlOf(t.file), key: keyOf(t.file), error: t.error, children: [], center, radius, state: 0, tiles: [] });
     });
     nodes.forEach((t, i) => { if (t.parent >= 0 && t.parent < this.nodes.length) this.nodes[t.parent].children.push(i); else this.roots.push(i); });
   }
@@ -186,9 +202,7 @@ export class TerrainLayer {
     this.loading++;
     void (async () => {
       try {
-        const res = await fetch(n.url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const g = await this.gltf!.parseAsync(await res.arrayBuffer(), '');
+        const g = await this.gltf!.parseAsync((await bytesOf(n.url, n.key)).buffer, '');
         if (this.disposed) return;
         g.scene.updateMatrixWorld(true);
         g.scene.traverse((o) => { if ((o as Mesh).isMesh) { const t = this.add(o as Mesh); if (t) n.tiles.push(t); } });
@@ -276,8 +290,9 @@ export class TerrainLayer {
    * 그리기: 기존 화면과 같은 단계 규칙(화면 오차 = 단계 오차 × 화소/m ÷ 거리 가 기준보다 크면 아래 단계로, 아래 단계가 다
    * 올라오기 전에는 위 단계를 그대로) + 화면 밖 노드·조각 빼기. 필요한 노드는 여기서 받기 시작한다(동시에 2개).
    */
-  draw(pass: GPURenderPassEncoder, cam: { x: number; y: number; z: number }, planes: number[][], pxPerUnit: number, tau: number, near: number, onLoaded: () => void): void {
+  draw(pass: GPURenderPassEncoder, cam: { x: number; y: number; z: number }, planes: number[][], pxPerUnit: number, tau: number, near: number, clip: boolean, onLoaded: () => void): void {
     this.drawnTriangles = 0;
+    this.missing = 0;
     if (!this.shown || !this.nodes.length) return;
     const draws: TerrainTile[] = [];
     const visible = (c: [number, number, number], r: number) => {
@@ -297,10 +312,10 @@ export class TerrainLayer {
       const kids = n.children;
       if (kids.length && sse(n) > tau) {
         if (kids.every((k) => this.nodes[k].state >= 2)) { kids.forEach(visit); return; }
-        kids.forEach((k) => this.request(k, onLoaded));
+        kids.forEach((k) => { if (this.nodes[k].state < 2) this.missing++; this.request(k, onLoaded); });
       }
       if (n.state === 2) draws.push(...n.tiles);
-      else this.request(i, onLoaded);
+      else { if (n.state < 2) this.missing++; this.request(i, onLoaded); }
     };
     this.roots.forEach(visit);
     if (!draws.length) return;
@@ -310,7 +325,7 @@ export class TerrainLayer {
       this.offsetData[k * 4] = t.origin[0] - cam.x; this.offsetData[k * 4 + 1] = t.origin[1] - cam.y; this.offsetData[k * 4 + 2] = t.origin[2] - cam.z;
     });
     this.device.queue.writeBuffer(this.offsets, 0, this.offsetData, 0, count * 4);
-    pass.setPipeline(this.pipe);
+    pass.setPipeline(clip ? this.clipPipe : this.pipe);
     pass.setBindGroup(0, this.group0);
     draws.forEach((t, k) => {
       if (!visible(t.center, t.radius)) return;

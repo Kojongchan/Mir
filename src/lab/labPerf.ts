@@ -32,7 +32,9 @@ export function trackLabPerf(engine: LabEngine, projectId: string, run: string):
       cores: nav.hardwareConcurrency ?? null, memory_gb: nav.deviceMemory ?? null,
       ua: nav.userAgent.slice(0, 200),
       extra: {
-        run, tau: s.tau, clusters: s.clusters, structureTriangles: s.triangles, terrainTriangles: s.terrainTriangles,
+        // fps: 'drawn' = 실제로 그린 장수(12-30 전 기록은 화면 갱신 횟수라 견주지 않는다)
+        run, fps: 'drawn', wholeError: s.wholeError, wholeMs: s.wholeMs, wholeDone: s.wholeDone, wholeTotal: s.wholeTotal, poolMB: s.poolMB, gpuMs: s.gpuMs,
+        tau: s.tau, clusters: s.clusters, structureTriangles: s.triangles, terrainTriangles: s.terrainTriangles,
         terrainTiles: s.terrainTiles, resident: s.resident, loadedMB: s.loadedMB, poolPct: s.poolPct, frameMs: s.frameMs,
       },
     }).then(() => undefined, () => undefined);

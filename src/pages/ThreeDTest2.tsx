@@ -28,6 +28,7 @@ import { toast } from '../lib/dialogs';
 import { UiIcon } from '../components/icons/UiIcon';
 import { ModelTreePanel } from '../components/model/ModelTreePanel';
 import { PropertyPanel } from '../components/model/PropertyPanel';
+import { ViewBench, type BenchFacts } from '../components/model/ViewBench';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { todayISO } from '../lib/dashboard';
 import { currentDevice } from '../lib/device';
@@ -492,6 +493,14 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!url) return null;
     boxesRef.current ??= fetch(url).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }).then(b => new Float32Array(b));
     return boxesRef.current;
+  }, []);
+  // 성능 재기(신엔진 시험 메뉴를 켠 현장의 통합모델만) — 3D 시험(신엔진)과 같은 길로 재서 견준다.
+  const benchOn = project && purpose === 'model' && isMenuOn(menusOn, 'lab');
+  const [benchOpen, setBenchOpen] = useState(false);
+  const benchReady = useCallback(() => { const s = viewerRef.current?.stats(); return !!s && s.downloading + s.parsing === 0; }, []);
+  const benchFacts = useCallback((): BenchFacts => {
+    const s = viewerRef.current!.stats();
+    return { gpu: s.gpu, tier: s.tier, drawW: s.drawWidth, drawH: s.drawHeight, triangles: s.triangles, extra: { errorTarget: s.errorTarget, navStep: s.navStep, cacheMB: s.cacheMB } };
   }, []);
   /** 4D/5D 대상(다리)이 뻗은 방향과 첫 교대·교각의 부재 — 새 배치에서 부재를 옆에서, 다리 전체를 첫 교대 쪽에서 보게. */
   const targetAxis = useRef<[number, number] | null>(null), targetStart = useRef<readonly number[]>([]);
@@ -1429,6 +1438,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         <input type="checkbox" checked={statsShown} onChange={e => { setStatsShown(e.target.checked); remember(STATS_KEY, e.target.checked ? '1' : '0'); }} />
         성능 표시
       </label>
+      {benchOn && (
+        <button className="btn btn--sm" disabled={!modelName || !settled} title="정해진 길을 20초 날아다니며 이 PC 가 1초에 몇 장을 그리는지 재고 기록합니다 — 3D 시험(신엔진)에도 같은 단추가 있어 견줄 수 있습니다"
+          onClick={() => { setBenchOpen(true); for (const d of [settingsRef.current, toolsRef.current]) if (d) d.open = false; }}>성능 재기</button>
+      )}
     </>
   );
   const tViews = (
@@ -1796,6 +1809,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           )}
           {/* Top centre: what is selected / hidden and what to do with it, then the colour legend. */}
           <div className={`threed-test2__top${tree && (treeOpen || leftExtra) ? ' has-left' : ''}${tree && (slim ? cardShown || vpOpen : propsOpen) ? ' has-right' : ''}`}>
+            {benchOpen && benchOn && viewerRef.current && (
+              <ViewBench host={viewerRef.current} engine="model" projectId={projectId} boxes={loadBoxes} ready={benchReady} facts={benchFacts} onClose={() => setBenchOpen(false)} />
+            )}
             {measuring && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="측정">
                 <strong>측정</strong>

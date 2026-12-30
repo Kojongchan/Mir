@@ -7840,6 +7840,14 @@ textarea.input {
   white-space: nowrap;
   pointer-events: auto;
 }
+/* 성능 재기 결과: 숫자는 자리가 흔들리지 않게, 두 엔진은 줄을 나눠 */
+.view-bench {
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.view-bench__error {
+  color: var(--danger);
+}
 .threed-test2__legend {
   display: flex;
   flex-wrap: wrap;

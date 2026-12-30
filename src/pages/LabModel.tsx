@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
 import { MirIssueForm, MirIssuePins, MirIssuePopup, type MirViewState } from '../components/model/MirIssueLayer';
 import { ModelTreePanel } from '../components/model/ModelTreePanel';
+import { ViewBench, type BenchFacts } from '../components/model/ViewBench';
 import { PropertyPanel } from '../components/model/PropertyPanel';
 import {
   MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView,
@@ -14,6 +15,7 @@ import { LabEngine, type LabStats } from '../lab/LabEngine';
 import type { LabIndex } from '../lab/format';
 import { reportNoWebgpu, trackLabPerf } from '../lab/labPerf';
 import { LabOverlay } from '../lab/overlay';
+import { dropOld } from '../lab/pageCache';
 import { LabSection, type GizmoMode } from '../lab/section';
 import { LabViewHost, modelOf, sceneOf } from '../lab/viewHost';
 import { LabWalk, type LabWalkInfo } from '../lab/walk';
@@ -82,6 +84,7 @@ export function LabModel() {
   const [phase, setPhase] = useState<Phase>('starting');
   const [message, setMessage] = useState('');
   const [warning, setWarning] = useState('');
+  const [benchOpen, setBenchOpen] = useState(false);
   const [stats, setStats] = useState<LabStats | null>(null);
   const [terrainOn, setTerrainOn] = useState(true);
   const [statsOn, setStatsOn] = useState(() => stored(LAB_STATS_KEY, '1') !== '0');
@@ -183,10 +186,12 @@ export function LabModel() {
         if (body.urn) void index.open(body.urn, body.meta ?? undefined);
         const home = loadHomeView(projectId, 'model').catch(() => null);
         // 3) 열기
+        const nameOf = (f: string) => (body.hash?.[f] ? `lab/h/${body.hash[f]}` : `lab/${body.run ?? 'run'}/${f}`);
+        void dropOld(projectId, Object.keys(urls).map(nameOf));
         await engine.open(labIndex, {
           urlOf: (f) => urls[f] ?? '',
           key: `lab/${body.run ?? 'run'}`,
-          cacheKeyOf: (f) => (body.hash?.[f] ? `lab/h/${body.hash[f]}` : `lab/${body.run ?? 'run'}/${f}`),
+          cacheKeyOf: nameOf,
           onStats: (s) => { if (alive) setStats(s); },
           onError: (m) => { if (alive) setWarning(m); },
         });
@@ -248,6 +253,18 @@ export function LabModel() {
     return out;
   }, [hiddenNodes, expand, tree]);
   useEffect(() => { engineRef.current?.setStates(selectedIds, highlighted, hidden); }, [selectedIds, highlighted, hidden, phase]);
+  // 성능 재기: 재는 동안의 그림마다 GPU 시간(지원하는 기기만)
+  const gpuTimes = useRef<number[]>([]);
+  useEffect(() => {
+    if (!benchOpen) return;
+    return engineRef.current?.onGpuTime((g) => { gpuTimes.current.push(g.total); });
+  }, [benchOpen]);
+  const benchReady = useCallback(() => { const e = engineRef.current; return !!e && e.wholeReady && e.crisp; }, []);
+  const benchFacts = useCallback((): BenchFacts => {
+    const s = engineRef.current!.stats(), sorted = [...gpuTimes.current].sort((a, b) => a - b), at = (p: number) => sorted[Math.floor(sorted.length * p)];
+    return { gpu: s.gpu, tier: 'lab', drawW: s.drawW, drawH: s.drawH, triangles: s.triangles + s.terrainTriangles,
+      extra: { tau: s.tau, wholeError: s.wholeError, wholeMs: s.wholeMs, poolMB: s.poolMB, loadedMB: s.loadedMB, frameMs: s.frameMs, ...(sorted.length ? { gpuMs: at(0.5), gpuMs95: at(0.95), gpuSteps: s.gpuMs } : {}) } };
+  }, []);
   // 숨긴 부재는 걸어서 통과(보이는 것에만 막힘) — 숨김·단면이 바뀌면 보행 충돌 색인을 다시.
   useEffect(() => { walkToolRef.current?.invalidate(); }, [hidden, section]);
   // 색 구분(파일별·분류별) — 상태 아래에 깔린다(기존 화면과 같은 색표).
@@ -280,6 +297,15 @@ export function LabModel() {
       else setStatus('선택한 객체의 위치 정보가 없습니다.');
     } catch (e) { boxesRef.current = null; setStatus(`위치 정보를 불러오지 못했습니다: ${errMessage(e)}`); }
   }, [boxOf]);
+
+  // 고른 부재(이슈 창을 열었으면 그 이슈의 부재)는 가까이서 볼 모양을 미리 받아 둔다 — 「확대」·「위치 보기」를 누르면 바로 곱게.
+  const soonIds = useRef<readonly number[]>([]);
+  const prepareFor = useCallback((ids: readonly number[]) => {
+    soonIds.current = ids;
+    if (!ids.length) { engineRef.current?.prepare([]); return; }
+    void boxOf(ids).then((b) => { if (soonIds.current === ids) engineRef.current?.prepare(b ? [b] : []); }).catch(() => {});
+  }, [boxOf]);
+  useEffect(() => { if (phase === 'ready') prepareFor(selection); }, [selection, phase, prepareFor]);
 
   // 보이기·숨기기(되돌리기 기록 포함 — 기존 화면과 같은 규칙)
   const changeHidden = useCallback((next: (prev: ReadonlySet<number>) => ReadonlySet<number>) => setVisibility((v) => {
@@ -362,6 +388,11 @@ export function LabModel() {
     // anchors 는 여기서 늘기만 한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree, settled, wantedIds, findExternal, loadBoxes]);
+  useEffect(() => {
+    if (!popIssue) return;
+    const ids = [popIssue.global_id, popIssue.global_id_b].map((x) => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
+    if (ids.length) prepareFor(ids);
+  }, [popIssue, anchors, prepareFor]);
   /** 위치 보기: 그 이슈의 객체(간섭 이슈면 둘)를 선택해 화면에. */
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map((x) => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
@@ -671,6 +702,8 @@ export function LabModel() {
                   <input type="checkbox" checked={statsOn} onChange={(e) => { setStatsOn(e.target.checked); remember(LAB_STATS_KEY, e.target.checked ? '1' : '0'); }} />
                   성능 표시
                 </label>
+                <button className="btn btn--sm" disabled={!ready} title="정해진 길을 20초 날아다니며 이 PC 가 1초에 몇 장을 그리는지 재고 기록합니다 — 통합모델(3D)에도 같은 단추가 있어 견줄 수 있습니다"
+                  onClick={() => { setBenchOpen(true); if (settingsRef.current) settingsRef.current.open = false; }}>성능 재기</button>
               </div>
             </details>
             <button className={`btn btn--sm${treeOpen ? ' btn--primary' : ''}`} disabled={!tree} onClick={() => setTreeOpen((o) => !o)}>모델 트리</button>
@@ -711,6 +744,7 @@ export function LabModel() {
           <div className="spacer" />
           <span className="muted threed-test2__status">
             {status || (ready && '같은 모델을 새 엔진(WebGPU)으로')}
+            {ready && s && s.wholeTotal > 0 && (s.wholeDone < s.wholeTotal ? ` · 모델 전체를 띄우는 중 ${Math.floor((s.wholeDone / s.wholeTotal) * 100)}%` : ' · 모델 전체를 띄움')}
             {phase === 'loading' && '시험 데이터를 여는 중…'}
             {phase === 'starting' && 'WebGPU 확인 중…'}
             {built && ready && ` · 데이터 ${new Date(built).toLocaleDateString('ko-KR')}`}
@@ -791,6 +825,10 @@ export function LabModel() {
           {markupImage && <MirMarkupEditor image={markupImage} fileName="3D시험_마크업.png" onClose={() => setMarkupImage(null)} />}
           {/* 화면 위 가운데: 측정·단면 막대, 선택·보이기 막대, 색 구분 범례(기존 화면과 같은 자리) */}
           <div className="threed-test2__top">
+            {benchOpen && host && (
+              <ViewBench host={host} engine="lab" projectId={projectId} boxes={loadBoxes} ready={benchReady} facts={benchFacts}
+                onRun={() => { gpuTimes.current = []; }} onClose={() => setBenchOpen(false)} />
+            )}
             {measuring && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="측정">
                 <strong>측정</strong>
@@ -941,10 +979,10 @@ export function LabModel() {
           {warning && ready && <div className="lab-model__warning" role="status">{warning}</div>}
           {statsOn && s && (
             <div className="threed-test2__stats" aria-live="off">
-              {s.fps} fps · 한 그림 {s.frameMs} ms · 삼각형 {(s.triangles / 1e6).toFixed(2)}M(+지형 {(s.terrainTriangles / 1e6).toFixed(2)}M) · 덩어리 {s.clusters.toLocaleString()}
-              <br />
-              페이지 {s.resident.toLocaleString()} · 받은 {s.loadedMB} MB · GPU 풀 {s.poolPct}% · 받는 중 {s.requests} · 첫 그림 {s.firstMs ?? '-'} ms · 안정 {s.settledMs ?? '-'} ms
+              {s.fps} fps · 그래픽 {s.gpuMs ? `${s.gpuMs.total.toFixed(1)} ms` : '-'} · 화면 {s.frameMs} ms · 삼각형 {(s.triangles / 1e6).toFixed(2)}M(+지형 {(s.terrainTriangles / 1e6).toFixed(2)}M) · 덩어리 {s.clusters.toLocaleString()}
               {s.moveFrames > 0 && <> · 움직일 때 {s.moveFps} fps</>}
+              <br />
+              전체 띄움 {s.wholeTotal ? Math.floor((s.wholeDone / s.wholeTotal) * 100) : 0}%({(s.wholeError * 100).toFixed(0)} cm{s.wholeMs !== null && `, ${(s.wholeMs / 1000).toFixed(1)}초`}) · 받은 {s.loadedMB} MB · 메모리 {s.poolMB} MB · 받는 중 {s.requests} · 첫 그림 {s.firstMs ?? '-'} ms · 또렷 {s.settledMs ?? '-'} ms
               <br />
               {s.drawW}×{s.drawH} · 기준 {s.tau}px · {s.gpu || 'GPU'}
             </div>
