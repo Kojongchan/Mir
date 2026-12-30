@@ -15,12 +15,14 @@ const day = (iso: string | null) => (iso ? iso.slice(2).replace(/-/g, '.') : '�
  * 부재 카드(방향 문서 1단계): 3D 에서 고른 부재의 공정·공사비·이력(일보·TBM·이슈)·기준 자료를 한 곳에서.
  * 모두 이미 있는 자료를 모아 보여 줄 뿐, 여기서 새로 입력하지 않는다(D46).
  */
-export function MemberCard({ info, tree, selection, count, place, projectId, modelNote, today, onIssue }: {
+export function MemberCard({ info, tree, selection, count, place, projectId, modelNote, today, onIssue, part }: {
   info: MemberInfo; tree: ModelTree; selection: readonly number[]; projectId: string;
   /** 고른 부재 수(selection 은 같은 뜻의 적은 가지일 수 있다)와 BIM 위치(구조물 › 부위 › 구간, 모르면 빈 글). */
   count: number; place: string;
   /** 열린 모델의 이름·버전. */
   modelNote: string; today: string; onIssue: (id: string) => void;
+  /** 새 배치(D55)의 탭 하나만: 공정·공사비 또는 기록(이력·기준 자료). 제목은 바깥 창이 단다. */
+  part?: 'work' | 'log';
 }) {
   const [all, setAll] = useState<{ acts: boolean; events: boolean; of: readonly number[] }>({ acts: false, events: false, of: selection });
   const open = all.of === selection ? all : { acts: false, events: false, of: selection };
@@ -42,13 +44,13 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
   const title = count === 1 ? tree.name(selection[0]) : `부재 ${count.toLocaleString()}개`;
   return (
     <div className="member-card">
-      <header className="member-card__head">
+      {!part && <header className="member-card__head">
         <strong>{place || (acts.length ? acts[0].where || acts[0].name : title)}</strong>
         <span className="muted">{place || acts.length ? title : count === 1 ? tree.type(selection[0]) : ''}{acts.length > 1 && ` · 작업 ${acts.length}개`}</span>
-      </header>
+      </header>}
 
-      <section aria-label="공정">
-        <h4>공정 · 공사비</h4>
+      {part !== 'log' && <section aria-label="공정">
+        {!part && <h4>공정 · 공사비</h4>}
         {info.error ? <p className="member-card__none">공정 자료를 읽지 못했습니다: {info.error}</p>
           : info.loading ? <div className="member-card__wait" aria-busy="true"><span className="skeleton" /><span className="skeleton" /><span className="muted">공정·일보·TBM 을 모으는 중…</span></div>
             : !acts.length ? (
@@ -61,13 +63,13 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
                 <ul className="member-card__acts">
                   {(open.acts ? acts : acts.slice(0, FIRST)).map((a) => <ActRow key={a.key} a={a} today={today} projectId={projectId} />)}
                 </ul>
-                {info.modelSkipped && <p className="member-card__none">한 번에 많이 골라 모델 속성의 실적 날짜는 읽지 않았습니다.</p>}
+                {info.modelFailed && <p className="member-card__none">모델 속성의 실적 날짜를 읽지 못해 그 기록 없이 보입니다.</p>}
                 {!open.acts && acts.length > FIRST && <button type="button" className="btn btn--sm" onClick={() => setAll({ ...open, acts: true })}>작업 {acts.length - FIRST}개 더 보기</button>}
               </>
             )}
-      </section>
+      </section>}
 
-      <section aria-label="이력">
+      {part !== 'work' && <section aria-label="이력">
         <h4>이력</h4>
         {info.loading ? null : !events.length ? <p className="member-card__none">이 부재의 일보·TBM·이슈 기록이 없습니다.</p> : (
           <>
@@ -83,9 +85,9 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
             {!open.events && events.length > FIRST && <button type="button" className="btn btn--sm" onClick={() => setAll({ ...open, events: true })}>기록 {events.length - FIRST}개 더 보기</button>}
           </>
         )}
-      </section>
+      </section>}
 
-      <section aria-label="기준 자료">
+      {part !== 'work' && <section aria-label="기준 자료">
         <h4>기준 자료</h4>
         <dl className="member-card__source">
           <dt>모델</dt><dd>{modelNote || '—'}</dd>
@@ -95,7 +97,7 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
               note={s.linkedAt ? `BIM 연결 ${day(s.linkedAt.slice(0, 10))}` : ''} />
           ))}
         </dl>
-      </section>
+      </section>}
     </div>
   );
 }

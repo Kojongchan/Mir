@@ -10,6 +10,7 @@ import { p6Cost } from '../../lib/sim45d/p6Cost';
 import type { SplitResult } from '../../lib/sim45d/qtySplit';
 import type { QtyCheckSource } from './QtyCheckPanel';
 import { expandSpans, type SpanPlan } from '../../lib/sim45d/spans';
+import { statusBook, type StatusBook } from '../../lib/sim45d/workStatus';
 
 /**
  * 공정·공사비(4D/5D) 화면 상태: 공정표(XER), 기준일·재생, 작업 선택, 작업 ↔ 객체 연결, 작업별 공사비, 내역·물량.
@@ -30,6 +31,8 @@ export interface Sim45d {
   acts: TimedActivity[];
   actsByCode: ReadonlyMap<string, TimedActivity>;
   range: { start: number; end: number } | null;
+  /** 기준일의 작업 상태를 셀 때 쓰는 책(D55 — 완료·진행·늦음·기록 없음·예정). */
+  book: StatusBook | null;
   time: number;
   setTime: (t: number) => void;
   playing: boolean;
@@ -136,6 +139,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   const acts = useMemo(() => (schedule ? timedActivities(schedule) : []), [schedule]);
   const actsByCode = useMemo(() => new Map(acts.map(a => [a.code, a])), [acts]);
   const range = useMemo(() => scheduleRange(acts), [acts]);
+  const book = useMemo(() => (schedule ? statusBook(schedule, startOfDay(Date.now())) : null), [schedule]);
 
   const load = useCallback((text: string, name: string, encoding: XerEncoding, plan: SpanPlan | null) => {
     const parsed = parseXer(text);
@@ -229,7 +233,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   }, [schedule, modelActuals]);
 
   return {
-    schedule, fileName, sourceEncoding, error, acts, actsByCode, range, time, setTime, playing, setPlaying, speed, setSpeed,
+    schedule, fileName, sourceEncoding, error, acts, actsByCode, range, book, time, setTime, playing, setPlaying, speed, setSpeed,
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
     target, setTarget,
     actualsInfo, setModelActuals, dailyInfo, setDailyInfo,

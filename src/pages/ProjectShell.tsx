@@ -15,6 +15,8 @@ import { getProject, type Project } from '../lib/api';
 import { warmProjectModel } from '../viewer2/warmModel';
 
 const RAIL_KEY = 'mir.sidebar.collapsed';
+/** 3D 를 넓게 쓰는 화면(D55 — 시험 메뉴 현장): 여기서는 옆 메뉴가 저절로 아이콘만. 펼치면 이 화면들에서만 따로 기억한다. */
+const MODEL_RAIL_KEY = 'mir.sidebar.model', MODEL_MENUS = new Set(['model', 'viewer', 'clash']);
 
 /**
  * Portal layout for a project: top chrome + left module rail + routed content
@@ -34,6 +36,7 @@ export function ProjectShell() {
   const location = useLocation();
   const { canManage } = useProjectRole(projectId);
   const { enabled, ready } = useProjectMenus(projectId);
+  const [modelOpen, setModelOpen] = useState<boolean>(() => localStorage.getItem(MODEL_RAIL_KEY) === 'open');
   // 기기별 역할(D45): 휴대폰·태블릿은 3D 중심 — 옆 메뉴 대신 서랍, 현장을 고르면 바로 통합모델(3D).
   const device = useDevice();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -57,7 +60,13 @@ export function ProjectShell() {
     warmProjectModel(projectId);
   }, [projectId]);
 
+  const onModel = !!current && MODEL_MENUS.has(current.key) && isMenuOn(enabled, 'tbm'), railCollapsed = onModel ? !modelOpen : collapsed;
   const toggleRail = () => {
+    if (onModel) {
+      localStorage.setItem(MODEL_RAIL_KEY, modelOpen ? 'icons' : 'open');
+      setModelOpen(!modelOpen);
+      return;
+    }
     setCollapsed((c) => {
       const next = !c;
       localStorage.setItem(RAIL_KEY, next ? '1' : '0');
@@ -72,8 +81,8 @@ export function ProjectShell() {
           type="button"
           className="btn btn--ghost btn--sm rail-toggle"
           onClick={device === 'pc' ? toggleRail : () => setMenuOpen(true)}
-          aria-label={device !== 'pc' ? '메뉴 열기' : collapsed ? '사이드바 펼치기' : '사이드바 접기'}
-          aria-pressed={device === 'pc' ? collapsed : undefined}
+          aria-label={device !== 'pc' ? '메뉴 열기' : railCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+          aria-pressed={device === 'pc' ? railCollapsed : undefined}
           aria-expanded={device !== 'pc' ? menuOpen : undefined}
         >
           <UiIcon name="menu" />
@@ -99,7 +108,7 @@ export function ProjectShell() {
         <TopUserMenu projectId={projectId} />
       </header>
 
-      <div className="portal-body" data-sidebar={collapsed ? 'collapsed' : 'expanded'}>
+      <div className="portal-body" data-sidebar={railCollapsed ? 'collapsed' : 'expanded'}>
         {device === 'pc' && <ProjectNav />}
         <main className="portal-main">
           {redirectTo ? (

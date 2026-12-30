@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccFilePicker, type PickedAccFile } from '../AccFilePicker';
 import { useLocation } from 'react-router-dom';
 import { UiIcon } from '../icons/UiIcon';
@@ -65,7 +65,11 @@ const FILE_GROUPS: { title: string; slots: SlotKey[] }[] = [
 
 const fmtSize = (n: number | null) => (n == null ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 
-export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; canEdit: boolean; sim: Sim45d }) {
+export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
+  projectId: string; canEdit: boolean; sim: Sim45d;
+  /** 새 배치(D55): 보는 동안 이 막대 하나에 배치 단추와 3D 도구를 함께 둔다. */
+  tools?: ReactNode;
+}) {
   const { profile } = useAuth();
   const [records, setRecords] = useState<SetupRecord[]>([]);
   const [where, setWhere] = useState<SetupWhere>('db');
@@ -525,19 +529,20 @@ export function Sim45dSetup({ projectId, canEdit, sim }: { projectId: string; ca
             {name || '대상 없음'} <UiIcon name="chevron-down" size={12} />
           </button>
         ) : (
-          <select className="sim-setup__target-chip" aria-label="대상" value={ui.setupId ?? ''} disabled={!records.length}
+          <select className="sim-setup__target-chip" aria-label="대상" title={confirmedSource(data)?.label} value={ui.setupId ?? ''} disabled={!records.length}
             onChange={e => setUi(u => ({ ...u, setupId: e.target.value }))}>
             {!records.length && <option value="">{loaded ? '대상 없음' : '불러오는 중…'}</option>}
             {records.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         )}
+        {tools && !sheetOpen && tools}
         {!field && (
-          <span className="sim-setup__mode" role="group" aria-label="화면">
-            <button type="button" aria-pressed={!sheetOpen} onClick={() => go('sim')} title="3D 와 공정표·공사비 보기">보기</button>
+          <span className={`sim-setup__mode${tools && !sheetOpen ? ' is-view' : ''}`} role="group" aria-label="화면">
+            {(!tools || sheetOpen) && <button type="button" aria-pressed={!sheetOpen} onClick={() => go('sim')} title="3D 와 공정표·공사비 보기">보기</button>}
             <button type="button" aria-pressed={sheetOpen} onClick={() => go(lastPrep.current)} title="자료·공정표·BIM 연결을 단계별로 준비">준비</button>
           </span>
         )}
-        {!sheetOpen && loaded && (
+        {!sheetOpen && loaded && (!tools || !confirmedSource(data)) && (
           <span className="muted sim-setup__viewnote" aria-live="polite">
             {!rec ? '아직 준비된 대상이 없습니다.' : confirmedSource(data)?.label ?? '확정 공정표가 아직 없습니다 — 「준비」에서 만듭니다.'}
           </span>

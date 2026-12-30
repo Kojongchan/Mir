@@ -827,8 +827,9 @@ export class TilesViewer {
     type TileNode = { boundingVolume?: { box?: number[] }; children?: TileNode[]; extras?: { mir?: string } };
     const boxes: number[][] = [];
     const visit = (t: TileNode, depth: number) => {
-      if (t.boundingVolume?.box) boxes.push(t.boundingVolume.box);
-      if (depth < 3) for (const c of t.children ?? []) visit(c, depth + 1);
+      // 가장 아래로 본 상자만: 위 단계의 큰 상자까지 넣으면 비스듬한 노선에서 폭이 몇 배로 잡혀 모델이 실처럼 가늘게 보였다(2026-12-30).
+      if (depth < 3 && t.children?.length) for (const c of t.children) visit(c, depth + 1);
+      else if (t.boundingVolume?.box) boxes.push(t.boundingVolume.box);
     };
     // The site is the structures: the terrain (several km of photo) would shrink them to a line.
     const top = (this.tiles as unknown as { root: TileNode | null } | null)?.root;
@@ -840,12 +841,31 @@ export class TilesViewer {
       this.needsUpdate = this.dirty = true;
       return;
     }
+    this.sideView(boxes, animate);
+  }
+
+  /**
+   * 길게 이어진 부재들(다리 전체·거더 전부)을 옆에서 가로로 꽉 차게. boxes: 부재마다 [minX, minY, minZ, maxX, maxY, maxZ](타일셋 좌표).
+   * `start`(같은 꼴의 상자 — 첫 교대·교각)가 있으면 그쪽이 화면 왼쪽: 다리 띠와 같은 방향으로 보인다.
+   */
+  frameLong(boxes: readonly ArrayLike<number>[], animate = true, start: ArrayLike<number> | null = null): void {
+    if (!boxes.length) return;
+    this.setWalk(false);
+    this.dropSample();
+    this.centreTarget();
+    this.sideView(boxes.map(b => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2, (b[3] - b[0]) / 2, 0, 0, 0, (b[4] - b[1]) / 2, 0, 0, 0, (b[5] - b[2]) / 2]), animate, start ? [(start[0] + start[3]) / 2, (start[1] + start[4]) / 2] : null);
+  }
+
+  /** 상자들(중심 + 반축 셋, 타일셋 좌표)의 주된 방향을 화면 가로로 두고 35° 위 옆에서 본다. */
+  private sideView(boxes: readonly number[][], animate: boolean, left: [number, number] | null = null): void {
     let mx = 0, my = 0;
     for (const b of boxes) { mx += b[0]; my += b[1]; }
     mx /= boxes.length; my /= boxes.length;
     let sxx = 0, syy = 0, sxy = 0;
     for (const b of boxes) { sxx += (b[0] - mx) ** 2; syy += (b[1] - my) ** 2; sxy += (b[0] - mx) * (b[1] - my); }
-    const angle = boxes.length > 2 ? 0.5 * Math.atan2(2 * sxy, sxx - syy) : -Math.PI / 4;
+    let angle = boxes.length > 2 ? 0.5 * Math.atan2(2 * sxy, sxx - syy) : -Math.PI / 4;
+    // 화면 오른쪽이 이 방향이다 — 왼쪽에 둘 점이 그쪽에 있으면 반대편에서 본다.
+    if (left && (left[0] - mx) * Math.cos(angle) + (left[1] - my) * Math.sin(angle) > 0) angle += Math.PI;
     const u = [Math.cos(angle), Math.sin(angle)], v = [-u[1], u[0]];
     // Extent along / across the axis and the height range (box centre ± half axes projected).
     let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -859,10 +879,12 @@ export class TilesViewer {
     }
     const along = (a0 + a1) / 2, across = (c0 + c1) / 2;
     const centre = new Vector3(u[0] * along + v[0] * across, u[1] * along + v[1] * across, (z0 + z1) / 2).applyMatrix4(this.world.matrixWorld);
-    const halfLength = (a1 - a0) / 2, halfWidth = Math.max((c1 - c0) / 2, (z1 - z0) / 2);
+    const halfLength = (a1 - a0) / 2, halfWidth = (c1 - c0) / 2;
     const vfov = (this.camera.fov * Math.PI) / 180, hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
     const elevation = (35 * Math.PI) / 180;
-    const distance = Math.max(halfLength / Math.tan(hfov / 2), halfWidth / Math.tan(vfov / 2)) * 1.1 + halfWidth;
+    // 화면 세로로 보이는 반높이: 폭은 내려다보는 만큼, 높이는 옆에서 보이는 만큼.
+    const halfScreen = halfWidth * Math.sin(elevation) + ((z1 - z0) / 2) * Math.cos(elevation);
+    const distance = Math.max(halfLength / Math.tan(hfov / 2), halfScreen / Math.tan(vfov / 2)) * 1.1 + halfWidth * Math.cos(elevation);
     // From the side (−v) and above, in the tileset frame, then to the scene frame.
     const eye = new Vector3(-v[0] * Math.cos(elevation), -v[1] * Math.cos(elevation), Math.sin(elevation))
       .transformDirection(this.world.matrixWorld).multiplyScalar(distance).add(centre);

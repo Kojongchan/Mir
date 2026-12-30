@@ -26,7 +26,8 @@ async function readDated(urn: string): Promise<ActualObject[]> {
   await box?.put(cacheUrl(urn), new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json' } })).catch(() => { /* 보관 공간 없음 */ });
   return list;
 }
-function datedObjects(urn: string): Promise<ActualObject[]> {
+/** 모델의 실적 날짜가 있는 객체 — 공정현황·기성·부재 창이 같은 것을 쓴다. */
+export function datedObjects(urn: string): Promise<ActualObject[]> {
   let p = dated.get(urn);
   if (!p) { p = readDated(urn); dated.set(urn, p); p.catch(() => dated.delete(urn)); }
   return p;

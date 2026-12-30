@@ -160,3 +160,23 @@ export function monthsOf(range: { start: number; end: number }): string[] {
   for (let i = 0; d.getTime() <= range.end && i < 600; i++) { out.push(ymOf(d.getTime())); d.setMonth(d.getMonth() + 1); }
   return out;
 }
+
+/** 한 달에 한 일(계획·실적) — 공사비(원), 공사비가 없는 공정표는 기간(일). */
+export interface MonthWork { ym: string; start: number; end: number; plan: number; actual: number }
+
+/** 공정표 기간의 달마다 계획·실적 양(시간 막대의 기둥). 합은 공정률과 같다: 실적은 기록된 만큼만. */
+export function monthlyWork(s: P6Schedule, cost: ReadonlyMap<string, number>, range: { start: number; end: number }): MonthWork[] {
+  const known = hasActuals(s), by = cost.size ? cost : null;
+  const months = monthsOf(range).map((ym): MonthWork => { const end = monthEnd(ym); return { ym, start: Math.max(range.start, monthEnd(prevMonth(ym)) + 1), end: Math.min(range.end, end), plan: 0, actual: 0 }; });
+  for (const a of s.activities) {
+    const w = weightOf(a, by);
+    if (!(w > 0)) continue;
+    let p0 = 0, a0 = 0;
+    for (const m of months) {
+      const p = p0 < 1 ? fractionOf(a, m.end, 'plan', known) : 1, act = known && a0 < 1 && a.actualStart ? fractionOf(a, m.end, 'actual', known) : a0;
+      m.plan += w * (p - p0); m.actual += w * (act - a0);
+      p0 = p; a0 = act;
+    }
+  }
+  return months;
+}

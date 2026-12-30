@@ -9,7 +9,7 @@ import { actWhere, mergeActual, progressText, type DailyActual, type DayProgress
 /** plan-*: 실적 기록이 없어 계획 날짜로만 본 상태 — 실제로 끝났다고 말하지 않는다. */
 export type MemberState = 'future' | 'active' | 'late' | 'done' | 'plan-active' | 'plan-done';
 export const MEMBER_STATE_LABEL: Record<MemberState, string> = {
-  future: '예정', active: '진행', late: '늦음', done: '완료', 'plan-active': '계획상 진행', 'plan-done': '계획상 완료',
+  future: '예정', active: '진행', late: '늦음', done: '완료', 'plan-active': '기록 없음', 'plan-done': '기록 없음',
 };
 
 export interface Actual { start: string; finish: string | null }
@@ -67,7 +67,7 @@ export interface MemberEvent {
 export const actKey = (setup: string, code: string) => `${setup}|${code}`;
 const d10 = (s: string | null | undefined) => (s ?? '').slice(0, 10);
 
-/** 실적이 있으면 실적으로(시작했는데 계획 끝이 지났으면 「늦음」), 없으면 「계획상 …」 — 실적을 안 적는 현장을 모두 늦음이나 완료로 보이지 않게. */
+/** 실적이 있으면 실적으로(시작했는데 계획 끝이 지났으면 「늦음」), 없으면 plan-*(화면에는 「기록 없음」, D55) — 실적을 안 적는 현장을 모두 늦음이나 완료로 보이지 않게. */
 export function memberState(planStart: string, planFinish: string, actual: { start: string | null; finish: string | null }, today: string): MemberState {
   if (actual.finish && actual.finish <= today) return 'done';
   if (actual.start && actual.start <= today) return planFinish && planFinish < today ? 'late' : 'active';

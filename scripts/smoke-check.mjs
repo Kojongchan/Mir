@@ -68,7 +68,26 @@ async function check(name, fn, { fatal = false } = {}) {
 function expect(cond, msg) { if (!cond) throw new Error(msg); }
 const sleep = (ms) => page.waitForTimeout(ms);
 const toolbar = (label) => page.locator(`div[role="toolbar"][aria-label="${label}"]`);
-const barButton = (text) => page.locator('.threed-test__bar button, .threed-test__bar summary').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first();
+const barButton = (text) => page.locator('.threed-test__bar button, .threed-test__bar summary, .view-tools button, .view-tools summary').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first();
+// 새 배치(D55 — 시험 메뉴 현장의 PC): 왼쪽 떠 있는 단추로 창을 열고, 부재를 고르면 오른쪽에 부재 창이 뜬다. 예전 배치의 현장도 같은 점검을 쓴다.
+const isSlim = async () => (await page.locator('.threed-test--slim').count()) > 0;
+const rail = (label) => page.locator('.view-rail button', { hasText: label });
+/** 모델 트리 창을 연다(새 배치는 닫힌 채 시작한다). */
+const openTree = async () => {
+  await page.locator('.view-rail, .threed-test__panel--left').first().waitFor({ timeout: 240000 });
+  if ((await isSlim()) && (await rail('트리').getAttribute('aria-pressed')) !== 'true') await rail('트리').click();
+  await page.locator('.threed-test__panel--left').waitFor({ timeout: 30000 });
+};
+const setsTab = async () => ((await isSlim()) ? rail('묶음') : page.locator('.model-tree__mode button', { hasText: '저장 묶음' }));
+const treeTab = async () => ((await isSlim()) ? rail('트리') : page.locator('.model-tree__mode button', { hasText: '구조물 순' }));
+const clearSelection = async () => ((await isSlim()) ? page.locator('.member-panel button[aria-label="선택 해제"]') : toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ })).click();
+/** 4D/5D 를 보기로: 준비가 끝난 대상은 처음부터 보기라 단추가 없을 수 있다(새 배치). */
+const to4dView = async () => {
+  await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
+  await page.locator('select[aria-label="대상"]').waitFor({ timeout: 8000 }).catch(() => {});
+  const view = page.locator('.sim-setup__mode button', { hasText: '보기' });
+  if (await view.count()) await view.click();
+};
 
 async function finish() {
   const failed = results.filter((r) => !r.ok && !r.skipped).length;
@@ -268,7 +287,7 @@ await check('통합모델 열기(모델 트리)', async () => {
   await page.evaluate(() => { try { localStorage.setItem('mir.viewer2.stats', '1'); } catch { /* private */ } });
   const t = Date.now();
   await gotoRetry(`${P()}/model`);
-  await page.locator('.threed-test__panel--left').waitFor({ timeout: 240000 });
+  await openTree();
   const treeSecs = ((Date.now() - t) / 1000).toFixed(1);
   await page.waitForFunction(() => /첫 화면/.test(document.querySelector('.threed-test2__stats')?.textContent || ''), null, { timeout: 120000 }).catch(() => {});
   const first = (await page.locator('.threed-test2__stats').innerText().catch(() => '')).match(/첫 화면 ([\d.]+s)/)?.[1] ?? '?';
@@ -330,13 +349,13 @@ await check('구조물 통째로: 숨기기·보이기·고르기', async () => 
   }
   const title = (await page.locator('.member-card__head strong').first().innerText({ timeout: 30000 }).catch(() => '')).trim();
   expect(!title || title.includes(name), `카드 제목(${title})이 고른 구조물(${name})이 아님`);
-  await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
+  await clearSelection();
   return `${name} ${n.toLocaleString()}개 — 숨기기 ${hide}ms · 보이기 ${show}ms · 고르기 ${pick}ms`;
 });
 
 // 저장 묶음(D50): 이름을 누르면 그 부재가 선택되고(저장할 때와 같은 수), 저장 칸은 열었다가 취소만 한다(쓰지 않음).
 await check('저장 묶음: 이름으로 다시 고르기', async () => {
-  const tab = page.locator('.model-tree__mode button', { hasText: '저장 묶음' });
+  const tab = await setsTab();
   if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
   await tab.click();
   const rows = page.locator('.obj-sets__pick');
@@ -357,8 +376,8 @@ await check('저장 묶음: 이름으로 다시 고르기', async () => {
   await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
   await page.locator('.obj-sets__new input').waitFor({ timeout: 5000 });
   await page.locator('.obj-sets__new button', { hasText: '취소' }).click();
-  await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
-  await page.locator('.model-tree__mode button', { hasText: '구조물 순' }).click();
+  await clearSelection();
+  await (await treeTab()).click();
   return out.join(' / ');
 });
 
@@ -433,9 +452,9 @@ if (WRITES) {
   });
 
   await check('쓰기: 저장 묶음 만들기 → 다시 고르기 → 지우기', async () => {
-    const tab = page.locator('.model-tree__mode button', { hasText: '저장 묶음' });
     await gotoRetry(`${P()}/model`);
-    await page.locator('.threed-test__panel--left').waitFor({ timeout: 240000 });
+    await openTree();
+    const tab = await setsTab();
     if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
     const names = page.locator('.obj-sets__pick'), NAME = '자동 점검 묶음', mine = page.locator('.obj-sets li', { hasText: NAME });
     const idle = () => page.waitForFunction(() => !document.querySelector('.obj-sets li.is-busy') && ![...document.querySelectorAll('.obj-sets__pick, .obj-sets__new button[type=submit]')].some(x => /중…/.test(x.textContent)), null, { timeout: 90000 });
@@ -445,7 +464,7 @@ if (WRITES) {
     await first.waitFor({ timeout: 120000 });
     await tab.click(); await page.waitForFunction(() => document.querySelector('.obj-sets__pick, .obj-sets__empty'), null, { timeout: 20000 });
     if (await mine.count()) await drop(); // 지난 점검이 남긴 것
-    await page.locator('.model-tree__mode button', { hasText: '구조물 순' }).click();
+    await (await treeTab()).click();
     await first.click();
     await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
     const n = await selected();
@@ -453,7 +472,7 @@ if (WRITES) {
     await page.locator('.obj-sets__new input').fill(NAME);
     await page.locator('.obj-sets__new button[type=submit]').click();
     await mine.first().waitFor({ timeout: 60000 }); await idle();
-    await toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ }).click();
+    await clearSelection();
     await names.filter({ hasText: NAME }).click(); await idle();
     await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
     const again = await selected(), text = (await mine.first().innerText()).replace(/\s*\n\s*/g, ' · ');
@@ -494,24 +513,25 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   } else await gotoRetry(P());
   await page.locator('nav.app-sidebar a', { hasText: '공정·공사비' }).click();
   await page.waitForURL(/\/4d5d/);
-  await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
   let note = '4D/5D 화면 열림(대상 없음 — 화면 분리만 확인)';
   // 「보기」로: 대상 목록은 화면보다 늦게 온다(DB) — 잠깐 기다린다. 준비가 끝난 대상은 처음부터 보기로 열린다.
-  await page.locator('.sim-setup__mode button', { hasText: '보기' }).click();
+  await to4dView();
   const targets = page.locator('select[aria-label="대상"]:not([disabled])');
   await targets.waitFor({ timeout: FOURD_PROJECT ? 30000 : 8000 }).catch(() => {});
   if (await targets.count()) {
-    await page.locator('section[aria-label="공정·공사비 패널"]').waitFor({ timeout: 60000 });
+    await page.locator('section[aria-label="공정·공사비 패널"], .sim-time').first().waitFor({ timeout: 60000 });
     const slider = page.locator('input[aria-label="기준일"]');
     await page.waitForFunction(() => { const r = document.querySelector('input[aria-label="기준일"]'); return r && !r.disabled; }, null, { timeout: 300000 });
+    if (await isSlim()) await barButton('더보기').click();
     const hide = page.locator('label', { hasText: '미시공 숨김' }).locator('input');
     if (!(await hide.isChecked())) await hide.check();
+    if (await isSlim()) await barButton('더보기').click();
     await slider.evaluate(el => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String((Number(el.min) + Number(el.max)) / 2));
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await sleep(3000);
-    note = `4D 기준일 중간·미시공 숨김(${(await page.locator('.sim-dock__kpi').innerText()).split('·')[0].trim()})`;
+    note = `4D 기준일 중간·미시공 숨김(${(await page.locator('.sim-dock__kpi, .sim-hud__rate').first().innerText()).split('·')[0].replace(/\s*\n\s*/g, ' ').trim()})`;
   }
   await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).click();
   await page.waitForURL(/\/model/);
@@ -522,13 +542,49 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   return `${note} → 통합모델: 패널·숨김 없음`;
 });
 
+await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다리 띠 → 부재 창', async () => {
+  await gotoRetry(`${P()}/4d5d`);
+  await to4dView();
+  await page.locator('.threed-test__canvas').waitFor({ timeout: 60000 });
+  if (!(await isSlim())) return { skip: '예전 배치의 현장' };
+  await page.locator('select[aria-label="대상"]:not([disabled])').waitFor({ timeout: 15000 }).catch(() => {});
+  if (!(await page.locator('select[aria-label="대상"]:not([disabled])').count())) return { skip: '공정 대상이 없음' };
+  await page.locator('.sim-hud').waitFor({ timeout: 120000 });
+  expect(await page.locator('.portal-body[data-sidebar="collapsed"]').count() === 1, '3D 화면인데 옆 메뉴가 아이콘만으로 접히지 않음');
+  for (const m of ['공정표 크게', '3D + 공정표']) {
+    await page.locator('.view-tools button', { hasText: m }).click();
+    await page.locator('.sim-panel').waitFor({ timeout: 10000 });
+  }
+  const now = Number(/(\d+)/.exec(await page.locator('.sim-chip', { hasText: '지금' }).innerText())?.[1] ?? -1);
+  await page.locator('.sim-dock__tab', { hasText: '공정표' }).click();
+  await page.locator('.sim-chip', { hasText: '지금' }).click();
+  await sleep(500);
+  const rows = await page.locator('.sgantt--view .sgantt__row').count();
+  expect(now >= 0 && (now > 0 ? rows > 0 : rows === 0), `지금·늦은 작업 ${now}개인데 ${rows}줄`);
+  await page.locator('button[aria-label="공정표 닫기"]').click();
+  expect(await page.locator('.sim-panel').count() === 0, '닫은 뒤에도 공정표 창이 남음');
+  const hud = (await page.locator('.sim-hud').innerText()).replace(/\s*\n\s*/g, ' ');
+  const strip = page.locator('.sim-strip__box');
+  if (!(await strip.count())) return `${hud} · 다리 띠 없음(다리가 아닌 대상)`;
+  // 띠에서 칸 하나를 눌러 그 부재로 — 4D 연결을 찾을 때까지 기다린다.
+  await page.waitForFunction(() => /[1-9]/.test([...document.querySelectorAll('.sim-hud__keys b')].map((b) => b.textContent).join('')) || document.querySelector('.sim-strip__cell.is-done'), null, { timeout: 60000 });
+  await sleep(8000);
+  const cell = await page.locator('.sim-strip__cell').nth(Math.floor((await page.locator('.sim-strip__cell').count()) / 2)).boundingBox();
+  await page.mouse.click(cell.x + cell.width / 2, cell.y + cell.height / 2);
+  await page.locator('.member-panel').waitFor({ timeout: 20000 });
+  const title = (await page.locator('.member-panel .member-card__head strong').innerText()).trim();
+  await clearSelection();
+  expect(await page.locator('.member-panel').count() === 0, '해제한 뒤에도 부재 창이 남음');
+  return `${hud} · 띠에서 고름: ${title}`;
+});
+
 await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', async () => {
   // 수량분개를 저장한 대상이 있으면 물량 탭의 「산출서와 비교」에 개소별 줄이 나온다. 판정은 누르지 않는다.
   await gotoRetry(`${P()}/4d5d`);
-  await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
-  await page.locator('.sim-setup__mode button', { hasText: '보기' }).click();
+  await to4dView();
   await page.locator('select[aria-label="대상"]:not([disabled])').waitFor({ timeout: 15000 }).catch(() => {});
   if (!(await page.locator('select[aria-label="대상"]:not([disabled])').count())) return { skip: '공정 대상이 없음' };
+  if ((await isSlim()) && !(await page.locator('.sim-panel').count())) await page.locator('.view-tools button', { hasText: '3D + 공정표' }).click();
   await page.locator('.sim-dock__tab', { hasText: '물량' }).click();
   await page.locator('.mir-seg button', { hasText: '산출서와 비교' }).click();
   const sum = page.locator('.qchk__sum');

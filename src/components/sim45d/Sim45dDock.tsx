@@ -4,6 +4,7 @@ import { UiIcon } from '../icons/UiIcon';
 import { DataGrid, exportGridXlsx, type GridColumn } from './DataGrid';
 import { ScheduleGantt } from './ScheduleGantt';
 import { ProgressChart, fmtDay, won } from './ProgressChart';
+import { keep, stored } from './stored';
 import { PLAY_SPEED_LABEL, type PlaySpeed, type Sim45d } from './useSim45d';
 import { DAY, progressAt } from '../../lib/sim45d/timeline';
 import { progressOf } from '../../lib/sim45d/earned';
@@ -28,10 +29,6 @@ const TABS: { key: Tab; label: string }[] = [
 const TAB_KEY = 'mir.sim45d.tab', HEIGHT_KEY = 'mir.sim45d.height';
 const MIN_H = 180;
 
-const stored = <T,>(key: string, fallback: T, ok: (v: string) => boolean, map: (v: string) => T): T => {
-  try { const v = localStorage.getItem(key); return v !== null && ok(v) ? map(v) : fallback; } catch { return fallback; }
-};
-const remember = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* 비공개 창 */ } };
 
 export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtySource, onBilling, billingRounds }: {
   sim: Sim45d;
@@ -65,7 +62,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
   useEffect(() => { if (!sim.checkAsk) return; setTab('qty'); setCollapsed(false); setHeight(h => Math.max(h, Math.min(460, window.innerHeight - 320))); setAsk(sim.checkAsk); }, [sim.checkAsk]);
   const showCodes = (codes: string[]) => { const ids = [...new Set(codes.flatMap(c => [...(sim.links.get(c) ?? [])]))]; if (ids.length) qtySource?.onSelect(ids); };
   const todo = useMemo(() => (sim.check ? checkSummary(sim.check.rows, sim.check.saved, QTY_TOLERANCE).todo : 0), [sim.check]);
-  const pickTab = (t: Tab) => { setTab(t); remember(TAB_KEY, t); if (collapsed) setCollapsed(false); };
+  const pickTab = (t: Tab) => { setTab(t); keep(TAB_KEY, t); if (collapsed) setCollapsed(false); };
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     drag.current = { y: e.clientY, h: height };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -76,7 +73,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
     setHeight(Math.min(max, Math.max(MIN_H, drag.current.h + drag.current.y - e.clientY)));
     if (collapsed) setCollapsed(false);
   };
-  const onResizeUp = () => { if (drag.current) remember(HEIGHT_KEY, String(height)); drag.current = null; };
+  const onResizeUp = () => { if (drag.current) keep(HEIGHT_KEY, String(height)); drag.current = null; };
 
   const style = maximized ? undefined : collapsed ? undefined : { height };
   const cls = `sim-dock${collapsed ? ' is-collapsed' : ''}${maximized ? ' is-maximized' : ''}`;
@@ -141,34 +138,47 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
           {tab === 'qty' ? (
             <QtyTab rows={sim.qty} source={qtySource} check={sim.check} ask={ask} onShow={showCodes} />
           ) : !s || !range ? (
-            <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
-              desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 · 엑셀 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
-                연결된 객체가 기준일에 맞춰 3D 에서 칠해집니다. 확정 공정표가 없으면 4단계에서 안을 채택하거나 5단계에 P6 를 올리세요.
-                {sim.error && <><br /><span className="sim-error">{sim.error}</span></>}</>}
-              cta={onOpenXer && <button type="button" className="btn btn--sm" onClick={onOpenXer}>XER 파일 열기</button>} />
+            <NoSchedule error={sim.error} cta={onOpenXer && <button type="button" className="btn btn--sm" onClick={onOpenXer}>XER 파일 열기</button>} />
           ) : tab === 'schedule' ? (
             <ScheduleGantt schedule={s} acts={sim.actsByCode} range={range} time={sim.time} onTime={sim.setTime}
               selected={sim.selected} onSelect={onSelectActivity ?? sim.selectActivity} linkCount={linkCount} cost={sim.cost} />
           ) : tab === 'chart' ? (
-            <div className="sim-chart-wrap">
-              {onBilling && sim.costBasis === 'split' && (
-                <div className="sim-chart-wrap__bar">
-                  <span className="muted">{billingRounds ? '이 공정표의 실적과 공사비로 기성내역에서 회차별 기성과 제출 서류를 만듭니다.' : '공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.'}</span>
-                  <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>{billingRounds ? '기성 회차 보기' : '기성·공정현황으로 보내기'}</button>
-                </div>
-              )}
-              <ProgressChart schedule={s} range={range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
-            </div>
+            <ChartTab sim={sim} onBilling={onBilling} billingRounds={billingRounds} />
           ) : tab === 'boq' ? (
-            <BoqTab rows={sim.boq} note={sim.split
-              ? `수량분개: 내역 ${won(sim.split.totals.boq)} 중 이 대상 ${won(sim.split.totals.target)} · 작업 배분 ${won(sim.split.totals.allocated)}${sim.split.totals.unmatched ? ` · 집계표 못 맞춤 ${won(sim.split.totals.unmatched)}` : ''}. 금액 = 대상 수량 × 내역 단가(코드 계산).`
-              : '산출내역서 항목의 이 대상 몫과 작업별 배분(수량분개). 금액 = 수량 × 단가(코드 계산).'} />
+            <BoqTab sim={sim} />
           ) : (
             <LinksTab sim={sim} objectCount={objectCount} />
           )}
         </div>
       )}
     </section>
+  );
+}
+
+export function NoSchedule({ error, cta }: { error: string; cta?: ReactNode }) {
+  return (
+    <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
+      desc={<>이 단계에 들어오면 확정 공정표(4단계에서 채택한 개략 IPS, 또는 5단계에 올린 P6 · 엑셀 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 나타나고
+        연결된 객체가 기준일에 맞춰 3D 에서 칠해집니다. 확정 공정표가 없으면 4단계에서 안을 채택하거나 5단계에 P6 를 올리세요.
+        {error && <><br /><span className="sim-error">{error}</span></>}</>}
+      cta={cta} />
+  );
+}
+
+// --- 차트 ------------------------------------------------------------------
+
+export function ChartTab({ sim, onBilling, billingRounds }: { sim: Sim45d; onBilling?: () => void; billingRounds?: boolean }) {
+  if (!sim.schedule || !sim.range) return null;
+  return (
+    <div className="sim-chart-wrap">
+      {onBilling && sim.costBasis === 'split' && (
+        <div className="sim-chart-wrap__bar">
+          <span className="muted">{billingRounds ? '이 공정표의 실적과 공사비로 기성내역에서 회차별 기성과 제출 서류를 만듭니다.' : '공사비가 배분된 공정표 — 월말 기준 실적으로 기성·공정률을 계산해 기성내역·공정현황에 넣을 수 있습니다.'}</span>
+          <button type="button" className="btn btn--sm btn--primary" onClick={onBilling}>{billingRounds ? '기성 회차 보기' : '기성·공정현황으로 보내기'}</button>
+        </div>
+      )}
+      <ProgressChart schedule={sim.schedule} range={sim.range} time={sim.time} onTime={sim.setTime} cost={sim.cost} />
+    </div>
   );
 }
 
@@ -188,7 +198,10 @@ const BOQ_COLUMNS: GridColumn<BoqLine>[] = [
   { key: 'class', label: '수량 분류', width: 84, value: r => (r.qtyClass ? QTY_CLASS_LABEL[r.qtyClass] : '') },
 ];
 
-function BoqTab({ rows, note }: { rows: BoqLine[]; note: string }) {
+export function BoqTab({ sim }: { sim: Sim45d }) {
+  const rows = sim.boq, note = sim.split
+    ? `수량분개: 내역 ${won(sim.split.totals.boq)} 중 이 대상 ${won(sim.split.totals.target)} · 작업 배분 ${won(sim.split.totals.allocated)}${sim.split.totals.unmatched ? ` · 집계표 못 맞춤 ${won(sim.split.totals.unmatched)}` : ''}. 금액 = 대상 수량 × 내역 단가(코드 계산).`
+    : '산출내역서 항목의 이 대상 몫과 작업별 배분(수량분개). 금액 = 수량 × 단가(코드 계산).';
   // 검토 필요(사용자 11-02): 집계표와 품명·규격이 다른데 수량으로 맞춘 것, 집계표에서 못 찾은 것
   const [onlyReview, setOnlyReview] = useState(false);
   const review = rows.filter(r => r.review);
@@ -232,10 +245,10 @@ const QTY_COLUMNS: GridColumn<QtyRow>[] = [
 
 const QTY_VIEW_KEY = 'mir.sim45d.qtyView';
 type QtyView = 'model' | 'check' | 'compare';
-function QtyTab({ rows, source, check, ask, onShow }: { rows: QtyRow[]; source?: ModelQtySource; check: QtyCheckSource | null; ask: number; onShow: (codes: string[]) => void }) {
+export function QtyTab({ rows, source, check, ask, onShow }: { rows: QtyRow[]; source?: ModelQtySource; check: QtyCheckSource | null; ask: number; onShow: (codes: string[]) => void }) {
   const [view, setView] = useState<QtyView>(() => stored(QTY_VIEW_KEY, 'model', v => v === 'model' || v === 'check' || v === 'compare', v => v as QtyView));
   useEffect(() => { if (ask) setView('check'); }, [ask]);
-  const pick = (v: QtyView) => { setView(v); remember(QTY_VIEW_KEY, v); };
+  const pick = (v: QtyView) => { setView(v); keep(QTY_VIEW_KEY, v); };
   const over = rows.filter(r => { const v = qtyVariance(r); return v !== null && Math.abs(v) > QTY_TOLERANCE; }).length;
   const switcher = (
     <span className="mir-seg" role="group" aria-label="물량 보기">
@@ -270,7 +283,7 @@ function QtyTab({ rows, source, check, ask, onShow }: { rows: QtyRow[]; source?:
 
 // --- 연결 현황 -------------------------------------------------------------
 
-function LinksTab({ sim, objectCount }: { sim: Sim45d; objectCount: number }) {
+export function LinksTab({ sim, objectCount }: { sim: Sim45d; objectCount: number }) {
   const acts = sim.schedule?.activities.filter(a => a.taskType !== 'TT_LOE' && a.taskType !== 'TT_WBS' && a.taskType !== 'TT_Mile' && a.taskType !== 'TT_FinMile') ?? [];
   const linkedActs = acts.filter(a => (sim.links.get(a.code)?.length ?? 0) > 0).length;
   const linkedBoq = sim.boq.filter(b => (b.objects?.length ?? 0) > 0).length;

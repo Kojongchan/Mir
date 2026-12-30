@@ -31,7 +31,9 @@ function groupsOf(data: ObjectProps | null): Section['groups'] {
  * With `selection` (pages that select several objects): Ctrl/Shift/⌘-click on a result adds or removes it, 「모두 선택」
  * selects every match (`onSelectMany`), and two or more selected objects are listed instead of properties.
  */
-export function PropertyPanel({ tree, selected, selection, unindexed, loadProps, searchValues, onSelect, onSelectMany, onZoom, onHighlight }: {
+export function PropertyPanel({ part, tree, selected, selection, unindexed, loadProps, searchValues, onSelect, onSelectMany, onZoom, onHighlight }: {
+  /** 새 배치(D55): 왼쪽 「찾기」 창은 검색만, 오른쪽 부재 창의 「속성」 탭은 속성만. */
+  part?: 'search' | 'props';
   tree: ModelTree;
   selected: number | null;
   selection?: readonly number[];
@@ -111,7 +113,7 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
 
   return (
     <div className="prop-panel">
-      <div className="prop-panel__search">
+      {part !== 'props' && <div className="prop-panel__search">
         <input type="search" value={query} onChange={e => setQuery(e.target.value)}
           placeholder={byValue ? '이름 · 유형 · 속성 값 검색' : '객체 검색 (이름 · 유형)'} aria-label="객체 검색" />
         <label className="prop-panel__mode">
@@ -150,9 +152,10 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
             {result.total > SHOWN && <li className="muted prop-panel__more">외 {(result.total - SHOWN).toLocaleString()}건 (강조·확대는 전체에 적용)</li>}
           </ul>
         )}
-      </div>
+        {part === 'search' && !result && <p className="muted prop-panel__hint">이름·유형으로 부재를 찾습니다. 여러 단어를 쓰면 모두 든 것만 나옵니다.</p>}
+      </div>}
 
-      <div className="prop-panel__body">
+      {part !== 'search' && <div className="prop-panel__body">
         {selection && selection.length > 1 ? (
           <>
             <div className="prop-panel__title"><strong>{selection.length.toLocaleString()}개 선택</strong></div>
@@ -212,7 +215,7 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
             ))}
           </>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

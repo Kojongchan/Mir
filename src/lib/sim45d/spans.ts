@@ -29,6 +29,13 @@ export function spanRange(ids: readonly string[]): string {
   return out.join(' · ');
 }
 
+/** 경간 작업만 여럿이고 원작업이 하나면 한 이름으로: 「거더 거치 S3~S47」. 아니면 ''. */
+export function spansTitle(acts: readonly { code: string; name: string }[]): string {
+  const ids = acts.map((a) => spanIdOf(a.code));
+  if (acts.length < 2 || ids.some((x) => !x) || new Set(acts.map((a) => baseCode(a.code))).size > 1) return '';
+  return `${acts[0].name.slice(0, -ids[0]!.length).trim()} ${spanRange(ids as string[])}`;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 const parse = (s: string | null) => { const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(s ?? ''); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0)) : null; };
 const text = (t: number) => { const d = new Date(t); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
