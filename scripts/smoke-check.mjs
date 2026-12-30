@@ -575,6 +575,12 @@ await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다
   const title = (await page.locator('.member-panel .member-card__head strong').innerText()).trim();
   await clearSelection();
   expect(await page.locator('.member-panel').count() === 0, '해제한 뒤에도 부재 창이 남음');
+  const only = barButton('대상만');
+  await only.click();
+  expect((await only.getAttribute('aria-pressed')) === 'true', '「대상만」이 켜지지 않음');
+  await only.click();
+  await barButton('대상 맞춤').click();
+  expect((await only.getAttribute('aria-pressed')) === 'false', '「대상만」이 꺼지지 않음');
   return `${hud} · 띠에서 고름: ${title}`;
 });
 

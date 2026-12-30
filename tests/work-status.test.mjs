@@ -16,6 +16,8 @@ const E = compile('src/lib/sim45d/earned.ts', { '../p6/schedule': p6 });
 const W = compile('src/lib/sim45d/workStatus.ts', { '../p6/schedule': p6, './earned': E, './spans': S, './autolink': L });
 const B = compile('src/lib/sim45d/bridgeStrip.ts', { './autolink': L });
 
+const V = compile('src/lib/sim45d/targetView.ts', { '../bimStrips': compile('src/lib/bimStrips.ts') });
+
 const at = d => p6.parseXerDate(`${d} 00:00`);
 const act = (code, name, s, f, extra = {}) => ({ taskId: code, code, name, wbsId: '1', wbsPath: '', taskType: 'TT_Task', status: '', durationDays: 30, remainingDays: 30, start: `${s} 08:00`, finish: `${f} 17:00`, plannedStart: `${s} 08:00`, plannedFinish: `${f} 17:00`, actualStart: null, actualFinish: null, totalFloatDays: 0, constraint: null, codes: {}, udfs: {}, ...extra });
 const sched = (activities, wbs = [{ id: '1', parentId: null, code: 'U', name: '가람교', path: 'U' }], dataDate = null) => ({ projectId: '1', projectCode: '', projectName: '', dataDate, hoursPerDay: 8, wbs, activities, relations: [] });
@@ -47,13 +49,14 @@ test('실적이 하나도 없는 공정표는 계획대로', () => {
   assert.deepEqual(b.acts.map(a => W.statusAt(b, a, at('2026-02-10'))), ['done', 'active']);
 });
 
-test('색: 급한 상태가 이기고, 완료·연결 없는 부재는 그대로, 예정은 숨김', () => {
+test('색: 급한 상태가 이기고, 완료는 진한 회색, 공정과 이어지지 않은 부재는 옅은 회색, 예정은 숨김', () => {
   const b = W.statusBook(sched([act('L', '늦음', '2026-02-01', '2026-02-28', began('2026-02-01')), act('D', '완료', '2026-01-01', '2026-01-31', began('2026-01-01', '2026-01-31')), act('F', '예정', '2026-06-01', '2026-06-30')]), at('2026-04-01'));
   const links = new Map([['L', [1]], ['D', [1, 2]], ['F', [2, 3]]]);
   const p = W.statusPaint(b, links, at('2026-04-01'), 6, true);
   assert.deepEqual([...p.paint.subarray(4, 8)], [...W.WORK_STATUS_RGB.late, 255]);
   assert.deepEqual(p.hidden, [2, 3]); // 2: 완료 + 예정 → 아직 끝난 부재가 아니다
-  assert.deepEqual(W.statusPaint(b, new Map([['D', [4]]]), at('2026-04-01'), 6, true).paint[4 * 4 + 3], 0);
+  assert.deepEqual([...p.paint.subarray(20, 24)], [...W.MUTED_RGB, 255]);
+  assert.deepEqual([...W.statusPaint(b, new Map([['D', [4]]]), at('2026-04-01'), 6, true).paint.subarray(16, 20)], [...W.WORK_STATUS_RGB.done, 255]);
 });
 
 test('지금·늦은 작업: 경간 작업은 상태가 같은 것끼리 한 줄, 늦음 먼저 · 다음 4주', () => {
@@ -93,4 +96,20 @@ test('달마다 한 일: 계획의 합은 전체, 실적은 기록된 만큼', (
   assert.deepEqual(m.map(x => x.ym), ['2026-01', '2026-02', '2026-03']);
   assert.equal(Math.round(m.reduce((n, x) => n + x.plan, 0)), 300);
   assert.deepEqual(m.map(x => Math.round(x.actual)), [0, 100, 80]);
+});
+
+test('대상이 딱 잡히는 시점: 첫 교대 쪽 옆 위에서, 첫 교대가 화면 왼쪽 · 끝 교각까지 앞에', () => {
+  // 북동으로 뻗은 1.2 km 다리(부재마다 30 m, 윗면 20 m). 첫 교대는 남서 끝.
+  const box = (x, y) => [x - 5, y - 5, 0, x + 5, y + 5, 20], k = Math.SQRT1_2, along = d => box(1000 + d * k, 2000 + d * k);
+  const boxes = Array.from({ length: 41 }, (_, i) => along(i * 30));
+  for (const list of [boxes, [...boxes].reverse()]) {
+    const v = V.targetView(list, along(0)), f = v.target.map((x, i) => x - v.eye[i]), right = [f[1], -f[0]], to = p => [(p[0] + p[3]) / 2 - v.eye[0], (p[1] + p[4]) / 2 - v.eye[1]];
+    assert.ok(Math.abs(v.length - 1200) < 1); assert.ok(v.axis[0] > 0.7 && v.axis[1] > 0.7);
+    const x = p => { const [a, b] = to(p); return (a * right[0] + b * right[1]) / (a * f[0] + b * f[1]); }; // 화면 가로(앞에 있으면 부호가 좌우)
+    const ahead = p => { const [a, b] = to(p); return a * f[0] + b * f[1] > 0; };
+    assert.ok(boxes.every(ahead)); assert.ok(x(along(0)) < 0 && x(along(1200)) > 0 && x(along(0)) < x(along(300)));
+    assert.ok(v.eye[2] > 20 && v.eye[2] < 70);
+  }
+  assert.ok(V.targetView(boxes, along(1200)).axis[0] < 0); // 첫 교대가 반대 끝이면 거기서 본다
+  assert.equal(V.targetView([box(0, 0)], null), null);
 });

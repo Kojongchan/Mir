@@ -18,9 +18,11 @@ export type WorkStatus = 'done' | 'active' | 'late' | 'silent' | 'future';
 export const WORK_STATUS_LABEL: Record<WorkStatus, string> = { done: '완료', active: '진행', late: '늦음', silent: '기록 없음', future: '예정' };
 /** 급한 순서. 한 부재에 여러 작업이 걸리면 앞의 것이 이긴다(예정이 남은 부재는 완료가 아니다). */
 export const WORK_STATUS_ORDER: readonly WorkStatus[] = ['late', 'active', 'silent', 'future', 'done'];
+/** 공정과 이어지지 않은 부재(다른 구조물·주변): 옅은 회색 — 모델이 원래 초록·빨강으로 칠한 것이 상태 색과 헷갈리지 않게. */
+export const MUTED_RGB: readonly [number, number, number] = [170, 176, 184];
 /** 색각 이상에서도 서로 갈리게 고른 세 색(초록·빨강·노랑)과 회색. */
 export const WORK_STATUS_RGB: Record<WorkStatus, readonly [number, number, number]> = {
-  done: [148, 152, 160], active: [16, 185, 129], late: [220, 38, 38], silent: [251, 191, 36], future: [205, 205, 210],
+  done: [88, 94, 107], active: [16, 185, 129], late: [220, 38, 38], silent: [251, 191, 36], future: [205, 205, 210],
 };
 
 export interface StatusAct {
@@ -95,7 +97,7 @@ export function statusAt(b: Pick<StatusBook, 'known' | 'asOf'>, a: StatusAct, ti
   return a.planStart > t ? 'future' : 'silent';
 }
 
-/** 부재(dbId)별 색과 숨길 부재. 완료와 연결 없는 부재는 모델 그대로 둔다. */
+/** 부재(dbId)별 색과 숨길 부재. 완료는 진한 회색(다리 띠와 같게), 공정과 이어지지 않은 부재는 옅은 회색. */
 export function statusPaint(b: StatusBook, links: ReadonlyMap<string, readonly number[]>, time: number, capacity: number, hideFuture: boolean): { paint: Uint8Array; hidden: number[] } {
   const rank = new Uint8Array(capacity), n = WORK_STATUS_ORDER.length;
   for (const a of b.acts) {
@@ -105,10 +107,10 @@ export function statusPaint(b: StatusBook, links: ReadonlyMap<string, readonly n
     for (const id of ids) if (id > 0 && id < capacity && rank[id] < r) rank[id] = r;
   }
   const paint = new Uint8Array(capacity * 4), hidden: number[] = [];
+  for (let o = 0; o < paint.length; o += 4) { paint[o] = MUTED_RGB[0]; paint[o + 1] = MUTED_RGB[1]; paint[o + 2] = MUTED_RGB[2]; paint[o + 3] = 255; }
   for (let id = 1; id < capacity; id++) {
     if (!rank[id]) continue;
     const s = WORK_STATUS_ORDER[n - rank[id]];
-    if (s === 'done') continue;
     if (s === 'future' && hideFuture) { hidden.push(id); continue; }
     const [r, g, bl] = WORK_STATUS_RGB[s];
     paint.set([r, g, bl, 255], id * 4);

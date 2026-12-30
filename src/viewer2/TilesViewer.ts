@@ -844,28 +844,14 @@ export class TilesViewer {
     this.sideView(boxes, animate);
   }
 
-  /**
-   * 길게 이어진 부재들(다리 전체·거더 전부)을 옆에서 가로로 꽉 차게. boxes: 부재마다 [minX, minY, minZ, maxX, maxY, maxZ](타일셋 좌표).
-   * `start`(같은 꼴의 상자 — 첫 교대·교각)가 있으면 그쪽이 화면 왼쪽: 다리 띠와 같은 방향으로 보인다.
-   */
-  frameLong(boxes: readonly ArrayLike<number>[], animate = true, start: ArrayLike<number> | null = null): void {
-    if (!boxes.length) return;
-    this.setWalk(false);
-    this.dropSample();
-    this.centreTarget();
-    this.sideView(boxes.map(b => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2, (b[3] - b[0]) / 2, 0, 0, 0, (b[4] - b[1]) / 2, 0, 0, 0, (b[5] - b[2]) / 2]), animate, start ? [(start[0] + start[3]) / 2, (start[1] + start[4]) / 2] : null);
-  }
-
   /** 상자들(중심 + 반축 셋, 타일셋 좌표)의 주된 방향을 화면 가로로 두고 35° 위 옆에서 본다. */
-  private sideView(boxes: readonly number[][], animate: boolean, left: [number, number] | null = null): void {
+  private sideView(boxes: readonly number[][], animate: boolean): void {
     let mx = 0, my = 0;
     for (const b of boxes) { mx += b[0]; my += b[1]; }
     mx /= boxes.length; my /= boxes.length;
     let sxx = 0, syy = 0, sxy = 0;
     for (const b of boxes) { sxx += (b[0] - mx) ** 2; syy += (b[1] - my) ** 2; sxy += (b[0] - mx) * (b[1] - my); }
-    let angle = boxes.length > 2 ? 0.5 * Math.atan2(2 * sxy, sxx - syy) : -Math.PI / 4;
-    // 화면 오른쪽이 이 방향이다 — 왼쪽에 둘 점이 그쪽에 있으면 반대편에서 본다.
-    if (left && (left[0] - mx) * Math.cos(angle) + (left[1] - my) * Math.sin(angle) > 0) angle += Math.PI;
+    const angle = boxes.length > 2 ? 0.5 * Math.atan2(2 * sxy, sxx - syy) : -Math.PI / 4;
     const u = [Math.cos(angle), Math.sin(angle)], v = [-u[1], u[0]];
     // Extent along / across the axis and the height range (box centre ± half axes projected).
     let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -1057,7 +1043,13 @@ export class TilesViewer {
   }
 
   /** Fly the camera to look at `target` from `eye` (both in scene coordinates). */
-  lookAt(eye: Vector3, target: Vector3, animate = true): void {
+  /** `leftPx`: 보는 곳을 화면 가운데보다 이만큼 왼쪽에(오른쪽 창에 가리지 않게) — 카메라를 그만큼 옆으로 옮긴다. */
+  lookAt(eye: Vector3, target: Vector3, animate = true, leftPx = 0): void {
+    if (leftPx) {
+      const away = target.clone().sub(eye), per = (2 * Math.tan((this.camera.fov * Math.PI) / 360) * away.length()) / Math.max(1, this.canvas.clientHeight + this.inset);
+      const side = away.cross(this.camera.up).normalize().multiplyScalar(leftPx * per);
+      eye = eye.clone().add(side); target = target.clone().add(side);
+    }
     this.setWalk(false);
     this.dropSample();
     this.centreTarget();
@@ -1379,7 +1371,7 @@ export class TilesViewer {
    * 그 구간을 옆에서: 모델 좌표 상자를 `axis`(모델 좌표 수평 방향 — 교량·터널이 뻗은 쪽)에 수직인 쪽에서 `elevation`° 내려다보며
    * 화면에 맞춘다. `away`(모델 좌표 점 — 앞을 가리는 쌍둥이 구조물 등)가 있으면 그 반대쪽에서, 없으면 지금 카메라 쪽에서.
    */
-  frameSide(box: ArrayLike<number>, axis: [number, number] | null, elevation = 28, away: [number, number, number] | null = null, animate = true): void {
+  frameSide(box: ArrayLike<number>, axis: [number, number] | null, elevation = 28, away: [number, number, number] | null = null, animate = true, leftPx = 0): void {
     this.setWalk(false);
     const c = [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2];
     let ax = axis ?? ((box[3] - box[0]) >= (box[4] - box[1]) ? [1, 0] : [0, 1]);
@@ -1400,7 +1392,7 @@ export class TilesViewer {
     const el = (elevation * Math.PI) / 180;
     const dir = [side[0] * Math.cos(el), side[1] * Math.cos(el), Math.sin(el)];
     const eyeModel = [c[0] + dir[0] * dist, c[1] + dir[1] * dist, c[2] + dir[2] * dist];
-    this.lookAt(this.modelToScene(eyeModel[0], eyeModel[1], eyeModel[2]), sphere.center.clone(), animate);
+    this.lookAt(this.modelToScene(eyeModel[0], eyeModel[1], eyeModel[2]), sphere.center.clone(), animate, leftPx);
   }
 
   /**

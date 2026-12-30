@@ -11,7 +11,7 @@ import { BimPickBar } from '../components/model/BimPickBar';
 import { restoreBimView, useBimLocate } from '../components/model/useBimLocate';
 import { useGroupPaint } from '../components/model/useGroupPaint';
 import { stripPicture } from '../components/model/stripPicture';
-import { planStrips } from '../lib/bimStrips';
+import { planStrips, principalAxis } from '../lib/bimStrips';
 import { codesIn, compactCodes } from '../lib/bimLocate';
 import type { BimMark, BimPaint, BimPick } from '../lib/bimView';
 import { MirLevelPanel, MirMarkupEditor, MirMeasureLayer, MirMinimap, MirViewpointPanel, loadHomeView, type Measure, type MeasureAxis, type MeasureKind } from '../components/model/MirViewTools';
@@ -49,6 +49,7 @@ import { useSim45d } from '../components/sim45d/useSim45d';
 import { fourDState, phaseAt } from '../lib/sim45d/timeline';
 import { statusAt, statusPaint } from '../lib/sim45d/workStatus';
 import { bridgeStrip } from '../lib/sim45d/bridgeStrip';
+import { targetView } from '../lib/sim45d/targetView';
 import { SimHud } from '../components/sim45d/SimHud';
 import { SimTimeBar } from '../components/sim45d/SimTimeBar';
 import { SimWorkPanel } from '../components/sim45d/SimWorkPanel';
@@ -62,7 +63,7 @@ import { BillingExport } from '../components/sim45d/BillingExport';
 import type { ModelQtySource } from '../components/sim45d/ModelQty';
 import { keepQuantities } from '../lib/sim45d/modelQty';
 import { linkEntries, resolveLinks } from '../lib/sim45d/viewerLinks';
-import { placeOf as spotOf } from '../lib/sim45d/autolink';
+import { partOf, placeOf as spotOf } from '../lib/sim45d/autolink';
 import { spansTitle } from '../lib/sim45d/spans';
 
 const authHeaders = async () => {
@@ -102,6 +103,8 @@ const storedColorMode = (): ColorMode => {
 const noHighlight = () => {};
 /** 이보다 길면(m) 옆에서 본다. */
 const LONG_M = 150;
+/** 부재 창(폭 336px)이 뜰 때 부재를 화면 가운데보다 이만큼 왼쪽에. */
+const CARD_SHIFT = 190;
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
 /** A click on one object (null: empty space): it alone, or with Ctrl/Shift/⌘ toggled in the current selection. */
@@ -490,8 +493,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     boxesRef.current ??= fetch(url).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }).then(b => new Float32Array(b));
     return boxesRef.current;
   }, []);
-  /** start: 길게 이어진 것을 옆에서 볼 때 화면 왼쪽에 둘 부재. */
-  const zoomTo = useCallback(async (ids: number[], animate = true, start: readonly number[] = []) => {
+  /** 4D/5D 대상(다리)이 뻗은 방향과 첫 교대·교각의 부재 — 새 배치에서 부재를 옆에서, 다리 전체를 첫 교대 쪽에서 보게. */
+  const targetAxis = useRef<[number, number] | null>(null), targetStart = useRef<readonly number[]>([]);
+  const zoomTo = useCallback(async (ids: number[], animate = true, card = selectionNow.current.length > 0) => {
     const loading = loadBoxes();
     if (!loading || !ids.length) return;
     try {
@@ -502,14 +506,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         each.push(boxes.subarray(id * 6, id * 6 + 6));
         for (let a = 0; a < 3; a++) { box[a] = Math.min(box[a], boxes[id * 6 + a]); box[a + 3] = Math.max(box[a + 3], boxes[id * 6 + 3 + a]); }
       }
-      // 새 배치: 길게 이어진 것(다리 전체·거더 전부)은 옆에서 가로로 꽉 차게, 나머지는 보던 방향 그대로.
-      const long = slim && each.length > 5 && Math.hypot(box[3] - box[0], box[4] - box[1]) > LONG_M;
-      const at = start.find(id => id * 6 + 5 < boxes.length && !Number.isNaN(boxes[id * 6]));
-      if (long && box.every(Number.isFinite)) viewerRef.current?.frameLong(each, animate, at === undefined ? null : boxes.subarray(at * 6, at * 6 + 6));
-      else if (box.every(Number.isFinite)) viewerRef.current?.frameBox(box, animate);
+      const viewer = viewerRef.current, found = box.every(Number.isFinite);
+      // 새 배치의 4D/5D: 길게 이어진 것(다리 전체·거더 전부)은 첫 교대 쪽에서 다리를 따라, 부재 하나는 다리 옆에서(따라 보면 앞 부재에 가린다). 나머지는 보던 방향 그대로.
+      const at = targetStart.current.find(id => id * 6 + 5 < boxes.length && !Number.isNaN(boxes[id * 6]));
+      const view = sim && slim && each.length > 5 && Math.hypot(box[3] - box[0], box[4] - box[1]) > LONG_M ? targetView(each, at === undefined ? null : boxes.subarray(at * 6, at * 6 + 6)) : null;
+      if (viewer && found && view) viewer.lookAt(viewer.modelToScene(...view.eye), viewer.modelToScene(...view.target), animate);
+      else if (viewer && found && sim && slim && targetAxis.current) {
+        const pad = Math.max(1.5, Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) * 0.2);
+        viewer.frameSide(box.map((v, i) => (i < 3 ? v - pad : v + pad)), targetAxis.current, 22, null, animate, card ? CARD_SHIFT : 0);
+      }
+      else if (found) viewer?.frameBox(box, animate);
       else setStatus('선택한 객체의 위치 정보가 없습니다.');
     } catch (e) { boxesRef.current = null; setStatus(`위치 정보를 불러오지 못했습니다: ${errMessage(e)}`); }
-  }, [expand, loadBoxes, slim]);
+  }, [expand, loadBoxes, slim, sim]);
   // 물량 탭(모델 물량): 이 모델 속성의 체적·면적·길이 + 3D 선택 + 객체의 기준일 상태(4D 연결 객체만).
   const qtySeq = useRef(0);
   const qtyKey = useMemo(() => (tree ? `${modelName}#${++qtySeq.current}` : null), [tree]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -549,12 +558,36 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     monthLabel: monthBounds.label,
   }), [qtyKey, loadQuantities, tree, selected, activitiesOf, phaseOf, inMonth, simTime, monthBounds, zoomTo]);
   const [billingOpen, setBillingOpen] = useState(false);
+  const { target: simTarget, setTime: simSetTime, schedule: simSchedule } = sim45;
+  const simActName = (code: string) => simBook?.byCode.get(code)?.name;
   /** 새 배치: 공정표·다리 띠·날짜 창에서 고른 작업 → 3D 의 그 자리로. `pick` 이면 부재도 고른다(같은 것을 다시 누르면 해제). */
+  /** 대상 전체로(처음 열 때 · 「대상 맞춤」). */
+  const frameTarget = useCallback(async () => {
+    const ids = [...paintLinks.values()].flat(), s = simSchedule ? bridgeStrip(simSchedule) : null, first = s?.supports.find(Boolean);
+    targetStart.current = first ? ['found', 'pier', 'coping'].flatMap(p => s!.cells.get(`${first}|${p}`) ?? []).flatMap(c => paintLinks.get(c) ?? []) : [];
+    const boxes = await loadBoxes()?.catch(() => null);
+    targetAxis.current = boxes ? principalAxis(ids.filter(id => id * 6 + 5 < boxes.length && !Number.isNaN(boxes[id * 6])).map(id => [(boxes[id * 6] + boxes[id * 6 + 3]) / 2, (boxes[id * 6 + 1] + boxes[id * 6 + 4]) / 2])) : null;
+    await zoomTo(ids);
+  }, [paintLinks, simSchedule, loadBoxes, zoomTo]);
+  // 「대상만」: 다른 구조물과 지형을 빼고 이 대상만(기초·말뚝까지 보인다).
+  const [onlyTarget, setOnlyTarget] = useState(false);
+  const targetIds = useMemo(() => (onlyTarget ? [...paintLinks.values()].flat() : null), [onlyTarget, paintLinks]);
+  const onlyAuto = useRef(false);
+  const showOnly = (on: boolean) => { onlyAuto.current = false; setOnlyTarget(on); setTerrainOn(!on); viewerRef.current?.setTerrainVisible(!on); };
+  /** 땅속 부재(기초·말뚝)를 고르느라 잠깐 「대상만」을 켰는가 — 고른 것을 풀거나 땅 위 부재로 가면 돌아간다. */
+  const buriedView = (buried: boolean) => {
+    if (buried ? onlyTarget : !onlyAuto.current) return;
+    showOnly(buried);
+    onlyAuto.current = buried;
+    if (buried) setStatus('땅속 부재라 지형과 다른 구조물을 잠깐 뺐습니다. 선택을 풀면 돌아옵니다.');
+  };
+  const nothingPicked = !selection.length;
+  useEffect(() => { if (nothingPicked && onlyAuto.current) { onlyAuto.current = false; setOnlyTarget(false); setTerrainOn(true); viewerRef.current?.setTerrainVisible(true); } }, [nothingPicked]);
   const showWork = (codes: string[], pick: boolean) => {
     const same = pick && sim45.selected.size === codes.length && codes.every(c => sim45.selected.has(c));
     const ids = same ? [] : [...new Set(codes.flatMap(c => [...(simLinks.get(c) ?? [])]))];
     if (pick) { fromDock.current = true; simSetSelected(new Set(same ? [] : codes)); setSelection(ids); }
-    if (ids.length) void zoomTo(ids);
+    if (ids.length) { buriedView(pick && codes.every(c => partOf(simActName(c)) === 'foundation')); void zoomTo(ids, true, pick); }
     else if (!same) setStatus('이 작업에 이어진 부재가 이 모델에 없습니다. 「준비」의 BIM 연결에서 이을 수 있습니다.');
   };
   // 다른 화면이 「산출서와 비교」를 열어 달라고 하면 공정표 창을 연다.
@@ -566,12 +599,13 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     ? Math.min(window.innerWidth * 0.65, Math.max(360, d.size + e.clientX - d.x)) : Math.min(window.innerHeight - 300, Math.max(150, d.size + d.y - e.clientY)));
   const strip = useBridgeStrip(slim && sim ? sim45.schedule : null);
   const showStrip = (on: boolean) => { setStripOn(on); remember(STRIP_KEY, on ? '1' : '0'); };
+  // 간섭 보기와 같은 길(그리지 않고 고르지도 않는다). 대상이 바뀌면 그 대상으로.
+  useEffect(() => { if (sim) viewerRef.current?.setGhost(targetIds, 'only'); }, [sim, targetIds, viewerReady, tree]);
   const stripShown = !!strip && stripOn && !!sim && viewing && (layout.mode === 'view' || layout.mode === 'side') && !!tree;
   // 다리 띠가 3D 아래쪽을 덮는 만큼 화면 가운데를 위로.
   useEffect(() => { if (slim && sim) viewerRef.current?.setBottomInset(stripShown ? document.querySelector<HTMLElement>('.sim-strip')?.offsetHeight ?? 0 : 0); }, [slim, sim, stripShown, viewerReady]);
   // 4D/5D 를 열면 대상 구조물로 맞춘다(통합모델 전체가 아니라 — D44): 부재 카드에서 온 작업이면 그 작업의 부재로 하고 골라 둔다.
   // 대상마다 한 번, 그 사이 사람이 화면을 움직였으면 두지 않는다.
-  const { target: simTarget, setTime: simSetTime, schedule: simSchedule } = sim45;
   const framedFor = useRef<string | null>(null);
   const viewTouched = useRef(false);
   useEffect(() => { viewTouched.current = false; }, [simTarget?.key]);
@@ -585,13 +619,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       if (a && phaseAt(a, simTime) === 'future') simSetTime(a.start);
       selectActivity(code, false);
       void zoomTo([...ids]);
-    } else if (!viewTouched.current) {
-      // 다리는 띠와 같은 방향(첫 교대·교각이 왼쪽)으로.
-      const s = simSchedule ? bridgeStrip(simSchedule) : null, first = s?.supports.find(Boolean);
-      const start = first ? ['found', 'pier', 'coping'].flatMap(p => s!.cells.get(`${first}|${p}`) ?? []).flatMap(c => paintLinks.get(c) ?? []) : [];
-      void zoomTo([...simLinks.values()].flat(), true, start);
-    }
-  }, [simSchedule, paintLinks, sim, simTarget, simLinks, viewing, simActsByCode, simTime, simSetTime, selectActivity, zoomTo]);
+    } else if (!viewTouched.current) void frameTarget();
+  }, [frameTarget, sim, simTarget, simLinks, viewing, simActsByCode, simTime, simSetTime, selectActivity, zoomTo]);
 
   // Click (not drag) selects the object under the pointer — or, choosing where a walk starts, puts the person there;
   // double-click flies toward the clicked point.
@@ -1447,11 +1476,18 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </span>
       )}
       <div className="spacer" />
-      {tFit}{tSection}{tMeasure}{sameModel && tViews}{variant === 'svf' && tWalk}{tCapture}
+      {sim ? (
+        <>
+          <button className="btn btn--sm" disabled={!modelName || !simLinks.size} title="이 대상이 한 화면에 들게 — 첫 교대 쪽에서 다리를 따라 봅니다" onClick={() => void frameTarget()}>대상 맞춤</button>
+          <button className={`btn btn--sm${onlyTarget ? ' btn--primary' : ''}`} aria-pressed={onlyTarget} disabled={!modelName || !simLinks.size}
+            title="다른 구조물과 지형을 빼고 이 대상만 — 기초·말뚝까지 보입니다" onClick={() => showOnly(!onlyTarget)}>대상만</button>
+        </>
+      ) : tFit}
+      {tSection}{tMeasure}{sameModel && tViews}{variant === 'svf' && tWalk}{tCapture}
       <details className="threed-test2__settings view-more" ref={toolsRef}>
         <summary className="btn btn--sm" title="마크업·분해·미니맵·지형, 화질·색, 파일">더보기</summary>
         <div className="threed-test2__settings-pop">
-          <section aria-label="도구"><h4>도구</h4><div className="view-more__row">{tMarkup}{modelName && tMore}{tTerrain}</div></section>
+          <section aria-label="도구"><h4>도구</h4><div className="view-more__row">{sim && tFit}{tMarkup}{modelName && tMore}{tTerrain}</div></section>
           {sim && (
             <section aria-label="4D"><h4>4D</h4>
               <label className="threed-test2__tier" title="3D 객체를 기준일의 시공 상태로 칠합니다(연결된 객체만)"><input type="checkbox" checked={simFourD} onChange={e => sim45.setFourD(e.target.checked)} /> 상태 색 보이기</label>
