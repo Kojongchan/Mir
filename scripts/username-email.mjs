@@ -4,12 +4,12 @@
 // MIRROR of usernameToEmail() in src/lib/supabase.ts — KEEP IN SYNC.
 //
 // ASCII usernames pass through ("admin" -> "admin@mir.local"). Non-ASCII
-// usernames (e.g. Korean "고종찬") are encoded to a reversible ASCII-safe
+// usernames (e.g. Korean "홍길동") are encoded to a reversible ASCII-safe
 // "u-<hex>" local part, because GoTrue rejects non-ASCII e-mail local parts.
 //
 // CLI — print the e-mail + Supabase "User Metadata" JSON to paste when
 // creating a user in the dashboard:
-//   node scripts/username-email.mjs 고종찬 "고종찬"
+//   node scripts/username-email.mjs 홍길동 "홍길동"
 // =====================================================================
 export const USERNAME_DOMAIN = 'mir.local';
 
