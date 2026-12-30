@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global document, HTMLInputElement -- page.evaluate / waitForFunction 안의 콜백은 브라우저에서 돈다 */
+/* global window, document, HTMLInputElement -- page.evaluate / waitForFunction 안의 콜백은 브라우저에서 돈다 */
 // =====================================================================
 // MIR_VDC — 배포 화면 자동 점검(스모크 테스트).
 //
@@ -636,6 +636,39 @@ await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async
   await page.locator('.lab-model__empty, .lab-model .threed-test2__stats').first().waitFor({ timeout: 90000 });
   const text = await page.locator('.lab-model').innerText();
   return /WebGPU 를 쓸 수 없습니다/.test(text) ? 'WebGPU 없음 안내 표시(헤드리스)' : /열지 못했습니다/.test(text) ? `열기 실패 안내: ${text.split('\n').slice(-1)[0].slice(0, 80)}` : '시험 화면 열림';
+});
+
+await check('3D 시험(신엔진): 실제로 그려지는지(소프트웨어 그래픽)', async () => {
+  // 그래픽 카드가 없는 점검 컴퓨터에서 WebGPU 를 소프트웨어로 돌려(느린 것은 정상) 형상이 올라오고 그림이 나오는지 본다 — 셰이더·데이터가
+  // 어긋나면 여기서 걸린다. 화면 대신 메모리 그림에 그린다(?offscreen=1).
+  await gotoRetry(P());
+  await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).first().waitFor({ timeout: 60000 });
+  if (!(await page.locator('nav.app-sidebar a', { hasText: '3D 시험' }).count())) return { skip: '이 현장에는 시험 메뉴가 꺼져 있음' };
+  const other = await chromium.launch({ args: ['--enable-unsafe-webgpu'] });
+  try {
+    const c = await other.newContext({ viewport: { width: 960, height: 540 }, locale: 'ko-KR', storageState: await ctx.storageState() });
+    if (BYPASS) await c.route(/^https:\/\/[^/]*\.vercel\.app\//, (r) => r.continue({ headers: { ...r.request().headers(), 'x-vercel-protection-bypass': BYPASS } }));
+    const p = await c.newPage();
+    p.on('pageerror', (e) => pageErrors.push(`신엔진: ${e.message.slice(0, 200)}`));
+    await p.goto(`${P()}/lab?offscreen=1`, { timeout: 60000 });
+    await p.waitForFunction(() => window.__mirLab?.crisp || document.querySelector('.lab-model__empty'), null, { timeout: 150000 });
+    if (await p.locator('.lab-model__empty').count()) {
+      const text = await p.locator('.lab-model__empty').innerText();
+      if (/WebGPU 를 쓸 수 없습니다/.test(text)) return { skip: '이 점검 컴퓨터는 WebGPU 를 소프트웨어로도 못 돌림' };
+      throw new Error(text.replace(/\n/g, ' ').slice(0, 160));
+    }
+    const r = await p.evaluate(async () => {
+      const L = window.__mirLab, s = await L.snapshot(), d = s.data;
+      let drawn = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 24) drawn++;
+      const t = L.stats();
+      return { share: drawn / (s.w * s.h), triangles: t.triangles, whole: t.wholeTotal, done: t.wholeDone, size: t.wholeError };
+    });
+    const warn = await p.locator('.lab-model__warning').innerText().catch(() => '');
+    expect(!/WebGPU 오류|끊겼습니다|받지 못하고/.test(warn), `경고: ${warn.slice(0, 160)}`);
+    expect(r.triangles > 0 && r.share > 0.002, `그림이 비어 있음(${JSON.stringify(r)})`);
+    return `그린 삼각형 ${r.triangles.toLocaleString()} · 전체 ${r.done}/${r.whole} 쪽(${Math.round(r.size * 100)} cm)`;
+  } finally { await other.close(); }
 });
 
 // ── 6. 기성 회차(시험 메뉴를 켠 현장) — 읽기만: 만들거나 마감하지 않는다 ─────────────

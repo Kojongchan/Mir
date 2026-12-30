@@ -83,6 +83,9 @@ type TerrainNode = {
   /** 0 없음 · 1 받는 중 · 2 올라옴 · 3 실패 */
   state: 0 | 1 | 2 | 3;
   tiles: TerrainTile[];
+  /** 사진을 못 풀어 다시 해 본 횟수와, 다시 해 볼 때(ms). */
+  tries: number;
+  retryAt: number;
 };
 
 /** three 압축 형식 → WebGPU 형식(sRGB)과 4×4 블록 바이트(비압축은 화소 바이트, 블록 1×1). */
@@ -175,14 +178,7 @@ export class TerrainLayer {
    */
   setup(list: (string | LabTerrainNode)[], urlOf: (f: string) => string, keyOf: (f: string) => string, onError?: (m: string) => void): void {
     this.onError = onError;
-    const dev = this.device;
-    this.ktx = new KTX2Loader().setTranscoderPath('/basis/');
-    const has = (f: string) => dev.features.has(f as GPUFeatureName);
-    this.ktx.detectSupport({
-      isWebGPURenderer: true,
-      hasFeature: (name: string) => (name === 'texture-compression-bptc' ? has('texture-compression-bc') : has(name)),
-    } as unknown as Parameters<KTX2Loader['detectSupport']>[0]);
-    this.gltf = new GLTFLoader().setKTX2Loader(this.ktx).setMeshoptDecoder(MeshoptDecoder);
+    this.makeLoaders();
     const nodes = list.map((t) => (typeof t === 'string' ? { file: t, error: 0, parent: -1, box: null } : t)).slice(0, this.max);
     nodes.forEach((t) => {
       // 3D Tiles 상자(중심 + 세 반축) → 감싸는 구. 상자가 없으면 받은 뒤 꼭짓점으로 정한다.
@@ -190,22 +186,45 @@ export class TerrainLayer {
       const center: [number, number, number] = b ? [b[0], b[1], b[2]] : [0, 0, 0];
       // 3D Tiles 상자의 세 반축은 서로 직교 → 꼭짓점까지 거리 = 세 반축 길이의 제곱합의 제곱근.
       const radius = b ? Math.hypot(Math.hypot(b[3], b[4], b[5]), Math.hypot(b[6], b[7], b[8]), Math.hypot(b[9], b[10], b[11])) : Infinity;
-      this.nodes.push({ url: urlOf(t.file), key: keyOf(t.file), error: t.error, children: [], center, radius, state: 0, tiles: [] });
+      this.nodes.push({ url: urlOf(t.file), key: keyOf(t.file), error: t.error, children: [], center, radius, state: 0, tiles: [], tries: 0, retryAt: 0 });
     });
     nodes.forEach((t, i) => { if (t.parent >= 0 && t.parent < this.nodes.length) this.nodes[t.parent].children.push(i); else this.roots.push(i); });
   }
 
+  /** 지형 파일 읽개(사진 풀개까지). 풀개 파일을 한 번 못 받으면 그 뒤 사진이 모두 실패하므로, 그때는 새로 만든다. */
+  private makeLoaders(): void {
+    this.ktx?.dispose();
+    this.ktx = new KTX2Loader().setTranscoderPath('/basis/');
+    const has = (f: string) => this.device.features.has(f as GPUFeatureName);
+    this.ktx.detectSupport({
+      isWebGPURenderer: true,
+      hasFeature: (name: string) => (name === 'texture-compression-bptc' ? has('texture-compression-bc') : has(name)),
+    } as unknown as Parameters<KTX2Loader['detectSupport']>[0]);
+    this.gltf = new GLTFLoader().setKTX2Loader(this.ktx).setMeshoptDecoder(MeshoptDecoder);
+  }
+
   private request(i: number, onLoaded: () => void): void {
     const n = this.nodes[i];
-    if (n.state !== 0 || this.loading >= 2 || !this.gltf || this.disposed) return;
+    if (n.state !== 0 || this.loading >= 2 || !this.gltf || this.disposed || performance.now() < n.retryAt) return;
     n.state = 1;
     this.loading++;
     void (async () => {
       try {
-        const g = await this.gltf!.parseAsync((await bytesOf(n.url, n.key)).buffer, '');
+        const reader = this.gltf!, g = await reader.parseAsync((await bytesOf(n.url, n.key)).buffer, '');
         if (this.disposed) return;
+        const meshes: Mesh[] = [];
+        g.scene.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
+        // 사진이 있는 파일인데 못 풀었으면(잠깐 끊긴 통신) 회색으로 굳히지 않고 조금 뒤 다시.
+        const photos = (g.parser.json as { textures?: unknown[] }).textures?.length ?? 0;
+        if (photos && n.tries < 3 && meshes.some((m) => !(m.material as Material & { map?: Texture | null }).map)) {
+          n.tries++; n.retryAt = performance.now() + 1500 * n.tries; n.state = 0;
+          meshes.forEach((m) => m.geometry.dispose());
+          if (this.gltf === reader) this.makeLoaders();
+          setTimeout(onLoaded, 1500 * n.tries + 50);
+          return;
+        }
         g.scene.updateMatrixWorld(true);
-        g.scene.traverse((o) => { if ((o as Mesh).isMesh) { const t = this.add(o as Mesh); if (t) n.tiles.push(t); } });
+        for (const m of meshes) { const t = this.add(m); if (t) n.tiles.push(t); }
         if (!Number.isFinite(n.radius) && n.tiles.length) {
           // 상자가 없던 노드: 받은 조각들로 감싸는 구.
           const t0 = n.tiles[0];
