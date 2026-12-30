@@ -66,7 +66,9 @@ jobs:
         run: |
           f="$RUNNER_TEMP/smoke-out/report.md"
           if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
-      - name: Screenshots
+      # 공개 저장소라 첨부를 누구나 받을 수 있다 → 스크립트가 금액·비율을 가린 표와, 실패했을 때만 잠근 캡처(screens.sealed)를 남긴다.
+      # 여는 법: VERCEL_BYPASS_SECRET=… node scripts/smoke-seal.mjs screens.sealed <폴더>
+      - name: Report
         if: always()
         uses: actions/upload-artifact@v6
         with:

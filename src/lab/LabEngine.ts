@@ -66,7 +66,7 @@ export type LabStats = {
   terrainTriangles: number; terrainTiles: number;
   /** 그리는 화소(가로×세로). */
   drawW: number; drawH: number;
-  /** 전체 띄우기: 올라온 쪽 / 전체 쪽 · 정밀도(m) · 다 뜬 때(ms, 아직이면 null). */
+  /** 전체 띄우기: 올라온 쪽 / 전체 쪽(지형 조각까지) · 정밀도(m) · 다 뜬 때(ms, 아직이면 null). */
   wholeDone: number; wholeTotal: number; wholeError: number; wholeMs: number | null;
   /** 가림 시험에 들어간 덩어리(단계·화면 밖을 통과한 것). */
   candidates: number;
@@ -679,7 +679,7 @@ export class LabEngine {
       for (const g of this.deps[q]) need(g, pri, depth + 1);
       if (first) want.push(q);
     };
-    const all = !this.wholeReady;
+    const all = !this.pagesReady;
     for (const r of this.residents.values()) {
       const b = r.bound;
       if (!all && !r.loose) continue;
@@ -732,6 +732,8 @@ export class LabEngine {
     };
     ask(ON_SCREEN, URGENT_JOBS);
     ask(SOON, BACK_JOBS);
+    // 지형은 모두 합쳐도 작다(수십 MB) — 화면에 필요한 것이 오면 바로 나머지 조각까지. 어디로 가든 항공사진이 늦게 바뀌지 않게.
+    if (this.terrain?.shown && !this.terrain.missing && this.urgentOpen === 0) this.terrain.fillRest(() => { this.dirty = true; });
     if (this.wholeDone < this.whole.pages.length) {
       if (this.urgentOpen > 0 && !this.fromCache) return; // 화면부터
       while (this.backJobs < (this.fromCache ? BACK_JOBS_CACHED : BACK_JOBS)) {
@@ -742,8 +744,6 @@ export class LabEngine {
       }
     } else {
       ask(0, BACK_JOBS);
-      // 지형도 남은 조각까지 — 어디를 보든 사진이 늦게 바뀌지 않게.
-      if (!this.jobs.size && this.terrain?.shown && !this.terrain.missing) this.terrain.fillRest(() => { this.dirty = true; });
     }
   }
 
@@ -811,7 +811,7 @@ export class LabEngine {
     if (now - this.lastStats > 500) { this.lastStats = now; this.opts.onStats?.(this.stats()); }
     if (this.firstMs === null && this.counts.clusters > 0) this.firstMs = Math.round(now - this.openedAt);
     if (this.firstMs !== null && this.settledMs === null && this.crisp && now - this.openedAt > 500) this.settledMs = Math.round(now - this.openedAt);
-    if (this.wholeMs === null && this.whole.pages.length > 0 && this.wholeDone >= this.whole.pages.length) this.wholeMs = Math.round(now - this.openedAt);
+    if (this.wholeMs === null && this.wholeReady) this.wholeMs = Math.round(now - this.openedAt);
   };
 
   /** 지금 카메라의 보기 행렬(회전만) × reversed-Z 무한 원근과 화면 밖 평면(카메라 기준). */
@@ -1041,15 +1041,17 @@ export class LabEngine {
       moveFps: this.moved.ms > 0 ? +(this.moved.frames / (this.moved.ms / 1000)).toFixed(1) : 0, moveFrames: this.moved.frames,
       terrainTriangles: Math.round(this.terrain?.drawnTriangles ?? 0), terrainTiles: this.terrain?.count ?? 0,
       drawW: this.targets?.w ?? 0, drawH: this.targets?.h ?? 0,
-      wholeDone: this.wholeDone, wholeTotal: this.whole.pages.length, wholeError: this.whole.error, wholeMs: this.wholeMs,
+      wholeDone: this.wholeDone + (this.terrain?.shown ? this.terrain.settled : 0), wholeTotal: this.whole.pages.length + (this.terrain?.shown ? this.terrain.total : 0), wholeError: this.whole.error, wholeMs: this.wholeMs,
       candidates: c.candidates, gpuMs: this.gpuMs, poolMB: this.roomMB,
     };
   }
 
   /** 지금 시점에서 화면이 다 곱게 떴는가(1화소 기준으로 더 받을 것이 화면 안에 없음). */
   get crisp(): boolean { return this.asked && this.urgentOpen === 0 && (this.terrain?.missing ?? 0) === 0; }
-  /** 모델 전체가 메모리에 떴는가. */
-  get wholeReady(): boolean { return this.whole.pages.length > 0 && this.wholeDone >= this.whole.pages.length; }
+  /** 구조물 쪽이 모두 떴는가. */
+  private get pagesReady(): boolean { return this.whole.pages.length > 0 && this.wholeDone >= this.whole.pages.length; }
+  /** 모델 전체(지형까지)가 메모리에 떴는가. */
+  get wholeReady(): boolean { return this.pagesReady && (!this.terrain?.shown || this.terrain.ready); }
 
   setTau(px: number): void { this.tau = Math.max(0.25, px); this.dirty = true; }
 

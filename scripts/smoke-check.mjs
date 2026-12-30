@@ -17,10 +17,13 @@
 //   SMOKE_OUT             결과·캡처 폴더(기본 ./smoke-out)
 //   SMOKE_WRITES          '1' 이면 쓰기 점검(연동)까지
 // 결과: <SMOKE_OUT>/report.md(표), results.json, 단계별 캡처 PNG. 실패가 하나라도 있으면 종료 코드 1.
+// GitHub 자동 작업에서는 기록을 누구나 볼 수 있어(공개 저장소) 금액·비율을 가리고, 캡처는 실패했을 때만 잠가서(screens.sealed) 남긴다.
 // =====================================================================
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { hide, seal } from './smoke-seal.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -39,6 +42,8 @@ if (!BASE || !USER || !PASS) {
   process.exit(2);
 }
 fs.mkdirSync(OUT, { recursive: true });
+const CI = !!process.env.GITHUB_ACTIONS;
+const SHOTS = CI ? fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-')) : OUT;
 
 const results = [];
 let page, projectId = '', shotNo = 0;
@@ -57,9 +62,10 @@ async function check(name, fn, { fatal = false } = {}) {
   }
   try {
     shot = `${String(++shotNo).padStart(2, '0')}.png`;
-    await page.screenshot({ path: path.join(OUT, shot) });
+    await page.screenshot({ path: path.join(SHOTS, shot) });
   } catch { shot = ''; }
   const secs = ((Date.now() - started) / 1000).toFixed(1);
+  if (CI && detail) detail = hide(detail);
   results.push({ name, ok, skipped, detail, secs, shot });
   console.log(`${skipped ? 'SKIP' : ok ? 'PASS' : 'FAIL'}  ${name} (${secs}s)${detail ? ' — ' + detail : ''}`);
   if (!ok && !skipped && fatal) await finish();
@@ -102,6 +108,10 @@ async function finish() {
   ];
   fs.writeFileSync(path.join(OUT, 'report.md'), lines.join('\n') + '\n');
   fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ base: BASE, results }, null, 2));
+  if (CI && failed && BYPASS) {
+    const files = Object.fromEntries(fs.readdirSync(SHOTS).map((n) => [n, fs.readFileSync(path.join(SHOTS, n))]));
+    fs.writeFileSync(path.join(OUT, 'screens.sealed'), seal(files, BYPASS));
+  }
   console.log(`\n${failed ? `실패 ${failed}건` : '모두 통과'} — ${path.join(OUT, 'report.md')}`);
   try { await page?.context().browser()?.close(); } catch { /* closing */ }
   process.exit(failed ? 1 : 0);
@@ -565,7 +575,7 @@ await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다
   expect(await page.locator('.sim-panel').count() === 0, '닫은 뒤에도 공정표 창이 남음');
   const hud = (await page.locator('.sim-hud').innerText()).replace(/\s*\n\s*/g, ' ');
   const strip = page.locator('.sim-strip__box');
-  if (!(await strip.count())) return `${hud} · 다리 띠 없음(다리가 아닌 대상)`;
+  if (!(await strip.count())) return '날짜 창·색 뜻 표시 · 다리 띠 없음(다리가 아닌 대상)';
   // 띠에서 칸 하나를 눌러 그 부재로 — 4D 연결을 찾을 때까지 기다린다.
   await page.waitForFunction(() => /[1-9]/.test([...document.querySelectorAll('.sim-hud__keys b')].map((b) => b.textContent).join('')) || document.querySelector('.sim-strip__cell.is-done'), null, { timeout: 60000 });
   await sleep(8000);
@@ -581,7 +591,7 @@ await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다
   await only.click();
   await barButton('대상 맞춤').click();
   expect((await only.getAttribute('aria-pressed')) === 'false', '「대상만」이 꺼지지 않음');
-  return `${hud} · 띠에서 고름: ${title}`;
+  return `날짜 창·색 뜻 표시(${(hud.match(/늦음/) ?? ['늦음 없음'])[0]}) · 띠에서 고름: ${title}`;
 });
 
 await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', async () => {
@@ -692,7 +702,7 @@ await check('기성 회차: 단계 탭·서류 미리보기·금액 일치', asy
   await doc.locator('section.pg').first().waitFor({ timeout: 20000 });
   const text = await doc.locator('body').innerText(), won = Number(now).toLocaleString('ko-KR');
   expect(text.includes(`₩${won}`), `서류에 금회 기성 ${won}원이 없음`);
-  return `${(await page.locator('.bill-round__title h2').innerText()).trim()} 금회 ${won}원 · 서류 ${await doc.locator('section.pg').count()}쪽 묶음`;
+  return `${(await page.locator('.bill-round__title h2').innerText()).trim()} 금회 기성이 집계표·서류와 같음 · 서류 ${await doc.locator('section.pg').count()}쪽 묶음`;
 });
 
 // 작성 중인 회차가 있을 때만: 이번 회차 부재를 찾아 색을 칠하는 데까지 보고 「취소」로 돌아온다(저장하지 않는다).

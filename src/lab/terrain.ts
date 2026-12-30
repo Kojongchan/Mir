@@ -102,6 +102,9 @@ function gpuFormat(format: number): { format: GPUTextureFormat; block: number; b
   }
 }
 
+/** 동시에 읽는 지형 파일 수. */
+const LOADS = 4;
+
 export class TerrainLayer {
   private readonly nodes: TerrainNode[] = [];
   private roots: number[] = [];
@@ -164,12 +167,13 @@ export class TerrainLayer {
   /** 올라온 지형 노드 수. */
   get count(): number { return this.nodes.filter((n) => n.state === 2).length; }
   get total(): number { return this.nodes.length; }
-  /** 지형도 전체를 띄워 둔다: 화면에 필요한 것이 다 왔을 때 남은 조각을 뒤에서 하나씩(굵은 단계부터). 남은 것이 있으면 true. */
-  fillRest(onLoaded: () => void): boolean {
-    const i = this.nodes.findIndex((n) => n.state === 0);
-    if (i < 0) return this.loading > 0;
-    if (this.loading === 0) this.request(i, onLoaded);
-    return true;
+  /** 끝난 조각 수(끝내 못 읽은 것 포함) — 전체 띄우기 진행률. */
+  get settled(): number { return this.nodes.filter((n) => n.state >= 2).length; }
+  /** 조각이 다 올라왔나(끝내 못 읽은 것은 기다리지 않는다). */
+  get ready(): boolean { return this.nodes.every((n) => n.state >= 2); }
+  /** 지형도 전체를 띄워 둔다: 화면에 필요한 것이 다 왔을 때 남은 조각을 굵은 단계부터(목록이 그 순서). */
+  fillRest(onLoaded: () => void): void {
+    for (let i = 0; i < this.nodes.length && this.loading < LOADS; i++) if (this.nodes[i].state === 0) this.request(i, onLoaded);
   }
 
   /**
@@ -205,7 +209,7 @@ export class TerrainLayer {
 
   private request(i: number, onLoaded: () => void): void {
     const n = this.nodes[i];
-    if (n.state !== 0 || this.loading >= 2 || !this.gltf || this.disposed || performance.now() < n.retryAt) return;
+    if (n.state !== 0 || this.loading >= LOADS || !this.gltf || this.disposed || performance.now() < n.retryAt) return;
     n.state = 1;
     this.loading++;
     void (async () => {
@@ -307,7 +311,7 @@ export class TerrainLayer {
 
   /**
    * 그리기: 기존 화면과 같은 단계 규칙(화면 오차 = 단계 오차 × 화소/m ÷ 거리 가 기준보다 크면 아래 단계로, 아래 단계가 다
-   * 올라오기 전에는 위 단계를 그대로) + 화면 밖 노드·조각 빼기. 필요한 노드는 여기서 받기 시작한다(동시에 2개).
+   * 올라오기 전에는 위 단계를 그대로) + 화면 밖 노드·조각 빼기. 필요한 노드는 여기서 받기 시작한다.
    */
   draw(pass: GPURenderPassEncoder, cam: { x: number; y: number; z: number }, planes: number[][], pxPerUnit: number, tau: number, near: number, clip: boolean, onLoaded: () => void): void {
     this.drawnTriangles = 0;
