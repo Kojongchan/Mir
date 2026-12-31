@@ -61,8 +61,8 @@ test('하중표: 줄 사이는 더 작은 값, 표 밖은 못 든다', () => {
 test('사람이 붙여 넣은 하중표', () => {
   const cols = C.parseChart('반경\t10.5\t14.2 m\n3\t50\t–\n4.5\t38.5\t36\n6\t\t27\n');
   assert.deepEqual(cols, [{ length: 10.5, radii: [3, 4.5], loads: [50, 38.5] }, { length: 14.2, radii: [4.5, 6], loads: [36, 27] }]);
-  assert.throws(() => C.parseChart('아무 말'), /첫 줄/);
-  assert.throws(() => C.parseChart('반경,10\n3,50\n3,40'), /두 번/);
+  assert.throws(() => C.parseChart('아무 말'), /첫 행/);
+  assert.throws(() => C.parseChart('반경,10\n3,50\n3,40'), /중복/);
 });
 
 test('관절: 반경 → 붐 각도 → 다시 같은 반경, 훅은 반경 자리에 달린다', () => {
@@ -218,7 +218,7 @@ test('부재 무게: 무게 속성 → 체적 × 모델의 단위 중량 → 재
   near(P.weightOf([vol, ['Revit 재질', 'UnitWeight', 23.6, 'kN/m³']]).t, (31.5 * 23.6) / 9.80665, 1e-9);
   near(P.weightOf([['요소', '체적', 0.2725, 'm^3'], ['Item', 'Material', 'HSB380']]).t, 0.2725 * 7.85, 1e-9);
   near(P.weightOf([vol, ['구조 재료', '이름', '@콘크리트']]).t, 31.5 * 2.5, 1e-9);
-  assert.match(P.weightOf([vol]).how, /몰라/);
+  assert.match(P.weightOf([vol]).how, /재질 미상/);
   assert.equal(P.weightOf([['Revit 재질', 'LightWeight', 0]]), null);
   // 'LightWeight' 같은 딴 속성은 무게가 아니다.
   assert.equal(P.volumeOf([['요소', '체적', '31.555541 m^3']]), 31.555541);
@@ -271,7 +271,7 @@ test('바닥의 부재와 크레인: 차체·받침이 트레일러와 겹치지
   assert.ok(L.boxGap({ x: 0, y: 0, turn: 0, L: 10, W: 2 }, { x: 4, y: 3, turn: 45, L: 8, W: 1 }) < 0);
   const m = crane('mobile-200'), ground = L.groundOf(site(140), 1.1), job = { load: 20, gear: 2, size: [30, 1.1, 2], sling: 8, pick: { at: [0, 0, 1.5], turn: 0 }, place: { at: [0, 18, 6], turn: 0 } };
   const over = { ...job, machine: m.id, stands: [{ at: [0, 9, 0], turn: -90, length: 5 }] }, near = byKey(L.checkLift(m, over, ground, limits, () => '')).near;
-  assert.equal(near.grade, 'no'); assert.match(near.value, /차체·받침과 겹침/);
+  assert.equal(near.grade, 'no'); assert.equal(near.value, '간섭'); assert.match(near.note, /차체·아웃트리거/);
   assert.ok(L.yardGap(m, job, 0, 9, 0).gap > L.yardGap(m, job, 0, 9, -90).gap);
 });
 
@@ -280,11 +280,11 @@ test('작업계획서: 평면도·입면도·검토표가 들어가고, 글은 �
   const data = { site: '시험 <현장>', title: 'G1 "양중"', day: '2027-01-05', member: 'G1', depth: 1.2, rise: 0, weightHow: '직접 입력', crane: m, plan, limits, checks, routes, map, planPic: null, sidePic: null, view: null, memo: '<script>1</script>', model: '모델', credit: '출처', author: '' }, html = Sheet.sheetHtml(data);
   assert.equal((html.match(/<section class="page">/g) ?? []).length, 2); assert.equal((html.match(/<svg /g) ?? []).length, 2);
   assert.match(html, /시험 &lt;현장&gt;/); assert.match(html, /2027년 1월 5일/); assert.ok(!html.includes('<script>')); assert.ok(!/NaN|undefined|Infinity/.test(html), html.match(/.{40}(NaN|undefined|Infinity).{40}/)?.[0]);
-  assert.match(html, /감전/); assert.match(html, /작업 반경/);
+  assert.match(html, /감전/); assert.match(html, /작업반경 R=/); assert.match(html, /중량물 취급 작업계획서/); for (const risk of ['추락', '낙하', '전도', '협착', '붕괴']) assert.ok(html.includes(`<li>${risk} — `), risk);
   // 왜 그 판정인지 1쪽에도 — 가장 나쁜 항목과 나머지 수.
   assert.equal(L.reason([{ key: 'load', grade: 'ok', value: '64 %' }]), '');
-  assert.equal(L.reason([{ key: 'load', grade: 'warn', value: '92 %', who: 2 }, { key: 'level', grade: 'no', value: '1.2 m', who: 1 }, { key: 'pair', grade: 'no', value: '겹침' }]), '받침 자리 높이 차 1호 1.2 m 외 1건');
-  assert.match(Sheet.sheetHtml({ ...data, checks: checks.map((c) => (c.key === 'level' ? { ...c, grade: 'warn', value: '0.42 m' } : c)) }), /주의<\/span> <small>받침 자리 높이 차 0\.42 m<\/small>/);
+  assert.equal(L.reason([{ key: 'load', grade: 'warn', value: '92 %', who: 2 }, { key: 'level', grade: 'no', value: '1.2 m', who: 1 }, { key: 'pair', grade: 'no', value: '겹침' }]), '아웃트리거부 지반 고저차(1호기) 1.2 m 외 1건');
+  assert.match(Sheet.sheetHtml({ ...data, checks: checks.map((c) => (c.key === 'level' ? { ...c, grade: 'warn', value: '0.42 m' } : c)) }), /주의<\/span> <small>아웃트리거부 지반 고저차 0\.42 m<\/small>/);
   const out = Math.max(...routes[0].frames.map((f) => f.radius)); near(Sheet.clearRadius(plan, routes[0]), out + Math.hypot(10, 1.5) / 2 + 1, 1e-9);
 });
 

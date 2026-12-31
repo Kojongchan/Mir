@@ -110,11 +110,11 @@ test('request text for my Claude names the TBM id and the two connector tools', 
   assert.match(t, /지시가 아니다/);
 });
 
-test('장비 운용 계획 → TBM: 작업 한 줄, 출입 통제 한 줄, 크레인이 놓인 화면(위험 표시는 그 줄로)', () => {
-  const E = compile('src/lib/tbm/equip.ts'), view = { engine: 'mir', position: [0, 0, 0], target: [1, 0, 0], objects: ['g1'], names: ['거더'], count: 1, at: 'x', marks: [{ n: 1, cat: 'lift', shape: 'ring', c: [0, 0, 0], r: 20.2, at: [20.2, 0, 1], label: '인양', note: '출입 통제 21 m', refs: [] }] };
+test('장비 운용 작업계획 → TBM: 작업 내용, 출입통제구역, 장비 배치 화면(위험 표시는 그 줄로)', () => {
+  const E = compile('src/lib/tbm/equip.ts'), view = { engine: 'mir', position: [0, 0, 0], target: [1, 0, 0], objects: ['g1'], names: ['거더'], count: 1, at: 'x', marks: [{ n: 1, cat: 'lift', shape: 'ring', c: [0, 0, 0], r: 20.2, at: [20.2, 0, 1], label: '양중', note: '출입통제구역 반경 21 m', refs: [] }] };
   const row = { id: 'p1', title: 'G1 양중', result: { checks: [], use: 0.6, crane: '하이드로 크레인 200 t 2대', radius: 12.46, clear: 20.2 }, view };
   const r = E.equipForTbm(row, ['a', 'b']);
-  assert.equal(r.work.ko, 'G1 양중 — 하이드로 크레인 200 t 2대, 작업 반경 12.5 m'); assert.equal(r.keepOut.ko, '크레인 둘레 21 m 안에는 들어가지 마세요.');
+  assert.equal(r.work.ko, 'G1 양중 — 하이드로 크레인 200 t 2대, 작업반경 12.5 m'); assert.equal(r.keepOut.ko, '크레인 출입통제구역(반경 21 m) 안으로 들어가지 마세요.');
   assert.equal(r.keepOut.cat, 'lift'); assert.equal(r.view.equip, 'p1'); assert.deepEqual(r.view.marks[0].refs, ['b']); assert.deepEqual(view.marks[0].refs, []);
   const old = E.equipForTbm({ id: 'p2', title: 'G2', result: null, view: null }, ['a', 'b']);
   assert.equal(old.work.ko, 'G2'); assert.equal(old.view, null); assert.match(old.keepOut.ko, /들어가지 마세요/);

@@ -49,12 +49,12 @@ export function weightOf(rows: readonly PropRow[]): Weight | null {
   for (const [, label, value, unit] of rows) {
     if (!/^(unitweight|단위\s*중량)$/i.test(label.trim())) continue;
     const v = num(value), u = `${unit ?? ''} ${typeof value === 'string' ? value : ''}`;
-    if (v !== null && v > 5 && /kn/i.test(u)) return { t: (vol * v) / 9.80665, how: `${m3} × 단위 중량 ${v} kN/m³(모델)` };
-    if (v !== null && v > 0.2 && /t\//i.test(u)) return { t: vol * v, how: `${m3} × 단위 중량 ${v} t/m³(모델)` };
+    if (v !== null && v > 5 && /kn/i.test(u)) return { t: (vol * v) / 9.80665, how: `${m3} × 단위중량 ${v} kN/m³(모델 속성)` };
+    if (v !== null && v > 0.2 && /t\//i.test(u)) return { t: vol * v, how: `${m3} × 단위중량 ${v} t/m³(모델 속성)` };
   }
   const text = rows.filter(([g, l]) => /재료|재질|material/i.test(`${g} ${l}`)).map((r) => String(r[2])).join(' ');
   const d = DENSITY.find((x) => x.test.test(text));
-  return d ? { t: vol * d.t, how: `${m3} × ${d.label} t/m³(재료 이름)` } : { t: vol * 2.5, how: `${m3} × 2.5 t/m³(재료를 몰라 콘크리트로)` };
+  return d ? { t: vol * d.t, how: `${m3} × ${d.label} t/m³(재질명 기준)` } : { t: vol * 2.5, how: `${m3} × 2.5 t/m³(재질 미상 — 철근콘크리트로 가정)` };
 }
 
 /** 위에서 본 가장 작은 네모: 가운데, 길이 방향 °, 길이 × 폭. 점은 [x, y, z, …]. */

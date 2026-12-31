@@ -140,7 +140,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
   const lineRow = (l: TbmLine, extra?: React.ReactNode) => (
     <li key={l.id} className="tbm-line">
       {l.act && <span className="tbm-line__src" title={`공정(4D) 작업 ${l.act.code} — 작업 위치를 연결 부재로 찾고, 일보 공정 실적으로 이어집니다`}>4D</span>}
-      {l.equip && <span className="tbm-line__src" title="장비 운용 계획에서 불러옴">장비</span>}
+      {l.equip && <span className="tbm-line__src" title="장비 운용 작업계획에서 불러옴">장비</span>}
       {l.post && <span className="tbm-line__src tbm-line__src--post" title="게시판 공지에서 불러옴">공지</span>}
       <span className="tbm-line__text">{l.ko}{extra}</span>
       {canEdit && <button type="button" className="tbm-x" onClick={() => removeLine(l.id)} aria-label="빼기"><TbmIcon name="x" size={14} /></button>}
@@ -172,8 +172,8 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
           {canEdit && ctl.equips.filter((r) => !cur.lines.some((l) => l.equip === r.id)).map((r) => (
             <div key={r.id} className="tbm-plan tbm-plan--equip">
               {r.image ? <img src={r.image} alt="" /> : <TbmIcon name="cat-lift" size={16} />}
-              <span><b>장비 운용</b> {r.title} <small>{[r.result?.crane, r.result?.radius ? `반경 ${r.result.radius.toFixed(1)} m` : '', r.result?.clear ? `출입 통제 ${Math.ceil(r.result.clear)} m` : ''].filter(Boolean).join(' · ')}</small></span>
-              <button type="button" className="btn btn--sm btn--primary" title="오늘 작업, 출입 통제 문장, 크레인이 놓인 3D 화면을 한 번에 넣습니다" onClick={() => ctl.onUseEquip(r)}>작업·위험·화면 넣기</button>
+              <span><b>장비 운용</b> {r.title} <small>{[r.result?.crane, r.result?.radius ? `작업반경 ${r.result.radius.toFixed(1)} m` : '', r.result?.clear ? `출입통제구역 반경 ${Math.ceil(r.result.clear)} m` : ''].filter(Boolean).join(' · ')}</small></span>
+              <button type="button" className="btn btn--sm btn--primary" title="작업 내용, 출입통제구역, 장비 배치 3D 화면을 한 번에 불러옵니다" onClick={() => ctl.onUseEquip(r)}>작업·위험요인·3D 불러오기</button>
             </div>
           ))}
           {actsOpen && freshActs.length > 0 && (

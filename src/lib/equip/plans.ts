@@ -50,7 +50,7 @@ export async function listPlans(projectId: string): Promise<PlanHead[]> {
 export async function getPlan(id: string): Promise<PlanRow> {
   const { data, error } = await supabase.from('equip_plans').select('id,title,work_date,plan,result,view,image,author,updated_at').eq('id', id).single();
   if (error) throw error;
-  if (!isPlan(data?.plan)) throw new Error('저장한 계획의 모양이 맞지 않습니다.');
+  if (!isPlan(data?.plan)) throw new Error('저장된 작업계획의 데이터 형식이 올바르지 않습니다.');
   return data as PlanRow;
 }
 

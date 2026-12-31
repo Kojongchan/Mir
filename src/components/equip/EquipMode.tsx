@@ -25,7 +25,7 @@ export default function EquipMode({ host, canEdit, model }: { host: EquipHost; c
       <EquipPins eq={eq} viewer={viewer} onLook={look} />
       <EquipPanel eq={eq} canEdit={canEdit} onLook={look} onSheet={() => setSheet(true)} />
       <EquipPlayer eq={eq} />
-      {eq.picking && eq.picking !== 'member' && <p className="equip-ask">{eq.picking === 'line' ? '전선이 지나는 곳의 땅을 두 번 누르세요' : eq.picking === 'yard' ? '부재를 내려놓을 땅을 누르세요' : '크레인을 세울 땅을 누르세요'} <span className="muted">Esc 그만</span></p>}
+      {eq.picking && eq.picking !== 'member' && <p className="equip-ask">{eq.picking === 'line' ? '가공전선 양 끝의 하부 지반을 차례로 클릭하세요' : eq.picking === 'yard' ? '인양 위치(야적·트레일러)의 지반을 클릭하세요' : '크레인을 설치할 지반을 클릭하세요'} <span className="muted">Esc 취소</span></p>}
       {sheet && <EquipSheet eq={eq} viewer={viewer} projectId={host.projectId} model={model} author={host.author} onClose={() => setSheet(false)} />}
     </>
   );

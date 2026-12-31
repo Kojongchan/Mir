@@ -297,7 +297,7 @@ export interface Check {
   who?: number;
 }
 export const CHECK_NAME: Record<CheckKey, string> = {
-  load: '하중', cover: '들고 놓을 자리 위', room: '올릴 높이', boom: '붐과 구조물', loadBoom: '붐과 부재', near: '바닥의 부재와 크레인', level: '받침 자리 높이 차', body: '차가 설 자리', tail: '뒤쪽(무게추) 회전', line: '전선 이격', pair: '두 크레인 사이',
+  load: '부하율', cover: '상부 지장물', room: '양정', boom: '붐–구조물 이격', loadBoom: '붐–인양물 이격', near: '차체–인양물 이격', level: '아웃트리거부 지반 고저차', body: '설치부 지장물', tail: '후방 선회반경', line: '가공전선 이격', pair: '크레인 상호 이격',
 };
 const RANK: Record<Grade, number> = { ok: 0, warn: 1, no: 2 };
 const m1 = (v: number) => `${v.toFixed(v > 0 && v < 0.1 ? 2 : 1)} m`;
@@ -366,45 +366,45 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
   const at = (cell: number) => (cell < 0 ? '' : map.id[cell] ? nameOf(map.id[cell]) : '지형');
   const by = (gap: number, limit: number): Grade => (gap < limit / 2 ? 'no' : gap < limit ? 'warn' : 'ok');
   let use: number | null = 0;
-  for (const [spot, name] of [[plan.place, '놓을'], [plan.pick, '드는']] as const) {
+  for (const [spot, name] of [[plan.place, '거치'], [plan.pick, '인양']] as const) {
     const c = covered(map, spot, plan.size);
-    if (c) found.push(map.id[c.cell] ? { key: 'cover', grade: 'no', value: `${name} 자리가 덮임`, note: `${at(c.cell)} — 아직 없는 것이면 3D 에서 골라 숨기세요(H).`, cell: c.cell } : { key: 'cover', grade: 'warn', value: `${name} 자리가 땅속`, note: '굴착한 뒤에 놓는 것으로 봅니다.', cell: c.cell });
+    if (c) found.push(map.id[c.cell] ? { key: 'cover', grade: 'no', value: `${name} 위치 상부`, note: `${at(c.cell)} — 미시공 부재이면 3D에서 선택해 숨기세요(H).`, cell: c.cell } : { key: 'cover', grade: 'warn', value: `${name} 위치가 지반 하부`, note: '터파기 완료 후 거치하는 조건으로 검토합니다.', cell: c.cell });
   }
-  if (!found.length) found.push({ key: 'cover', grade: 'ok', value: '열려 있음' });
+  if (!found.length) found.push({ key: 'cover', grade: 'ok', value: '없음' });
   plan.stands.forEach((stand, i) => {
     const add = (c: Check) => found.push(two ? { ...c, who: i + 1 } : c), route = routes[i], col = crane.chart.columns[stand.length];
     if (!route || route.load.use === null || route.load.can === null) {
       const r = route ? route.load.radius : Math.max(flat(stand.at, plan.pick.at), flat(stand.at, plan.place.at));
       use = null;
-      add({ key: 'load', grade: 'no', value: '하중표 밖', note: `붐 ${m1(col.length)} 로 반경 ${m1(r)} — ${r < col.radii[0] ? '너무 가깝습니다. 붐을 줄이거나 크레인을 물리세요.' : '너무 멉니다. 붐을 늘리거나 가까이 세우세요.'}` });
+      add({ key: 'load', grade: 'no', value: '정격 범위 밖', note: `붐 길이 ${m1(col.length)}, 작업반경 ${m1(r)} — ${r < col.radii[0] ? '최소 작업반경 미만입니다. 붐 길이를 줄이거나 크레인을 후퇴 배치하세요.' : '최대 작업반경을 초과합니다. 붐 길이를 늘리거나 크레인을 근접 배치하세요.'}` });
     } else {
       const u = route.load.use;
       if (use !== null) use = Math.max(use, u);
-      add({ key: 'load', grade: u > 1 ? 'no' : u > limits.use ? 'warn' : 'ok', value: `${Math.round(u * 100)} %`, note: `${need.toFixed(1)} t / 하중표 ${route.load.can.toFixed(1)} t · 반경 ${m1(route.load.radius)}${u > 1 ? ' — 하중표보다 무겁습니다' : u > limits.use ? ` — 기준 ${Math.round(limits.use * 100)} % 를 넘습니다` : ''}` });
+      add({ key: 'load', grade: u > 1 ? 'no' : u > limits.use ? 'warn' : 'ok', value: `${Math.round(u * 100)} %`, note: `총 인양하중 ${need.toFixed(1)} t / 정격총하중 ${route.load.can.toFixed(1)} t (작업반경 ${m1(route.load.radius)})${u > 1 ? ' — 정격총하중 초과' : u > limits.use ? ` — 기준 ${Math.round(limits.use * 100)} % 초과` : ''}` });
     }
     if (route) {
-      add({ key: 'room', grade: route.room < 0 ? 'no' : route.room < 0.5 ? 'warn' : 'ok', value: route.room < 0 ? `${m1(-route.room)} 모자람` : `여유 ${m1(route.room)}`, note: `부재 밑면을 ${m1(Math.max(0, route.travel - plan.pick.at[2]))} 들어 옮깁니다${route.over.cell >= 0 && map.id[route.over.cell] ? `(${at(route.over.cell)} 위로)` : ''}.`, cell: route.over.cell });
-      if (route.boom.gap === Infinity) add({ key: 'boom', grade: 'ok', value: '걸리는 것 없음' });
-      else add({ key: 'boom', grade: by(route.boom.gap, limits.boom), value: route.boom.gap < 0 ? '닿음' : `최소 ${m1(route.boom.gap)}`, note: at(route.boom.cell) || undefined, cell: route.boom.cell });
-      add({ key: 'loadBoom', grade: by(route.loadBoom, limits.boom / 2), value: route.loadBoom < 0 ? '닿음' : `최소 ${m1(route.loadBoom)}`, note: route.loadBoom < limits.boom / 2 ? '붐을 늘려 세우거나 부재를 돌려 다세요.' : undefined });
+      add({ key: 'room', grade: route.room < 0 ? 'no' : route.room < 0.5 ? 'warn' : 'ok', value: route.room < 0 ? `${m1(-route.room)} 부족` : `여유 ${m1(route.room)}`, note: `부재 하단 기준 인양 높이 ${m1(Math.max(0, route.travel - plan.pick.at[2]))}${route.over.cell >= 0 && map.id[route.over.cell] ? ` (${at(route.over.cell)} 상부 통과)` : ''}`, cell: route.over.cell });
+      if (route.boom.gap === Infinity) add({ key: 'boom', grade: 'ok', value: '간섭 없음' });
+      else add({ key: 'boom', grade: by(route.boom.gap, limits.boom), value: route.boom.gap < 0 ? '간섭' : `최소 ${m1(route.boom.gap)}`, note: at(route.boom.cell) || undefined, cell: route.boom.cell });
+      add({ key: 'loadBoom', grade: by(route.loadBoom, limits.boom / 2), value: route.loadBoom < 0 ? '간섭' : `최소 ${m1(route.loadBoom)}`, note: route.loadBoom < limits.boom / 2 ? '붐 길이를 늘리거나 부재 방향을 조정하세요.' : undefined });
       if (route.line) add({ key: 'line', grade: route.line.gap < route.line.need ? 'no' : route.line.gap < route.line.need + 1 ? 'warn' : 'ok', value: `최소 ${m1(route.line.gap)} (기준 ${m1(route.line.need)})` });
     }
-    // 바닥에 놓인 부재가 차체·무게추 자리를 파고드나.
+    // 인양 위치의 부재가 차체·아웃트리거·카운터웨이트와 간섭하나.
     if (Math.abs(plan.pick.at[2] - stand.at[2]) < 4) {
       const { gap, tail } = yardGap(crane, plan, stand.at[0], stand.at[1], stand.turn);
-      add({ key: 'near', grade: gap < 0 ? 'no' : gap < 0.5 ? 'warn' : 'ok', value: gap < 0 ? (tail ? '무게추가 닿음' : '차체·받침과 겹침') : `${tail ? '무게추' : '차체·받침'}까지 ${m1(gap)}` });
+      add({ key: 'near', grade: gap < 0 ? 'no' : gap < 0.5 ? 'warn' : 'ok', value: gap < 0 ? '간섭' : `최소 ${m1(gap)}`, note: tail ? '카운터웨이트 기준' : '차체·아웃트리거 기준' });
     }
     const base = footing(crane, stand.at[0], stand.at[1], stand.turn, map);
-    if (!base) add({ key: 'level', grade: 'no', value: '받침이 놓일 바닥이 없음' });
-    else add({ key: 'level', grade: base.spread > LEVEL_MAX ? 'no' : base.spread > LEVEL_OK ? 'warn' : 'ok', value: `${base.spread.toFixed(2)} m`, note: base.spread > LEVEL_OK ? '받침목을 괴거나 바닥을 고르세요.' : undefined });
+    if (!base) add({ key: 'level', grade: 'no', value: '지지 지반 없음' });
+    else add({ key: 'level', grade: base.spread > LEVEL_MAX ? 'no' : base.spread > LEVEL_OK ? 'warn' : 'ok', value: `${base.spread.toFixed(2)} m`, note: base.spread > LEVEL_OK ? '지반을 정지하거나 깔판·깔목으로 수평을 확보하세요.' : undefined });
     const bump = blocked(crane, stand.at[0], stand.at[1], stand.at[2], stand.turn, map);
-    add(bump ? { key: 'body', grade: 'no', value: `${m1(bump.z - stand.at[2])} 솟은 것이 있음`, note: at(bump.cell), cell: bump.cell } : { key: 'body', grade: 'ok', value: '비어 있음' });
+    add(bump ? { key: 'body', grade: 'no', value: `높이 ${m1(bump.z - stand.at[2])}`, note: at(bump.cell), cell: bump.cell } : { key: 'body', grade: 'ok', value: '없음' });
     if (route && crane.tail) {
       const t = tailRoom(crane, stand, route, map);
-      add(!t ? { key: 'tail', grade: 'ok', value: `반경 ${m1(crane.tail)} 안 비어 있음` } : { key: 'tail', grade: t.gap < 0 ? 'no' : t.gap < 0.5 ? 'warn' : 'ok', value: t.gap < 0 ? '닿음' : `여유 ${m1(t.gap)}`, note: at(t.cell), cell: t.cell });
+      add(!t ? { key: 'tail', grade: 'ok', value: '간섭 없음', note: `카운터웨이트 선회반경 ${m1(crane.tail)}` } : { key: 'tail', grade: t.gap < 0 ? 'no' : t.gap < 0.5 ? 'warn' : 'ok', value: t.gap < 0 ? '간섭' : `최소 ${m1(t.gap)}`, note: at(t.cell), cell: t.cell });
     }
   });
-  if (two) { const g = pairGap(crane, plan.stands, routes), v = Math.min(g.boom, g.tail); found.push({ key: 'pair', grade: g.tail < 0 || g.boom < PAIR_GAP / 2 ? 'no' : g.boom < PAIR_GAP || g.tail < 1 ? 'warn' : 'ok', value: `최소 ${m1(Math.max(0, v))}`, note: g.tail < g.boom ? '바닥에서(무게추·차체·받침)' : '붐끼리' }); }
+  if (two) { const g = pairGap(crane, plan.stands, routes), v = Math.min(g.boom, g.tail); found.push({ key: 'pair', grade: g.tail < 0 || g.boom < PAIR_GAP / 2 ? 'no' : g.boom < PAIR_GAP || g.tail < 1 ? 'warn' : 'ok', value: `최소 ${m1(Math.max(0, v))}`, note: g.tail < g.boom ? '하부(카운터웨이트·차체·아웃트리거) 기준' : '붐 기준' }); }
   // 항목마다 가장 나쁜 것 하나.
   const checks: Check[] = [];
   for (const key of Object.keys(CHECK_NAME) as CheckKey[]) {
@@ -416,10 +416,10 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
 
 /** 가장 나쁜 판정. */
 export const worst = (checks: readonly Check[]): Grade => (checks.some((c) => c.grade === 'no') ? 'no' : checks.some((c) => c.grade === 'warn') ? 'warn' : 'ok');
-/** 판정의 까닭 한 줄 — 가장 나쁜 항목(모두 기준 안이면 빈 글). */
+/** 판정 사유 한 줄 — 가장 불리한 항목(모두 적합이면 빈 글). */
 export function reason(checks: readonly Check[]): string {
   const g = worst(checks), off = g === 'ok' ? [] : checks.filter((c) => c.grade === g), c = off[0];
-  return c ? `${CHECK_NAME[c.key]}${c.who ? ` ${c.who}호` : ''} ${c.value}${off.length > 1 ? ` 외 ${off.length - 1}건` : ''}` : '';
+  return c ? `${CHECK_NAME[c.key]}${c.who ? `(${c.who}호기)` : ''} ${c.value}${off.length > 1 ? ` 외 ${off.length - 1}건` : ''}` : '';
 }
 
 /** 재생 한 때: 부재 밑면 가운데·방향, 크레인마다 훅 방향·반경·붐 각도, 훅 높이. */

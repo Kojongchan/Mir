@@ -55,15 +55,15 @@ export function EquipPins({ eq, viewer, canMove = true, onLook }: { eq: Equip; v
     const events = { onPointerMove: go, onPointerUp: end, onPointerCancel: end };
     return [
       s && ks && canMove && <i key={`${id}-arm`} className="equip-arm" style={{ ...style(s), width: Math.hypot(ks.x - s.x, ks.y - s.y), rotate: `${Math.atan2(ks.y - s.y, ks.x - s.x)}rad` }} aria-hidden />,
-      s && <button key={id} type="button" className={`equip-pin ${cls}`} style={style(s)} disabled={!canMove} title={`${label} — 끌어서 옮기기(화살표 키, Shift+화살표는 돌리기)`} onPointerDown={start('move', s)} onKeyDown={key} {...events}>{label}</button>,
-      ks && canMove && <button key={`${id}-turn`} type="button" className={`equip-knob ${cls}`} style={style(ks)} aria-label={`${label} 돌리기`} title={`${label} 돌리기 — 끌기(5°씩, Alt 는 1°씩)`} onPointerDown={start('turn', ks)} {...events} />,
+      s && <button key={id} type="button" className={`equip-pin ${cls}`} style={style(s)} disabled={!canMove} title={`${label} — 드래그로 이동(방향키 이동, Shift+방향키 회전)`} onPointerDown={start('move', s)} onKeyDown={key} {...events}>{label}</button>,
+      ks && canMove && <button key={`${id}-turn`} type="button" className={`equip-knob ${cls}`} style={style(ks)} aria-label={`${label} 회전`} title={`${label} 회전 — 드래그(5° 단위, Alt 1° 단위)`} onPointerDown={start('turn', ks)} {...events} />,
     ];
   };
   const trouble = eq.review && map ? eq.review.checks.filter((c) => c.grade !== 'ok' && c.cell !== undefined && c.cell >= 0) : [];
   return (
     <div className="equip-pins" ref={layer}>
-      {yard && handle('yard', '드는 자리', yard.at, yard.turn, member.size[0] / 2 + 2, 'is-yard', eq.moveYard, eq.set.yardTurn)}
-      {crane && eq.plan && stands.map((s, i) => handle(`crane${i}`, stands.length > 1 ? `크레인 ${i + 1}호` : '크레인', s.at, s.turn, crane.body.hi[0] + 1.5, `is-crane${stands.length > 1 && eq.active === i ? ' is-on' : ''}`, (x, y) => eq.moveStand(i, x, y), (d) => eq.set.turn(i, d), () => eq.setActive(i)))}
+      {yard && handle('yard', '인양 위치', yard.at, yard.turn, member.size[0] / 2 + 2, 'is-yard', eq.moveYard, eq.set.yardTurn)}
+      {crane && eq.plan && stands.map((s, i) => handle(`crane${i}`, stands.length > 1 ? `크레인 ${i + 1}호기` : '크레인', s.at, s.turn, crane.body.hi[0] + 1.5, `is-crane${stands.length > 1 && eq.active === i ? ' is-on' : ''}`, (x, y) => eq.moveStand(i, x, y), (d) => eq.set.turn(i, d), () => eq.setActive(i)))}
       {trouble.map((c) => { const p = spotOf(map!, c.cell!), s = p && at(p); return s && <button key={c.key} type="button" className={`equip-flag is-${c.grade}`} style={style(s)} title={c.note} onClick={() => onLook(c)}>{CHECK_NAME[c.key]} {c.value}</button>; })}
     </div>
   );
@@ -71,34 +71,34 @@ export function EquipPins({ eq, viewer, canMove = true, onLook }: { eq: Equip; v
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-/** 아래 가운데: 들기 → 옮기기 → 내리기를 돌려 보고, 그때의 반경·붐 각도·하중을 함께. */
+/** 아래 가운데: 인양 → 선회 → 거치를 돌려 보고, 그때의 작업반경·붐 각도·부하율을 함께. */
 export function EquipPlayer({ eq }: { eq: Equip }) {
   const { play, moment, plan, crane } = eq;
   if (!play || !moment || !plan || !crane) return null;
-  const need = needOf(plan), phases = [['들기', play.marks.up], ['옮기기', play.marks.down - play.marks.up], ['내리기', 1 - play.marks.down]] as const;
+  const need = needOf(plan), phases = [['인양', play.marks.up], ['선회·이동', play.marks.down - play.marks.up], ['거치', 1 - play.marks.down]] as const;
   return (
-    <div className="equip-player" role="group" aria-label="양중 재생">
-      <button type="button" className="equip-player__go" aria-label={eq.playing ? '멈추기' : '재생'} onClick={() => eq.setPlaying(!eq.playing)}>
+    <div className="equip-player" role="group" aria-label="양중 시뮬레이션">
+      <button type="button" className="equip-player__go" aria-label={eq.playing ? '일시정지' : '재생'} onClick={() => eq.setPlaying(!eq.playing)}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d={eq.playing ? 'M7 5h4v14H7zM13 5h4v14h-4z' : 'M8 5l11 7-11 7z'} fill="currentColor" /></svg>
       </button>
       <div className="equip-player__track">
         <div className="equip-player__phases" aria-hidden>{phases.map(([name, w]) => <span key={name} style={{ flexGrow: Math.max(w, 0.12) }}>{name}</span>)}</div>
-        <input type="range" min={0} max={1000} value={Math.round(eq.time * 1000)} aria-label="양중 진행" aria-valuetext={`${{ up: '들기', move: '옮기기', down: '내리기' }[moment.phase]} ${clock(eq.time * play.seconds)}`} onChange={(e) => eq.setTime(Number(e.target.value) / 1000)}
+        <input type="range" min={0} max={1000} value={Math.round(eq.time * 1000)} aria-label="양중 진행" aria-valuetext={`${{ up: '인양', move: '선회·이동', down: '거치' }[moment.phase]} ${clock(eq.time * play.seconds)}`} onChange={(e) => eq.setTime(Number(e.target.value) / 1000)}
           style={{ '--up': `${play.marks.up * 100}%`, '--down': `${play.marks.down * 100}%` } as CSSProperties} />
       </div>
       <dl className="equip-player__now tabular">
         {moment.cranes.map((c, i) => {
           const s = plan.stands[i], can = ratedAt(crane.chart.columns[s.length], c.radius), use = can ? need / can : null;
           return (
-            <div key={i}>{moment.cranes.length > 1 && <dt>{i + 1}호</dt>}
-              <dd title="작업 반경 — 선회 중심에서 훅까지">반경 {c.radius.toFixed(1)} m</dd><dd>붐 {Math.round(c.angle)}°</dd>
-              <dd className={use === null || use > 1 ? 'is-no' : use > eq.limits.use ? 'is-warn' : undefined} title={can ? `${need.toFixed(1)} t / 하중표 ${can.toFixed(1)} t` : '하중표에 없는 자리'}>하중 {use === null ? '표 밖' : `${Math.round(use * 100)} %`}</dd>
-              {moment.cranes.length === 1 && <dd title="훅 높이(크레인이 선 바닥에서)">훅 {(moment.hook - s.at[2]).toFixed(1)} / {(headAt(crane, s.length, c.angle).height - crane.boom.hookMin).toFixed(1)} m</dd>}
+            <div key={i}>{moment.cranes.length > 1 && <dt>{i + 1}호기</dt>}
+              <dd title="선회 중심에서 훅 중심까지의 수평거리">작업반경 {c.radius.toFixed(1)} m</dd><dd>붐 각도 {Math.round(c.angle)}°</dd>
+              <dd className={use === null || use > 1 ? 'is-no' : use > eq.limits.use ? 'is-warn' : undefined} title={can ? `총 인양하중 ${need.toFixed(1)} t / 정격총하중 ${can.toFixed(1)} t` : '정격총하중표 범위를 벗어난 작업반경'}>부하율 {use === null ? '정격 밖' : `${Math.round(use * 100)} %`}</dd>
+              {moment.cranes.length === 1 && <dd title="훅 높이 / 최대 양정(크레인 설치 지반 기준)">훅 높이 {(moment.hook - s.at[2]).toFixed(1)} / {(headAt(crane, s.length, c.angle).height - crane.boom.hookMin).toFixed(1)} m</dd>}
             </div>
           );
         })}
       </dl>
-      <button type="button" className="btn btn--sm" title="크레인·부재·드는 자리를 한 화면에" onClick={eq.frame}>한눈에</button>
+      <button type="button" className="btn btn--sm" title="크레인·부재·인양 위치가 모두 보이게" onClick={eq.frame}>전체 보기</button>
     </div>
   );
 }

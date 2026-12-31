@@ -57,9 +57,9 @@ export function withChart(m: Crane, name: string, columns: ChartColumn[]): Crane
 export function parseChart(text: string): ChartColumn[] {
   const rows = text.split(/\r?\n/).map((l) => l.split(l.includes('\t') ? '\t' : /[,;]|\s{2,}/).map((c) => c.trim())).filter((r) => r.some(Boolean));
   const num = (s: string | undefined) => { const v = Number((s ?? '').replace(/[^\d.-]/g, '')); return s && /\d/.test(s) && Number.isFinite(v) ? v : null; };
-  if (rows.length < 2) throw new Error('첫 줄에 붐 길이, 다음 줄부터 작업 반경과 하중이 있어야 합니다.');
+  if (rows.length < 2) throw new Error('첫 행에 붐 길이, 다음 행부터 작업반경과 정격총하중이 있어야 합니다.');
   const lengths = rows[0].slice(1).map(num);
-  if (!lengths.some((v) => v !== null)) throw new Error('첫 줄에서 붐 길이(m)를 읽지 못했습니다.');
+  if (!lengths.some((v) => v !== null)) throw new Error('첫 행에서 붐 길이(m)를 읽지 못했습니다.');
   const columns = lengths.map((length) => ({ length: length ?? NaN, radii: [] as number[], loads: [] as number[] }));
   for (const r of rows.slice(1)) {
     const radius = num(r[0]);
@@ -67,11 +67,11 @@ export function parseChart(text: string): ChartColumn[] {
     columns.forEach((c, i) => { const load = num(r[i + 1]); if (load !== null && load > 0) { c.radii.push(radius); c.loads.push(load); } });
   }
   const good = columns.filter((c) => Number.isFinite(c.length) && c.radii.length).sort((a, b) => a.length - b.length);
-  if (!good.length) throw new Error('하중 값을 읽지 못했습니다.');
+  if (!good.length) throw new Error('정격총하중 값을 읽지 못했습니다.');
   for (const c of good) {
     const order = c.radii.map((_, i) => i).sort((a, b) => c.radii[a] - c.radii[b]);
     [c.radii, c.loads] = [order.map((i) => c.radii[i]), order.map((i) => c.loads[i])];
-    if (c.radii.some((r, i) => i > 0 && r === c.radii[i - 1])) throw new Error(`붐 ${c.length} m 에 같은 작업 반경이 두 번 있습니다.`);
+    if (c.radii.some((r, i) => i > 0 && r === c.radii[i - 1])) throw new Error(`붐 ${c.length} m에 같은 작업반경이 중복되어 있습니다.`);
   }
   return good;
 }

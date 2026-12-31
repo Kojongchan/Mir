@@ -31,7 +31,7 @@ export interface Found {
 }
 /** 자리가 없을 때 가장 흔한 까닭. */
 export type Why = 'load' | 'height' | 'boom' | 'ground' | 'pair';
-export const WHY_TEXT: Record<Why, string> = { load: '하중 부족', height: '올릴 높이 부족', boom: '붐이 구조물에 걸림', ground: '세울 자리 없음', pair: '두 대가 서로 걸림' };
+export const WHY_TEXT: Record<Why, string> = { load: '정격총하중 부족', height: '양정 부족', boom: '붐–구조물 간섭', ground: '설치 위치 없음', pair: '크레인 상호 간섭' };
 
 const HEADINGS = Array.from({ length: 12 }, (_, i) => i * 30);
 type Led = { side: 1 | -1; order: 'turn' | 'move' | 'both' };
@@ -152,8 +152,9 @@ export function areaFor(pick: readonly number[], place: readonly number[], reach
   return [cx - hx, cy - hy, cx + hx, cy + hy];
 }
 
-/** 칠할 색의 단계: 0 여유 · 1 보통 · 2 빠듯. */
-export const shade = (use: number, limits: Limits): 0 | 1 | 2 => (use <= limits.use * 0.7 ? 0 : use <= limits.use * 0.88 ? 1 : 2);
+/** 설치 가능 위치의 색: 부하율이 한도의 70 % 이하 · 88 % 이하 · 그 위. */
+export const SHADES = [0.7, 0.88] as const;
+export const shade = (use: number, limits: Limits): 0 | 1 | 2 => (use <= limits.use * SHADES[0] ? 0 : use <= limits.use * SHADES[1] ? 1 : 2);
 
 /**
  * 부재를 내려놓고 들 자리(트레일러)를 저절로 찾기: 놓을 자리 둘레에서 가장 낮고 고르고 빈 땅 가운데 가까운 곳.

@@ -26,11 +26,11 @@ export function EquipSheet({ eq, viewer, projectId, model, author, onClose }: { 
   const fit = useCallback(() => { const f = frame.current, root = f?.contentDocument?.documentElement; if (f && root) root.style.setProperty('--z', String(Math.min(1, (f.clientWidth - 30) / 1123))); }, []);
   useEffect(() => { const f = frame.current; if (!f) return; const w = new ResizeObserver(fit); w.observe(f); return () => w.disconnect(); }, [fit, html]);
   return (
-    <dialog ref={dialog} className="equip-sheet" aria-label="크레인 작업계획서" onClose={onClose}>
-      <header><strong>크레인 작업계획서</strong><span className="muted">A4 가로 2쪽</span><div className="spacer" />
+    <dialog ref={dialog} className="equip-sheet" aria-label="중량물 취급 작업계획서" onClose={onClose}>
+      <header><strong>중량물 취급 작업계획서</strong><span className="muted">A4 가로 2쪽</span><div className="spacer" />
         <button type="button" className="btn btn--sm btn--primary" disabled={!html} onClick={() => frame.current?.contentWindow?.print()}>인쇄 · PDF 저장</button>
         <button type="button" className="btn btn--sm" onClick={onClose}>닫기</button></header>
-      {html ? <iframe ref={frame} title="작업계획서 미리보기" srcDoc={html} onLoad={fit} sandbox="allow-same-origin allow-modals" /> : <p className="muted" role="status"><i className="equip-spin" aria-hidden /> 크레인과 부재가 놓인 모습을 위·옆에서 그리는 중…</p>}
+      {html ? <iframe ref={frame} title="작업계획서 미리보기" srcDoc={html} onLoad={fit} sandbox="allow-same-origin allow-modals" /> : <p className="muted" role="status"><i className="equip-spin" aria-hidden /> 장비 배치 평면도·입면도 작성 중…</p>}
     </dialog>
   );
 }

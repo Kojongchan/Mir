@@ -101,7 +101,7 @@ export function useEquip(host: EquipHost) {
 
   useEffect(() => { let alive = true; loadMachines().then((l) => { if (alive) { setMachines(l.machines); setCredit({ text: l.credit, home: l.home }); } }).catch((e) => { if (alive) setError(errMessage(e)); }); return () => { alive = false; }; }, []);
   useEffect(() => { const s = new EquipStage(viewer); setStage(s); return () => { setStage(null); s.dispose(); }; }, [viewer]);
-  const reload = useCallback(() => { listPlans(projectId).then(setPlans).catch((e) => { setPlans([]); setError(`저장한 계획을 읽지 못했습니다: ${errMessage(e)}`); }); }, [projectId]);
+  const reload = useCallback(() => { listPlans(projectId).then(setPlans).catch((e) => { setPlans([]); setError(`저장된 작업계획을 불러오지 못했습니다: ${errMessage(e)}`); }); }, [projectId]);
   useEffect(reload, [reload]);
 
   // ── ① 부재 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -110,8 +110,8 @@ export function useEquip(host: EquipHost) {
   const readMember = useCallback(async (picked: readonly number[], keep?: SavedPlan): Promise<boolean> => {
     const { viewer: v, tree: t } = at.current, mine = ++seq.current;
     if (!picked.length) return false;
-    if (picked.length > MOST) { setError(`부재를 ${picked.length.toLocaleString()}개 골랐습니다. 한 번에 들 것만 고르세요(${MOST}개까지).`); return false; }
-    setNote('부재의 크기와 무게를 읽는 중…'); setError('');
+    if (picked.length > MOST) { setError(`부재 ${picked.length.toLocaleString()}개를 선택했습니다. 1회에 인양할 부재만 선택하세요(최대 ${MOST}개).`); return false; }
+    setNote('부재 규격·중량 확인 중…'); setError('');
     try {
       const ids: number[] = [], rows: PropRow[][] = [];
       for (const id of picked) {
@@ -136,10 +136,10 @@ export function useEquip(host: EquipHost) {
       // 형상을 아직 못 받았으면 객체 상자로 어림한다.
       if (!points && boxes) { const out: number[] = []; for (const id of all) { const b = boxes.subarray(id * 6, id * 6 + 6); if (b.length === 6 && Number.isFinite(b[0])) for (const x of [0, 3]) for (const y of [1, 4]) for (const z of [2, 5]) out.push(b[x], b[y], b[z]); } points = out; }
       const was = keep && { at: keep.job.place.at, turn: keep.job.place.turn, size: keep.job.size }, now = points ? planBox(points) : null, box = now ?? was, lie = now ? lieOf(points!, now) : box && { depth: box.size[2], rise: 0 };
-      if (was && now && Math.hypot(...was.at.map((x, i) => x - now.at[i])) > 0.3) setError('저장한 뒤 모델에서 이 부재의 자리가 바뀌었습니다. 검토를 다시 확인하세요.');
+      if (was && now && Math.hypot(...was.at.map((x, i) => x - now.at[i])) > 0.3) setError('저장 이후 모델에서 이 부재의 위치가 변경되었습니다. 검토 결과를 다시 확인하세요.');
       if (!box || !lie) throw new Error('이 부재의 위치를 읽지 못했습니다.');
       const weights = rows.map((r) => weightOf(r)), known = weights.filter((w): w is Weight => !!w);
-      const weight: Weight | null = known.length ? { t: known.reduce((s, w) => s + w.t, 0), how: ids.length === 1 ? known[0].how : `부재 ${ids.length}개 합계${known.length < ids.length ? ` — ${ids.length - known.length}개는 체적이 없어 빠짐` : ''}` } : null;
+      const weight: Weight | null = known.length ? { t: known.reduce((s, w) => s + w.t, 0), how: ids.length === 1 ? known[0].how : `부재 ${ids.length}개 합계${known.length < ids.length ? ` — ${ids.length - known.length}개는 체적 정보가 없어 제외` : ''}` } : null;
       const size: Vec3 = [Math.max(0.1, box.size[0]), Math.max(0.1, box.size[1]), Math.max(0.1, box.size[2])], place: Spot = { at: box.at, turn: box.turn };
       setMember({ ids, all, name: `${t.name(ids[0])}${ids.length > 1 ? ` 외 ${ids.length - 1}개` : ''}`, size, place, weight, depth: lie.depth, rise: lie.rise });
       setMap(null); setOver([]); setFound(NONE); setPicking(null); setPlaying(false); setTime(1);
@@ -183,7 +183,7 @@ export function useEquip(host: EquipHost) {
         peel: hideAbove ? { area: [cx - hx, cy - hy, cx + hx, cy + hy], find: (look) => { const own = shapes(member.all); return own ? stackOn(own.points, member.all, look, shapes) : []; } } : undefined,
       });
       if (stop.signal.aborted) return;
-      if (d) { setMap(d.map); setOver(d.peeled); } else setError('둘레를 읽지 못했습니다. 「둘레 다시 읽기」를 눌러 보세요.');
+      if (d) { setMap(d.map); setOver(d.peeled); } else setError('주변 지형·구조물을 검토하지 못했습니다. 「주변 지형·구조물 다시 검토」를 눌러 주세요.');
     })().catch((e) => { if (!stop.signal.aborted) setError(errMessage(e)); }).finally(() => { if (!stop.signal.aborted) setReading(false); });
     return () => stop.abort();
     // area 는 값이 같으면 다시 읽지 않는다(areaKey).
@@ -195,7 +195,7 @@ export function useEquip(host: EquipHost) {
   useEffect(() => {
     if (!map || !member || yard) return;
     const y = findYard(map, member.place, member.size);
-    if (y) setYard(y); else setError('부재를 내려놓을 고른 땅을 가까이에서 찾지 못했습니다. 「들어 올릴 자리」를 3D 에서 직접 찍어 주세요.');
+    if (y) setYard(y); else setError('거치 위치 주변에서 인양 위치로 쓸 평탄한 지반을 찾지 못했습니다. 「인양 위치」를 3D에서 직접 지정하세요.');
   }, [map, member, yard]);
 
   // ── ② 크레인 찾기 ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -289,7 +289,7 @@ export function useEquip(host: EquipHost) {
   useEffect(() => {
     if (!stage) return;
     let alive = true;
-    stage.setCrane(count ? shape : null, count).then((done) => { if (alive && done) setReady((n) => n + 1); }).catch((e) => { if (alive) setError(`장비 모양을 받지 못했습니다: ${errMessage(e)}`); });
+    stage.setCrane(count ? shape : null, count).then((done) => { if (alive && done) setReady((n) => n + 1); }).catch((e) => { if (alive) setError(`장비 모델을 불러오지 못했습니다: ${errMessage(e)}`); });
     return () => { alive = false; };
   }, [stage, shape, count]);
   // 둘레를 읽고 나면 더 고운 형상이 들어와 있다 — 그때 다시 떼어 온다.
@@ -352,7 +352,7 @@ export function useEquip(host: EquipHost) {
       else if (picking === 'stand') { moveStand(active, p[0], p[1]); setPicking(null); }
       else {
         const q: Vec3 = [p[0], p[1], p[2] + lineHigh];
-        if (!lineStart.current) { lineStart.current = q; setNote('전선의 다른 쪽 끝 아래를 누르세요.'); }
+        if (!lineStart.current) { lineStart.current = q; setNote('가공전선 반대쪽 끝의 하부 지반을 클릭하세요.'); }
         else { const a = lineStart.current; lineStart.current = null; setNote(''); setDirty(true); setLines((l) => [...l, { a, b: q, kv: lineKv }]); setPicking(null); }
       }
       return true;
@@ -401,7 +401,7 @@ export function useEquip(host: EquipHost) {
     const r = review.routes[i];
     if (!r) return [];
     const reach = clearRadius(plan, r), a = Math.atan2(s.at[1] - plan.place.at[1], s.at[0] - plan.place.at[0]), z = s.at[2] + 0.6;
-    return [{ n: i + 1, cat: 'lift', shape: 'ring' as const, c: [s.at[0], s.at[1], z] as Vec3, r: reach, at: [s.at[0] + reach * Math.cos(a), s.at[1] + reach * Math.sin(a), z + 0.8] as Vec3, label: '인양', note: `출입 통제 ${Math.ceil(reach)} m`, refs: [] }];
+    return [{ n: i + 1, cat: 'lift', shape: 'ring' as const, c: [s.at[0], s.at[1], z] as Vec3, r: reach, at: [s.at[0] + reach * Math.cos(a), s.at[1] + reach * Math.sin(a), z + 0.8] as Vec3, label: '양중', note: `출입통제구역 반경 ${Math.ceil(reach)} m`, refs: [] }];
   }) : []), [plan, review]);
   /** 지금 화면의 사진(데이터 주소, 저장할 수 있는 크기 안). */
   const picture = useCallback(async (): Promise<string | null> => {
@@ -436,10 +436,10 @@ export function useEquip(host: EquipHost) {
     finally { setSaving(false); }
   }, [member, plan, crane, pair, review, keepOut, saving, title, day, planId, projectId, how, limits, hideAbove, chart, memo, picture, reload]);
   const open = useCallback(async (id: string) => {
-    setNote('계획을 여는 중…'); setError('');
+    setNote('작업계획을 여는 중…'); setError('');
     try {
       const row = await getPlan(id), p = row.plan, ids = [...(await at.current.findExternal(p.member.guids)).values()];
-      if (!ids.length) throw new Error('이 계획의 부재가 지금 모델에 없습니다.');
+      if (!ids.length) throw new Error('이 작업계획의 부재가 현재 모델에 없습니다.');
       at.current.setSelection([]);
       if (row.view) at.current.viewer.setView(row.view, true);
       if (!(await readMember(ids, p))) return;
@@ -452,7 +452,7 @@ export function useEquip(host: EquipHost) {
       setPlanId(row.id); setTitle(row.title); setDay(row.work_date); setMemo(p.note ?? ''); setDirty(false);
     } catch (e) { setError(errMessage(e)); } finally { setNote(''); }
   }, [readMember]);
-  const remove = useCallback(async (id: string) => { try { await removePlan(id); setPlans((l) => l?.filter((x) => x.id !== id) ?? l); setPlanId((v) => (v === id ? null : v)); } catch (e) { setError(`지우지 못했습니다: ${errMessage(e)}`); } }, []);
+  const remove = useCallback(async (id: string) => { try { await removePlan(id); setPlans((l) => l?.filter((x) => x.id !== id) ?? l); setPlanId((v) => (v === id ? null : v)); } catch (e) { setError(`삭제하지 못했습니다: ${errMessage(e)}`); } }, []);
   /** 처음(부재 고르기)으로. */
   const reset = useCallback(() => {
     seq.current++; kept.current = { crane: false, place: false };

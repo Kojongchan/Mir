@@ -50,9 +50,9 @@ const linear = (c) => Math.round(255 * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) 
 /** 하중표 조건을 우리말로(화면·계획서). 모르는 말이 남으면 멈춘다 — 새 장비를 더할 때 여기도 더한다. */
 function inKorean(en) {
   const out = en.replace(/(\d),(\d)/g, '$1.$2').split(/,\s*/).map((t) => t
-    .replace(/^([\d.]+) t rear and ([\d.]+) t carbody counterweight$/, '무게추 뒤 $1 t + 차체 $2 t')
-    .replace(/^([\d.]+) t counterweight$/, '무게추 $1 t').replace(/^on full outriggers$/, '받침 모두 폄').replace(/^360°$/, '360° 선회')
-    .replace(/^to (DIN\/ISO|EN 13000)$/, '$1 기준').replace(/^(\d+) %$/, '전도 하중의 $1 %'));
+    .replace(/^([\d.]+) t rear and ([\d.]+) t carbody counterweight$/, '카운터웨이트 후방 $1 t + 차체 $2 t')
+    .replace(/^([\d.]+) t counterweight$/, '카운터웨이트 $1 t').replace(/^on full outriggers$/, '아웃트리거 최대폭').replace(/^360°$/, '전방위(360°) 작업')
+    .replace(/^to (DIN\/ISO|EN 13000)$/, '$1 기준').replace(/^(\d+) %$/, '전도하중의 $1 %'));
   if (!out[0] || out.some((t) => /[a-z]{3}/.test(t))) throw new Error(`하중표 조건을 옮기지 못했습니다: ${en}`);
   return out.join(' · ');
 }

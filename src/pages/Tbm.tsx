@@ -394,8 +394,8 @@ export function Tbm() {
     if (!cur) return;
     const e = equipForTbm(row, [newLineId(), newLineId()]), add = [e.work, e.keepOut, ...(cur.cats.includes('lift') ? [] : phraseLines('lift').filter((l) => !cur.lines.some((x) => x.phraseKey === l.phraseKey)))];
     patch({ lines: [...cur.lines, ...add], cats: cur.cats.includes('lift') ? cur.cats : [...cur.cats, 'lift'] });
-    if (!e.view || !row.image || (cur.area_view && !window.confirm('지금 작업 위치 화면을 크레인이 놓인 이 화면으로 바꿀까요?'))) return;
-    try { await saveTbmArea(cur.id, e.view, row.image); setCur((c) => (c && c.id === cur.id ? { ...c, area_view: e.view } : c)); setMsg('장비 운용 계획의 작업·출입 통제·3D 화면을 넣었습니다. 저장하면 진행 모드와 근로자 화면에 나옵니다.'); }
+    if (!e.view || !row.image || (cur.area_view && !window.confirm('현재 작업 위치 화면을 장비 배치 화면으로 교체할까요?'))) return;
+    try { await saveTbmArea(cur.id, e.view, row.image); setCur((c) => (c && c.id === cur.id ? { ...c, area_view: e.view } : c)); setMsg('장비 운용 작업계획의 작업 내용·출입통제구역·3D 화면을 불러왔습니다. 저장하면 진행 모드와 근로자 화면에 표시됩니다.'); }
     catch (err) { setMsg(`작업 위치 화면 저장 실패: ${errMessage(err)}`); }
   };
 

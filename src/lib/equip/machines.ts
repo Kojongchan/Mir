@@ -98,7 +98,7 @@ let list: Promise<MachineList> | null = null;
 /** 장비 목록 — 한 번만 받는다(실패하면 다음에 다시). */
 export function loadMachines(): Promise<MachineList> {
   list ??= fetch(`${MACHINE_ROOT}machines.json`).then(async (r) => {
-    if (!r.ok) throw new Error(`장비 목록을 받지 못했습니다(${r.status}).`);
+    if (!r.ok) throw new Error(`장비 목록을 불러오지 못했습니다(${r.status}).`);
     return (await r.json()) as MachineList;
   }).catch((e) => { list = null; throw e; });
   return list;
