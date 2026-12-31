@@ -11422,7 +11422,7 @@ textarea.input {
 .equip-ring { padding: 1px 6px; translate: -50% -50%; border-radius: 5px; background: rgba(6, 60, 30, 0.86); color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 아래 가운데 재생 */
-.equip-player { position: absolute; left: 76px; right: 366px; bottom: 12px; z-index: 25; display: flex; align-items: center; gap: 12px; max-width: 860px; margin: 0 auto; padding: 8px 12px 8px 8px; background: var(--color-bg-elevated); border: 1px solid var(--color-border-default); border-radius: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); font-size: 12.5px; }
+.equip-player { position: absolute; left: 76px; right: 366px; bottom: 12px; z-index: 25; container: player / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: 860px; margin: 0 auto; padding: 8px 12px 8px 8px; background: var(--color-bg-elevated); border: 1px solid var(--color-border-default); border-radius: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); font-size: 12.5px; }
 .equip-player__go { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--color-brand-solid); color: #fff; cursor: pointer; }
 .equip-player__go:hover { background: var(--color-brand-primary-active); }
 .equip-player__track { flex: 1 1 180px; min-width: 120px; }
@@ -11442,6 +11442,10 @@ textarea.input {
 .equip-player__now dd { margin: 0; font-weight: 600; }
 .equip-player__now .is-warn { color: #b45309; } .equip-player__now .is-no { color: #dc2626; }
 [data-theme='dark'] .equip-player__now .is-warn { color: #fbbf24; } [data-theme='dark'] .equip-player__now .is-no { color: #f87171; }
+/* 좁으면(작은 창·태블릿) 크레인 값은 아래 줄로 */
+@container player (max-width: 720px) { .equip-player__now { order: 1; flex: 1 0 100%; padding-left: 52px; } }
+@container player (max-width: 810px) { .equip-player__now.is-long { order: 1; flex: 1 0 100%; padding-left: 52px; } }
+@container player (max-width: 480px) { .equip-player__track { flex-basis: 120px; } .equip-player__now, .equip-player__now.is-long { padding-left: 4px; } }
 .equip-ask { position: absolute; left: calc(50% - 146px); top: 14px; z-index: 28; margin: 0; padding: 8px 14px; translate: -50% 0; border-radius: 10px; background: #111827; color: #fff; font-size: 13px; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35); pointer-events: none; }
 .equip-ask .muted { margin-left: 8px; color: #d1d5db; }
 /* 왼쪽 창(모델 트리 등)이 열려 있으면 그만큼 비켜서 */
@@ -11459,6 +11463,6 @@ textarea.input {
 .equip-sheet > p { display: flex; align-items: center; gap: 8px; padding: 20px; }
 @media (max-width: 900px) {
   .equip-panel { top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: 52%; border-radius: 14px 14px 0 0; }
-  .equip-player { left: 8px; right: 8px; bottom: calc(52% + 8px); flex-wrap: wrap; }
+  .equip-player { left: 8px; right: 8px; bottom: calc(52% + 8px); }
   .equip-ask { left: 50%; }
 }

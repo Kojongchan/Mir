@@ -60,8 +60,8 @@ const MOST = 40;
 const DECK = 1.55, BLOCK = 0.2;
 /** 높이 지도: 볼 곳에서 이만큼, 한 칸 m. 볼 곳이 지도 끝에서 KEEP 안으로 들어오면 다시 읽는다. */
 const REACH = 72, CELL = 0.3, KEEP = 48;
-/** 오른쪽 창 폭의 반만큼 장면을 왼쪽으로. */
-const SHIFT = 185;
+/** 오른쪽 창 폭의 반만큼 장면을 왼쪽으로. 창 너비가 NARROW px 이하면 창이 아래에 있다(index.css). */
+const SHIFT = 185, NARROW = 900;
 /** 장비 기준에서 처음 세울 크레인. */
 const FIRST = 'mobile-200';
 const NONE: Found[] = [], SETTLED: Clock = { k: 0, t: 1 };
@@ -465,10 +465,17 @@ export function useEquip(host: EquipHost) {
       add(s.at[0] - 5, s.at[1] - 5, s.at[2]); add(s.at[0] + 5, s.at[1] + 5, s.at[2] + top.height);
       if (member && stands.length === 1) { const d = flat(s.at, member.place.at) || 1; axis = [(member.place.at[0] - s.at[0]) / d, (member.place.at[1] - s.at[1]) / d]; }
     }
-    viewer.frameSide(box, axis, 24, null, true, SHIFT);
+    viewer.frameSide(box, axis, 24, null, true, window.innerWidth > NARROW ? SHIFT : 0);
   }, [viewer, members, member, pick, stands, crane, play]);
   // 부재 기준: 처음 자리를 찾았을 때 한 번(그 뒤에는 보던 화면을 두고, 단추로). 장비 기준은 사람이 보던 곳에 세우므로 그대로 둔다.
   useEffect(() => { if (way === 'member' && !framed.current && plan && play) { framed.current = true; frame(); } }, [way, plan, play, frame]);
+  // 저장한 시점으로 열었는데 이 화면에서는 크레인·부재가 오른쪽 창 뒤나 화면 밖이면(저장한 PC 와 화면 크기가 다름) 전체가 보이게.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current || !play || !stands.length) return;
+    opened.current = false;
+    if (!viewer.inView([...stands, ...members.map((m) => m.place)].map((s) => s.at), window.innerWidth > NARROW ? 2 * SHIFT : 0)) frame();
+  }, [viewer, play, stands, members, frame]);
 
   // ── 3D 에서 찍기 ──────────────────────────────────────────────────────────────────────────────────────────────
   const lineStart = useRef<Vec3 | null>(null), [lineKv, setLineKv] = useState(22.9), [lineHigh, setLineHigh] = useState(10);
@@ -657,7 +664,7 @@ export function useEquip(host: EquipHost) {
       if (!got || !live()) return;
       const base = p.stands[0]?.at[2] ?? p.job.pick.at[2], truck = p.job.pick.at[2] - base > 0.8, two = !!p.job.arm, crew: Way = p.way ?? 'member';
       blank(); setWayNow(crew);
-      kept.current = { crane: true, place: true, yard: true, gear: true, sling: true }; framed.current = true;
+      kept.current = { crane: true, place: true, yard: true, gear: true, sling: true }; framed.current = opened.current = true;
       setMembers(got); setWeights(Object.fromEntries(got.map((m, k) => [m.key, { t: kept_[k].load, how: kept_[k].how }])));
       setGear(p.job.gear); setLimits({ ...LIMITS, ...p.limits }); setLines(p.job.lines ?? []); setHideAbove(p.hideAbove); setOnTruck(truck);
       setSlings(two ? { one: slingFor(p.job.size[0], false), two: p.job.sling } : { one: p.job.sling, two: slingFor(p.job.size[0], true) });

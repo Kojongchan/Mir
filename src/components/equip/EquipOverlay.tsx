@@ -109,7 +109,7 @@ export function EquipPlayer({ eq }: { eq: Equip }) {
       </div>
       {many && <p className="equip-player__who"><b>{cur + 1}번 부재</b><span className={moment ? undefined : 'is-no'}>{phase}</span></p>}
       {moment && plan && (
-        <dl className="equip-player__now tabular">
+        <dl className={`equip-player__now tabular${many && moment.cranes.length === 1 ? ' is-long' : ''}`}>
           {moment.cranes.map((c, i) => {
             const s = plan.stands[i], can = ratedAt(crane.chart.columns[s.length], c.radius), use = can ? need / can : null;
             return (

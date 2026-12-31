@@ -229,7 +229,8 @@ export function follow(crane: Crane, stand: Stand, job: Job, order: Order, frame
   const near = (p1: readonly number[], q1: readonly number[]) => { for (const l of job.lines ?? []) { const gap = segmentGap(p1, q1, l.a, l.b), want = lineGap(l.kv); if (!line || gap - want < line.gap - line.need) line = { gap, need: want }; } };
   frames.forEach((f, i) => {
     const can = ratedAt(col, f.radius), use = can === null ? null : need / can;
-    if (load.use !== null && (use === null || use > load.use)) load = { use, radius: f.radius, can };
+    // 하중표는 단계 값이라 같은 부하율이 이어진다 — 그 가운데 가장 먼 반경을 적는다.
+    if (load.use !== null && (use === null || use > load.use || (use === load.use && f.radius > load.radius))) load = { use, radius: f.radius, can };
     const angle = angles[i], c = Math.cos(rad(angle)), t = Math.tan(rad(Math.min(angle, 89.5))), ux = Math.cos(rad(f.azimuth)), uy = Math.sin(rad(f.azimuth)), end = headAt(crane, stand.length, angle);
     room = Math.min(room, z0 + end.height - hookMin - hook);
     // 붐: 축에서 끝까지(도르래 1 m 더), 그 아래 가장 높은 곳까지의 직각 거리.

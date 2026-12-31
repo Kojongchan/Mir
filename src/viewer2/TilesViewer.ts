@@ -1791,6 +1791,12 @@ export class TilesViewer {
     return { x: (p.x + 1) / 2 * el.clientWidth, y: (1 - p.y) / 2 * el.clientHeight, distance };
   }
 
+  /** Are all these points (tileset frame) on the canvas, left of a side panel `rightPx` wide? */
+  inView(points: readonly (readonly [number, number, number])[], rightPx = 0): boolean {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    return points.every(([x, y, z]) => { const s = this.toScreen(x, y, z); return !!s && s.x >= 0 && s.x <= w - rightPx && s.y >= 0 && s.y <= h; });
+  }
+
   /** The camera (scene frame) for a viewpoint: where it is and where it looks. */
   getView(): { position: [number, number, number]; target: [number, number, number] } {
     const p = this.camera.position, t = this.controls.getTarget(new Vector3(), false);

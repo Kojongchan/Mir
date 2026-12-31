@@ -125,6 +125,11 @@ test('양중 검토: 빈 땅에서는 모두 통과하고 하중 사용률이 �
   near(route.frames[0].cx, 12, 1e-6); near(route.frames.at(-1).cy, 14, 1e-6);
 });
 
+test('양중 검토: 같은 부하율이 이어지면 가장 먼 작업반경을 적는다', () => {
+  const m = crane('mobile-100'), map = site(120), plan = { ...one('mobile-100'), pick: { at: [10.2, 0, 1.5], turn: 0 }, place: { at: [0, 11.8, 4], turn: 0 } }, r = L.checkLift(m, plan, L.groundOf(map, 1.5), limits, () => ''), [route] = r.routes, far = Math.max(...route.frames.map((f) => f.radius)), col = m.chart.columns[3];
+  assert.equal(route.load.can, C.ratedAt(col, far)); near(route.load.radius, far); assert.match(byKey(r).load.note, new RegExp(`작업반경 ${far.toFixed(1)} m`));
+});
+
 test('양중 검토: 무거우면 안 됨, 붐 길에 높은 것이 있으면 다른 쪽으로 돌거나 걸린다고 한다', () => {
   const m = crane('mobile-100'), open = L.groundOf(site(120), task.size[1]), check = (ground, more = {}) => L.checkLift(m, { ...one(m.id), ...more }, ground, limits, (id) => `부재 ${id}`);
   assert.equal(byKey(check(open, { load: 80 })).load.grade, 'no');
@@ -335,6 +340,22 @@ test('장비 기준: 위에 놓일 부재를 먼저 거치하면 순서를 바�
   const [first, second] = run([high, low]); assert.equal(first.grade, 'ok'); assert.equal(second.grade, 'no'); assert.match(second.note, /부재 100 — 먼저 거치한 부재입니다/);
   // 중량을 모르는 부재는 검토하지 않되, 거치된 것으로는 본다.
   const gap = siteFor(map, [high, low]).review(m, [null, plan(low)], limits, () => ''); assert.equal(gap[0], null); assert.equal(byKey(gap[1]).cover.grade, 'no');
+});
+
+test('장비 기준: 크레인은 먼저 거치한 부재보다 먼저 서 있었다 — 받침은 얹기 전 지반, 지반 가까운 거치 위치는 차체와의 간섭, 머리 위 부재는 카운터웨이트와 무관', () => {
+  const m = crane('mobile-100'), map = site(120), side = Math.max(...L.groundRects(m, 0, 0, 0).map((r) => r.W / 2)), stands = [{ at: [0, 0, 0], turn: 0, length: 3 }], next = { ...task, pick: { at: [16, 4, 1.5], turn: 90 }, place: { at: [0, 16, 8], turn: 0 } };
+  const run = (first, H = 0.8) => { const jobs = [{ load: 5, gear: 1, size: [6, 2, H], sling: 3, pick: { at: [16, -8, 1.5], turn: 90 }, place: first }, next], at = siteFor(map, jobs), r = at.review(m, jobs.map((j) => ({ ...j, machine: m.id, stands })), limits, (id) => `부재 ${id}`).map(byKey); return { r, over: F.mapWith(map, [F.placedOf(100, lid(jobs[0]), map)]) }; };
+  // 뒤쪽 아웃트리거 위로 지나가게 먼저 거치한 부재(12 m 높이): 다음 부재를 검토할 때 그 윗면을 지반으로 읽지 않는다.
+  const above = run({ at: [0, 1 - side, 12], turn: 0 });
+  assert.ok(L.footing(m, 0, 0, 0, above.over).spread > 5 || L.blocked(m, 0, 0, 0, 0, above.over), '얹은 지도로 보면 받침·차체가 부재 위에 있다');
+  for (const key of ['level', 'body', 'tail']) assert.equal(above.r[1][key].grade, 'ok', key);
+  // 바로 옆 바닥에 놓는 부재: 놓을 때 차체·아웃트리거와 간섭 검토.
+  const beside = run({ at: [0, -(side + 1.1), 0], turn: 0 });
+  assert.equal(beside.r[0].near.grade, 'warn'); assert.match(beside.r[0].near.note, /^거치 위치, 차체·아웃트리거 기준/); assert.equal(beside.r[1].level.grade, 'ok');
+  assert.equal(run({ at: [0, -side, 0], turn: 0 }).r[0].near.grade, 'no', '받침 자리에는 놓을 수 없다');
+  const tall = run({ at: [0, -(side + 1.1), 0], turn: 0 }, 1.4).r[0].near; assert.equal(tall.grade, 'no', '1 m 보다 높으면 카운터웨이트가 도는 자리도 본다'); assert.match(tall.note, /카운터웨이트 기준/);
+  // 카운터웨이트 높이까지 솟은 부재는 다음 선회에 걸린다.
+  assert.equal(run({ at: [0, -((m.tail ?? 0) + 0.3), 1.5], turn: 0 }).r[1].tail.grade, 'no');
 });
 
 test('장비 기준: 2대면 1호기가 가까운 쪽 끝을 든다', () => {
