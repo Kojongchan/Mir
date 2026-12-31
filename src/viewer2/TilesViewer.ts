@@ -479,7 +479,7 @@ export class TilesViewer {
     try {
       while (performance.now() - start < maxMs && !signal?.aborted && this.tiles === tiles) {
         await new Promise(resolve => setTimeout(resolve, 100));
-        this.needsUpdate = this.dirty = true;
+        this.needsUpdate = true; // 훑기만 — 화면은 타일이 올라올 때 다시 그린다
         if (inner.frameCount === seen) continue; // 느린 PC: 더한 카메라로 아직 훑지 않았다
         seen = inner.frameCount;
         const info = inner.cameraInfo[inner.cameras.indexOf(cam)], st = inner.stats;

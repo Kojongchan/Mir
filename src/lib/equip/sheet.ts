@@ -176,7 +176,7 @@ function chartRows(crane: Crane, length: number, radius: number): { radius: numb
 export function safetyNotes(d: Pick<SheetData, 'plan' | 'crane' | 'routes' | 'checks' | 'limits' | 'lifts'>): string[] {
   const { plan, checks } = d, every = everyLift(d), routes = every.flatMap((l) => l.routes), r = routes.find(Boolean), out: string[] = [], got = (k: Check['key']) => checks.find((c) => c.key === k);
   const high = Math.max(...every.map((l) => l.plan.place.at[2])) - Math.min(...plan.stands.map((s) => s.at[2])), uses = d.lifts?.flatMap((l) => (l.checks ? [l.use] : [])), use = !uses ? got('load')?.value ?? '—' : uses.includes(null) ? '정격 범위 밖' : `${Math.round(Math.max(...(uses as number[])) * 100)} %`;
-  if (high >= 2) out.push(`추락 — 거치 높이 ${f1(high)} m. 거치부 작업자는 안전대를 부착설비에 체결하고, 작업발판과 안전난간을 설치한다.`);
+  if (high >= 2) out.push(`추락 — 거치 높이 ${f1(high)} m${pairOf(d.plan) ? '(낮은 쪽 크레인 설치 지반 기준)' : ''}. 거치부 작업자는 안전대를 부착설비에 체결하고, 작업발판과 안전난간을 설치한다.`);
   out.push('낙하 — 줄걸이 용구(와이어로프·샤클·훅 해지장치)를 작업 전 점검하고, 지면에서 20~30 cm 인양 후 정지하여 균형을 확인한다. 유도로프로 부재 회전을 방지하고 인양물 하부 출입을 금지한다.');
   if (r) out.push(`전도 — 아웃트리거를 최대폭으로 신장하고 깔판·깔목으로 지지한다(지반 고저차 ${got('level')?.value ?? '—'}, 지반지지력 별도 검토). 작업반경 ${f1(Math.max(...routes.map((x) => x?.load.radius ?? 0)))} m, 부하율 ${use} 이내로 작업하고 과부하방지장치를 확인한다.`);
   if (r) out.push(`협착 — 출입통제구역(반경 ${f1(Math.max(...plan.stands.map((_, i) => clearOf(d, i) ?? 0)))} m, 적색 점선) 내 관계자 외 출입을 금지하고 신호수를 배치한다.${d.crane.tail ? ` 카운터웨이트 선회반경(${f1(d.crane.tail)} m) 내 접근을 금지한다.` : ''}`);
@@ -230,7 +230,7 @@ function liftTable(d: SheetData, from: number): string {
   }).join('');
   const stands = d.plan.stands.map((s, i) => ({ svg: d.lifts!.length <= CURVE ? curveSvg(d, i, two ? 133 : 160, 72) : '', name: `정격총하중 곡선 — ${two ? `${i + 1}호기, ` : ''}붐 길이 ${f1(crane.boom.lengths[s.length])} m` })).filter((c) => c.svg);
   return `<table class="lifts"><thead><tr>${['인양<br>순서', '인양 부재', '규격 L × B × H<br>(m)', '부재 중량<br>(t)', '총 인양하중<br>(t)', '작업반경<br>인양 (m)', '작업반경<br>거치 (m)', '거치 높이<br>(m)', '정격총하중<br>(t)', '부하율', '판정', '비고'].map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>
-<p class="tip">크레인은 이동하지 않으며, 설치 위치·붐 길이·달기구는 모든 부재에 동일하게 적용했습니다. 앞 순서의 부재는 거치된 상태로 보고 간섭·양정을 검토했습니다.${two ? ' 2대 동시 인양의 총 인양하중은 크레인 1대 분담분(55 %)이며, 작업반경은 1호기 / 2호기, 정격총하중·부하율은 불리한 크레인의 값입니다.' : ''} 음영은 가장 불리한 부재(1·2쪽의 기준)입니다.</p>${stands.length ? `<div class="curves">${stands.map((c) => `<figure><h2>${c.name}</h2>${c.svg}</figure>`).join('')}</div><p class="tip">점은 부재마다 부하율이 가장 큰 순간의 작업반경과 총 인양하중이며, 번호는 인양 순서입니다.</p>` : ''}`;
+<p class="tip">크레인은 이동하지 않으며, 설치 위치·붐 길이·달기구는 모든 부재에 동일하게 적용했습니다. 앞 순서의 부재는 거치된 상태로 보고 간섭·양정을 검토했습니다.${two ? ' 2대 동시 인양의 총 인양하중은 크레인 1대 분담분(55 %)이며, 작업반경은 1호기 / 2호기, 정격총하중·부하율은 불리한 크레인의 값, 거치 높이는 낮은 쪽 크레인 설치 지반 기준입니다.' : ''} 음영은 가장 불리한 부재(1·2쪽의 기준)입니다.</p>${stands.length ? `<div class="curves">${stands.map((c) => `<figure><h2>${c.name}</h2>${c.svg}</figure>`).join('')}</div><p class="tip">점은 부재마다 부하율이 가장 큰 순간의 작업반경과 총 인양하중이며, 번호는 인양 순서입니다.</p>` : ''}`;
 }
 
 export function sheetHtml(d: SheetData): string {
