@@ -1,5 +1,5 @@
 import {
-  AmbientLight, Box3, Clock, Color, DirectionalLight, DoubleSide, Euler, FrontSide, Group, Matrix3, Matrix4, Mesh, PerspectiveCamera, Plane,
+  AmbientLight, Box3, Clock, Color, DirectionalLight, DoubleSide, Euler, FrontSide, Group, Matrix3, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera, Plane,
   Quaternion, Ray, Raycaster, Scene, Sphere, Spherical, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
   type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute, type Material, type MeshStandardMaterial, type Object3D,
 } from 'three';
@@ -25,6 +25,7 @@ import {
 import { WorkerFigure } from './avatar';
 import { MarkLayer } from './marks';
 import type { BimMark } from '../lib/bimView';
+import type { HeightMap } from '../lib/equip/heights';
 import { CollisionIndex } from './collision';
 import type { MeshBVH } from 'three-mesh-bvh';
 
@@ -79,6 +80,8 @@ const INDEX_AHEAD = 40, STAND_IN = 15;
 const NAV_SCALE = [1, 1, 0.85, 0.7, 0.55];
 const NAV_SLOW = 0.034, NAV_FAST = 0.019; // 움직이는 동안 평균 프레임 간격(s): 이보다 느리면 한 단계 가볍게, 빠르면 한 단계 되돌림
 const NAV_KEY = 'mir.viewer2.navStep';
+/** three.js layer of what is laid over the model (addExtra): drawn, never picked. */
+const EXTRA_LAYER = 1;
 
 export type ViewerStats = {
   fps: number; frames: number; drawCalls: number; triangles: number; geometries: number;
@@ -520,9 +523,18 @@ export class TilesViewer {
     this.dirty = true;
   }
 
+  // ── 모델 위에 얹는 것(장비 운용 D57) ─────────────────────────────────────────────────────────────────────────────
+  // 모델 좌표(Z 위)로 world 아래에 두고 layer 1 에 그린다: 화면을 그릴 때만 보이고, 클릭·깊이 읽기·반투명 단계(layer 0)에는
+  // 끼지 않아 클릭은 그 뒤의 모델·지면에 닿는다. 모델과 깊이가 맞아 앞뒤로 가려진다.
+  addExtra(o: Object3D): void { this.world.add(o); this.redrawExtra(o); }
+  removeExtra(o: Object3D): void { this.world.remove(o); this.dirty = true; }
+  /** 얹은 것이 바뀌었을 때(새로 붙인 자식도 layer 1 로). */
+  redrawExtra(o?: Object3D): void { o?.traverse(c => c.layers.set(EXTRA_LAYER)); this.dirty = true; }
+
   /** The ghost pass: ghosted objects only, blended over what the scene pass drew into the bound target. */
   private drawGhosts(): void {
     if (!this.state?.ghost.on || !this.ghostMaterial) return;
+    this.camera.layers.disable(EXTRA_LAYER);
     const r = this.renderer, autoClear = r.autoClear, background = this.scene.background;
     const figure = this.walkState?.figure?.group, shown = figure?.visible;
     if (figure) figure.visible = false;
@@ -571,12 +583,15 @@ export class TilesViewer {
 
   /** Draw the scene to the canvas now (with outlines when on); returns the scene's draw calls and triangles. */
   draw(): { calls: number; triangles: number } {
-    // 빠른 이동 1단계 이상: 움직이는 동안 외곽선 후처리(장면을 한 번 더 그리는 단계)를 건너뛴다.
-    if (this.outline && !(this.navLight && this.navStep >= 1)) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
-    this.renderer.render(this.scene, this.camera);
-    const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
-    this.drawGhosts();
-    return counted;
+    this.camera.layers.enable(EXTRA_LAYER);
+    try {
+      // 빠른 이동 1단계 이상: 움직이는 동안 외곽선 후처리(장면을 한 번 더 그리는 단계)를 건너뛴다.
+      if (this.outline && !(this.navLight && this.navStep >= 1)) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
+      this.renderer.render(this.scene, this.camera);
+      const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+      this.drawGhosts();
+      return counted;
+    } finally { this.camera.layers.disable(EXTRA_LAYER); }
   }
 
   /** The bottom inset in CSS pixels (setBottomInset). */
@@ -1261,6 +1276,13 @@ export class TilesViewer {
     return { x: (p.x + 1) / 2 * this.canvas.clientWidth, y: (1 - p.y) / 2 * this.canvas.clientHeight };
   }
 
+  /** The pointer's ray through canvas point (x, y) (CSS px) in the model's coordinates: where it starts and its unit direction. */
+  rayAt(x: number, y: number): { from: [number, number, number]; dir: [number, number, number] } {
+    const eye = this.camera.position, p = this.pointAt(x, y, 10, { world: this.camera.matrixWorld, projectionInverse: this.camera.projectionMatrixInverse });
+    const from = this.sceneToModel(eye.x, eye.y, eye.z), to = this.sceneToModel(p.x, p.y, p.z), d = to.map((v, i) => v - from[i]), len = Math.hypot(...d) || 1;
+    return { from, dir: [d[0] / len, d[1] / len, d[2] / len] };
+  }
+
   /** A scene point in the tileset frame (Z-up, the model's coordinates). */
   sceneToModel(x: number, y: number, z: number): [number, number, number] {
     const p = new Vector3(x, y, z).applyMatrix4(this.world.matrixWorld.clone().invert());
@@ -1347,6 +1369,112 @@ export class TilesViewer {
     const down = this.modelToScene(x, y, zFrom - 1).sub(o).normalize();
     const hit = this.castRay(o, down, 0, reach);
     return hit ? this.sceneToModel(hit.point.x, hit.point.y, hit.point.z)[2] : null;
+  }
+
+  /**
+   * 위에서 곧게 내려다본 구역 [x0, y0, x1, y1](모델 좌표): 칸(`cell` m)마다 가장 위 표면의 높이와 객체 번호(0 = 지형) — 장비 운용(D57)의
+   * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
+   * `photo` 면 같은 구역의 그림(JPEG, 한 칸 `photo` m)도.
+   */
+  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], photo, maxWait = 12000, signal }: {
+    detail?: number; without?: Iterable<number>; photo?: number; maxWait?: number; signal?: AbortSignal;
+  } = {}): Promise<{ map: HeightMap; photo: Blob | null } | null> {
+    const tiles = this.tiles;
+    if (!tiles || !this.pickMaterial || !this.state) return null;
+    const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell)), W = w * cell, H = h * cell;
+    const box = this.structureBox(), top = (box ? box[5] : 500) + 60, reach = (box ? top - box[2] : 1000) + 260;
+    const cam = new OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.1, reach), at = this.modelToScene(x0 + W / 2, y0 + H / 2, top);
+    cam.position.copy(at);
+    cam.up.copy(this.modelToScene(x0 + W / 2, y0 + H / 2 + 1, top).sub(at));
+    cam.lookAt(this.modelToScene(x0 + W / 2, y0 + H / 2, top - 1));
+    cam.updateMatrixWorld();
+    // 이 카메라로도 타일을 받게 한다: 오차(화소) × 화소 크기 = detail m.
+    const perPx = Math.max(detail / Math.max(tiles.errorTarget, 0.5), 0.005);
+    tiles.setCamera(cam);
+    tiles.setResolution(cam, W / perPx, H / perPx);
+    this.needsUpdate = this.dirty = true;
+    try {
+      await this.settle(maxWait);
+      if (signal?.aborted || this.tiles !== tiles || !this.pickMaterial) return null;
+      const r = this.renderer, target = new WebGLRenderTarget(w, h, { depthBuffer: true, stencilBuffer: true }), background = this.scene.background;
+      const read = (mode: number) => {
+        this.pickMaterial!.uniforms.mode.value = mode;
+        this.pickMaterial!.uniforms.far.value = reach;
+        r.setRenderTarget(target);
+        r.setClearColor(0x000000, 0);
+        r.clear();
+        r.render(this.scene, cam);
+        const out = new Uint8Array(w * h * 4);
+        r.readRenderTargetPixels(target, 0, 0, w, h, out);
+        return out;
+      };
+      let ids!: Uint8Array, depth!: Uint8Array;
+      try {
+        this.scene.background = null;
+        this.scene.overrideMaterial = this.pickMaterial;
+        this.state!.without(without, () => { ids = read(0); depth = read(1); });
+      } finally { this.scene.overrideMaterial = null; this.scene.background = background; r.setRenderTarget(null); target.dispose(); }
+      const map: HeightMap = { x0, y0, cell, w, h, z: new Float32Array(w * h), id: new Uint32Array(w * h) };
+      for (let k = 0; k < w * h; k++) {
+        const o = k * 4, none = !depth[o] && !depth[o + 1] && !depth[o + 2] && !depth[o + 3];
+        map.z[k] = none ? NaN : top - unpackDepth(depth, o) * reach;
+        map.id[k] = none ? 0 : (ids[o] << 16) | (ids[o + 1] << 8) | ids[o + 2];
+      }
+      return { map, photo: photo ? await this.photoDown(cam, Math.min(2400, Math.round(W / photo)), Math.min(2400, Math.round(H / photo))) : null };
+    } finally {
+      tiles.deleteCamera(cam);
+      this.needsUpdate = this.dirty = true;
+    }
+  }
+
+  /** lookDown 의 그림: 같은 카메라로 모델만(장비·칠은 빼고). */
+  private async photoDown(cam: OrthographicCamera, w: number, h: number): Promise<Blob | null> {
+    const r = this.renderer, target = new WebGLRenderTarget(w, h, { depthBuffer: true, stencilBuffer: true, samples: 4 }), background = this.scene.background;
+    target.texture.colorSpace = SRGBColorSpace;
+    const pixels = new Uint8Array(w * h * 4);
+    try {
+      this.scene.background = new Color(0xffffff);
+      r.setRenderTarget(target);
+      r.render(this.scene, cam);
+      r.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+    } finally { this.scene.background = background; r.setRenderTarget(null); target.dispose(); }
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const g = canvas.getContext('2d');
+    if (!g) return null;
+    const image = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    g.putImageData(image, 0, 0);
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+  }
+
+  /** 화면에 받아 둔 타일에서 그 객체들의 형상만(모델 좌표, 색 포함) — 크레인에 매달 부재. 받은 것이 없으면 null. */
+  objectMesh(ids: ReadonlySet<number>): BufferGeometry | null {
+    if (!this.tiles) return null;
+    const pos: number[] = [], col: number[] = [], p = new Vector3(), toModel = this.world.matrixWorld.clone().invert(), m = new Matrix4();
+    this.tiles.group.updateMatrixWorld(true);
+    this.tiles.group.traverseVisible(o => {
+      const mesh = o as Mesh;
+      const feature = mesh.isMesh ? mesh.geometry.getAttribute('_feature_id_0') : null;
+      if (!feature || !mesh.geometry.index) return;
+      const position = mesh.geometry.getAttribute('position'), colour = mesh.geometry.getAttribute('color'), index = mesh.geometry.index;
+      m.multiplyMatrices(toModel, mesh.matrixWorld);
+      for (let i = 0; i < index.count; i += 3) {
+        if (!ids.has(Math.round(feature.getX(index.getX(i))))) continue;
+        for (let k = 0; k < 3; k++) {
+          const v = index.getX(i + k);
+          p.fromBufferAttribute(position, v).applyMatrix4(m);
+          pos.push(p.x, p.y, p.z);
+          col.push(colour ? colour.getX(v) : 0.7, colour ? colour.getY(v) : 0.7, colour ? colour.getZ(v) : 0.7);
+        }
+      }
+    });
+    if (!pos.length) return null;
+    const geometry = new StandInGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(col, 3));
+    geometry.computeVertexNormals();
+    return geometry;
   }
 
   /** 위험 표시(모델 좌표)를 그린다 — null 이면 지운다. */

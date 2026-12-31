@@ -1,0 +1,120 @@
+/**
+ * 장비 운용의 3D 무대(D57): 크레인(한 대·두 대)·부재·트레일러·자리 칠·하중 원을 통합모델 위에 올리고, 때에 맞는 자세로 맞춘다.
+ * 무엇을 어디에 둘지는 lib/equip 이 정한다. 화면(React)은 바뀐 것만 알려 준다.
+ */
+import type { BufferGeometry } from 'three';
+import { reachOf, rings } from '../../lib/equip/chart';
+import type { HeightMap } from '../../lib/equip/heights';
+import { needOf, type LiftPlan, type Limits, type Moment, type Route, type Spot } from '../../lib/equip/lift';
+import type { Crane, Machine, Vec3 } from '../../lib/equip/machines';
+import { cranePlaces, headAt, rad } from '../../lib/equip/rig';
+import { shade, type Found } from '../../lib/equip/suggest';
+import { EquipLayer, GroundPaint, LoadModel, MachineModel, type ExtraHost } from '../../viewer2/equipLayer';
+
+/** 자리 칠: 여유 · 보통 · 빠듯(선형 색). */
+const HEAT = [[0.02, 0.42, 0.14], [0.45, 0.5, 0.03], [0.8, 0.28, 0.02]] as const;
+const GREEN = [0.02, 0.4, 0.13], GREY = [0.12, 0.13, 0.15], AMBER = [0.8, 0.26, 0.01], RED = [0.7, 0.03, 0.03];
+
+export class EquipStage {
+  private readonly layer: EquipLayer;
+  private cranes: MachineModel[] = [];
+  private craneId = '';
+  private load: LoadModel | null = null;
+  private trailer: MachineModel | null = null;
+  private readonly heat: GroundPaint;
+  private readonly marks: GroundPaint;
+  private seq = 0;
+  private gone = false;
+
+  constructor(host: ExtraHost) {
+    this.layer = new EquipLayer(host);
+    this.heat = new GroundPaint(this.layer.heatMaterial);
+    this.marks = new GroundPaint(this.layer.lineMaterial);
+    this.layer.add(this.heat.mesh);
+    this.layer.add(this.marks.mesh);
+  }
+
+  /** 크레인 형상 — 기종이나 대수가 바뀔 때만 새로. 다 되면 true. */
+  async setCrane(crane: Crane | null, count: number): Promise<boolean> {
+    const id = crane ? `${crane.id}×${count}` : '';
+    if (id === this.craneId) return true;
+    this.craneId = id;
+    const seq = ++this.seq, made = crane ? await Promise.all(Array.from({ length: count }, () => MachineModel.load(crane, this.layer.machineMaterial))) : [];
+    if (seq !== this.seq || this.gone) { for (const m of made) m.dispose(); return false; }
+    for (const m of this.cranes) { this.layer.remove(m.group); m.dispose(); }
+    this.cranes = made;
+    // 자세를 받기 전에는 보이지 않게(원점에 나타났다 옮겨 가지 않게).
+    for (const m of made) { m.group.visible = false; this.layer.add(m.group); }
+    return true;
+  }
+
+  /** 매달 부재: 모델에서 떼어 온 형상(없으면 상자). */
+  setLoad(geometry: BufferGeometry | null, size: Vec3, base: Spot, points: number): void {
+    this.clearLoad();
+    this.load = new LoadModel(this.layer.machineMaterial, geometry, size, base, points);
+    this.layer.add(this.load.group);
+  }
+  clearLoad(): void { if (this.load) { this.layer.remove(this.load.group); this.load.dispose(); this.load = null; } }
+
+  /** 트레일러 — 부재가 실려 온 자리(부재 밑면이 짐칸 높이). null 이면 치운다. */
+  async setTrailer(machine: Machine | null, spot: Spot | null): Promise<void> {
+    if (!machine || !spot) { if (this.trailer) { this.layer.remove(this.trailer.group); this.trailer.dispose(); this.trailer = null; } return; }
+    if (!this.trailer) {
+      const made = await MachineModel.load(machine, this.layer.machineMaterial);
+      if (this.gone) { made.dispose(); return; }
+      if (!this.trailer) { this.trailer = made; made.pose(new Map(machine.bodies.map((b) => [b.id, b.place]))); this.layer.add(made.group); }
+    }
+    const { lo, hi } = machine.body, mid = (lo[0] + hi[0]) / 2, c = Math.cos(rad(spot.turn)), s = Math.sin(rad(spot.turn));
+    this.trailer!.stand([spot.at[0] - mid * c, spot.at[1] - mid * s, spot.at[2]], spot.turn);
+    this.layer.redraw();
+  }
+
+  /** 세울 수 있는 자리 칠. */
+  setHeat(found: Found | null, map: HeightMap | null, limits: Limits): void {
+    if (found && map) for (const list of found.places) for (const p of list) this.heat.tile(map, p.at[0], p.at[1], found.stride * 0.94, HEAT[shade(p.use, limits)]);
+    this.heat.done();
+    this.layer.redraw();
+  }
+
+  /** 하중 원(드는 반경)·무게추 회전 원·부재가 지나는 길·전선. */
+  setMarks(plan: LiftPlan | null, crane: Crane | null, routes: readonly (Route | null)[], map: HeightMap | null): void {
+    if (plan && crane) {
+      plan.stands.forEach((s, i) => {
+        const col = crane.chart.columns[s.length], need = needOf(plan), reach = reachOf(col, need);
+        for (const r of rings(col, need, 4)) if (!reach || r.radius !== reach.to) this.marks.ring(map, s.at, r.radius, 0.08, r.ok ? GREEN : GREY, r.ok ? 0 : 4);
+        if (reach) this.marks.ring(map, s.at, reach.to, 0.28, GREEN);
+        if (crane.tail) this.marks.ring(map, s.at, crane.tail, 0.14, AMBER, 6);
+        const route = routes[i];
+        if (route) this.marks.path(route.frames.map((f): Vec3 => [s.at[0] + f.radius * Math.cos(rad(f.azimuth)), s.at[1] + f.radius * Math.sin(rad(f.azimuth)), route.travel + 0.05]), 0.18, AMBER);
+      });
+      for (const l of plan.lines ?? []) this.marks.path([l.a, l.b], 0.25, RED);
+    }
+    this.marks.done();
+    this.layer.redraw();
+  }
+
+  /** 때에 맞는 자세: 크레인·훅·부재. `m` 이 null 이면 감춘다. */
+  pose(plan: LiftPlan | null, crane: Crane | null, m: Moment | null): void {
+    this.cranes.forEach((model, i) => {
+      const s = plan?.stands[i], c = m?.cranes[i];
+      model.group.visible = !!s && !!crane;
+      if (!s || !crane) return;
+      const angle = c?.angle ?? (crane.boom.angle[0] + crane.boom.angle[1]) / 2, head = headAt(crane, s.length, angle);
+      model.stand(s.at, s.turn);
+      model.pose(cranePlaces(crane, { length: s.length, angle, slew: (c?.azimuth ?? s.turn) - s.turn, drop: Math.max(crane.boom.hookMin, m ? s.at[2] + head.height - m.hook : 6) }), s.length);
+    });
+    if (this.load) {
+      this.load.group.visible = !!plan && !!m;
+      if (plan && m) this.load.place(m.load, m.turn, plan.sling, true, plan.arm);
+    }
+    this.layer.redraw();
+  }
+
+  dispose(): void {
+    this.gone = true;
+    this.seq++;
+    for (const m of this.cranes) m.dispose();
+    this.load?.dispose(); this.trailer?.dispose(); this.heat.dispose(); this.marks.dispose();
+    this.layer.dispose();
+  }
+}
