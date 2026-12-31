@@ -11340,7 +11340,7 @@ textarea.input {
 .equip-checks i { width: 17px; height: 17px; border-radius: 50%; background: #047857; color: #fff; font-size: 11px; font-style: normal; font-weight: 700; line-height: 17px; text-align: center; }
 .equip-checks .is-warn i { background: #b45309; } .equip-checks .is-no i { background: #b91c1c; }
 .equip-checks button:disabled { opacity: 1; }
-.equip-checks small { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: 11.5px; line-height: 1.4; }
+.equip-checks small { grid-column: 2 / -1; width: 0; min-width: 100%; font-size: 11.5px; line-height: 1.4; white-space: normal; }
 .equip-checks b { font-weight: 600; text-align: right; }
 .equip-grade { font-weight: 700; color: #047857; } .equip-grade.is-warn { color: #b45309; } .equip-grade.is-no { color: #b91c1c; }
 [data-theme='dark'] .equip-grade { color: #34d399; } [data-theme='dark'] .equip-grade.is-warn { color: #fbbf24; } [data-theme='dark'] .equip-grade.is-no { color: #f87171; }
