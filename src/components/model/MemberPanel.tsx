@@ -37,7 +37,7 @@ export function MemberPanel({ title, sub, count, tab, onTab, tabs = true, folded
           <div className="member-panel__body">{children}</div>
         </>
       )}
-      <div className="member-panel__f" role="toolbar" aria-label="선택과 보이기">
+      <div className="member-panel__f" role="toolbar" aria-label="선택·표시">
         <span className="muted tabular">선택 {count.toLocaleString()}개</span>
         {actions.map((a) => <button key={a.label} type="button" className="btn btn--sm" disabled={!a.run} title={a.title} onClick={a.run}>{a.label}</button>)}
       </div>

@@ -67,8 +67,8 @@ export function BridgeStrip({ strip, sim, onPick, onClose }: { strip: Strip; sim
   };
   const tipX = hot ? Math.min(width - 130, Math.max(130, hot.x + hot.w / 2)) : 0;
   return (
-    <section className="sim-strip" aria-label="다리 띠">
-      <div className="sim-strip__box" ref={box} tabIndex={0} role="application" aria-label={`다리 띠: 화살표로 개소와 부위를 옮기고 Enter 로 3D 에서 봅니다${hot ? ` — ${hot.place} ${STRIP_PART_LABEL[hot.part]} ${WORK_STATUS_LABEL[hot.status]}` : ''}`}
+    <section className="sim-strip" aria-label="교량 시공현황도">
+      <div className="sim-strip__box" ref={box} tabIndex={0} role="application" aria-label={`교량 시공현황도: 방향키로 개소·부위를 이동하고 Enter로 3D에서 확인합니다${hot ? ` — ${hot.place} ${STRIP_PART_LABEL[hot.part]} ${WORK_STATUS_LABEL[hot.status]}` : ''}`}
         onPointerMove={(e) => setAt(near(e))} onPointerLeave={() => setAt(null)}
         onClick={(e) => { const k = near(e), c = k ? byKey.get(k) : null; if (c) onPick([...c.codes]); }}
         onKeyDown={(e) => {
@@ -98,7 +98,7 @@ export function BridgeStrip({ strip, sim, onPick, onClose }: { strip: Strip; sim
           </div>
         )}
       </div>
-      <button type="button" className="sim-strip__x" onClick={onClose} aria-label="다리 띠 접기" title="다리 띠 접기 — 「더보기」에서 다시 켭니다">✕</button>
+      <button type="button" className="sim-strip__x" onClick={onClose} aria-label="시공현황도 접기" title="시공현황도 접기 — 「더보기」에서 다시 표시합니다">✕</button>
     </section>
   );
 }

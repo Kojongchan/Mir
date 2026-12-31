@@ -92,7 +92,7 @@ test('MS Project 엑셀: 개요 수준으로 상위 공종, 줄 번호로 적힌
   assert.deepEqual(a.schedule.activities.map(x => x.name), ['기초 타설', '기둥 타설', '준공']);
   assert.deepEqual(wbsNames(a.schedule)(row(a.schedule, '기둥 타설').wbsId), ['1공구', '하부공']);
   assert.equal(row(a.schedule, '기둥 타설').marks, undefined);
-  assert.ok(a.sheet.notes.some(n => /기준일을 넣어야/.test(n)));
+  assert.ok(a.sheet.notes.some(n => /기준일을 입력해야/.test(n)));
   assert.equal(row(a.schedule, '준공').taskType, 'TT_Mile');
   const c = n => row(a.schedule, n).code;
   assert.deepEqual(a.schedule.relations, [{ pred: c('기초 타설'), succ: c('기둥 타설'), type: 'FS', lagDays: 1 }, { pred: c('기둥 타설'), succ: c('준공'), type: 'FS', lagDays: 0 }]);

@@ -86,7 +86,7 @@ function summary(i: DocInput): string {
 }
 const add = (a: Amt, b: Amt): Amt => ({ total: a.total + b.total, prev: a.prev + b.prev, phasePrev: a.phasePrev + b.phasePrev, cum: a.cum + b.cum });
 /** 내역 구간에 든 구조물 이름(그 구간의 몫만 계산했다는 표시). */
-const sourceNames = (r: RoundResult, section: string) => { const names = r.sources.filter((s) => s.section === section).map((s) => s.name); return names.length ? ` <span>${esc(names.join(' · '))} 몫</span>` : ''; };
+const sourceNames = (r: RoundResult, section: string) => { const names = r.sources.filter((s) => s.section === section).map((s) => s.name); return names.length ? ` <span>${esc(names.join(' · '))} 해당분</span>` : ''; };
 
 function detail(i: DocInput): string {
   // 소계는 늘 전체 항목으로(집계표와 같은 금액), 줄만 실적 있는 것으로 줄인다.
@@ -105,22 +105,22 @@ function detail(i: DocInput): string {
   }
   const d = groupRows(all).reduce((s, g) => add(s, g), { total: 0, prev: 0, phasePrev: 0, cum: 0 } as Amt);
   out.push(`<tr class="total"><td colspan="4">계</td>${[d.total, d.prev, nowOf(d), d.cum, d.total - d.cum].map((v) => `<td></td><td class="r">${n0(v)}</td>`).join('')}</tr>`);
-  return `<p class="unit">${i.movedOnly ? '실적이 있는 항목만 실었고, 소계와 계는 전체 항목의 금액입니다. ' : ''}(단위: 원)</p><table class="grid small"><thead><tr><th rowspan="2">공종명</th><th rowspan="2">규격</th><th rowspan="2">단위</th><th rowspan="2">단가</th>${['계약', '전회', '금회', '누계', '잔여'].map((h) => `<th colspan="2">${h}</th>`).join('')}</tr><tr>${'<th>수량</th><th>금액</th>'.repeat(5)}</tr></thead><tbody>${out.join('')}</tbody></table>`;
+  return `<p class="unit">${i.movedOnly ? '실적이 있는 항목만 표기하였으며, 소계와 계는 전체 항목의 금액입니다. ' : ''}(단위: 원)</p><table class="grid small"><thead><tr><th rowspan="2">공종명</th><th rowspan="2">규격</th><th rowspan="2">단위</th><th rowspan="2">단가</th>${['계약', '전회', '금회', '누계', '잔여'].map((h) => `<th colspan="2">${h}</th>`).join('')}</tr><tr>${'<th>수량</th><th>금액</th>'.repeat(5)}</tr></thead><tbody>${out.join('')}</tbody></table>`;
 }
 
 function status(i: DocInput): string {
   const rows = groupRows(i.result.lines);
   const bar = (g: Amt) => { const b = g.total ? (g.prev / g.total) * 100 : 0, n = g.total ? (nowOf(g) / g.total) * 100 : 0; return `<div class="bar"><i class="b" style="width:${Math.max(0, b).toFixed(2)}%"></i><i class="n" style="width:${Math.max(0, n).toFixed(2)}%"></i></div>`; };
-  return `${i.image ? `<img class="bim" src="${esc(i.image)}" alt="기성 현황 3D">` : '<p class="blank">3D 화면을 아직 지정하지 않았습니다.</p>'}
-    <p class="legend"><span><i class="n"></i>이번 회차</span><span><i class="b"></i>지난 회차까지</span><span><i class="z"></i>아직</span>${i.place ? `<em>${esc(i.place)}</em>` : ''}</p>
+  return `${i.image ? `<img class="bim" src="${esc(i.image)}" alt="기성 현황 3D">` : '<p class="blank">3D 화면이 지정되지 않았습니다.</p>'}
+    <p class="legend"><span><i class="n"></i>금회</span><span><i class="b"></i>전회까지</span><span><i class="z"></i>잔여</span>${i.place ? `<em>${esc(i.place)}</em>` : ''}</p>
     <table class="grid"><thead><tr><th>공종</th><th style="width:38%">기성 현황</th><th>전회</th><th>금회</th><th>누계</th></tr></thead><tbody>${rows.map((g) => `<tr><td>${esc(g.section)} ${esc(g.group)}</td><td>${bar(g)}</td><td class="r">${g.total ? pct(g.prev / g.total) : '-'}</td><td class="r">${g.total ? pct(nowOf(g) / g.total) : '-'}</td><td class="r">${pct(rateOf(g))}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function progress(i: DocInput): string {
   const { result: r } = i, moved = r.acts.filter((a) => a.pct !== a.prev).sort((a, b) => b.amount * (b.pct - b.prev) - a.amount * (a.pct - a.prev));
   const known = r.acts.reduce((s, a) => s + a.amount, 0), done = r.acts.reduce((s, a) => s + (a.amount * a.pct) / 100, 0);
-  return `<table class="grid"><tbody><tr><th>공정표</th><td>${r.sources.map((s) => `${esc(s.name)}: ${esc(s.source)}`).join('<br>')}</td></tr><tr><th>계획(공정에 이어진 공사비 기준)</th><td>${pct(r.planned)}</td></tr><tr><th>실적(공정에 이어진 공사비 기준)</th><td>${known ? pct(done / known) : '-'}</td></tr></tbody></table>
-    <h3>이번 회차에 진행한 작업 ${moved.length}개</h3>
+  return `<table class="grid"><tbody><tr><th>공정표</th><td>${r.sources.map((s) => `${esc(s.name)}: ${esc(s.source)}`).join('<br>')}</td></tr><tr><th>계획(공정 연결 공사비 기준)</th><td>${pct(r.planned)}</td></tr><tr><th>실적(공정 연결 공사비 기준)</th><td>${known ? pct(done / known) : '-'}</td></tr></tbody></table>
+    <h3>금회 시공 작업 ${moved.length}개</h3>
     <table class="grid"><thead><tr><th>작업</th><th>배분 공사비</th><th>전회</th><th>금회</th><th>누계</th><th>근거</th></tr></thead><tbody>${moved.map((a) => `<tr><td>${esc(a.where)} ${esc(a.name)}</td><td class="r">${n0(a.amount)}</td><td class="r">${nq(a.prev) === '-' ? '0' : nq(a.prev)}%</td><td class="r">${nq(Math.round((a.pct - a.prev) * 100) / 100)}%</td><td class="r">${nq(a.pct)}%</td><td>${a.edited ? `정산${a.why ? `: ${esc(a.why)}` : ''}` : '실적 기록'}</td></tr>`).join('') || '<tr><td colspan="6" class="c">없음</td></tr>'}</tbody></table>`;
 }
 
@@ -137,8 +137,8 @@ function claim(i: DocInput): string {
     `<tr class="${cls}"><td>${esc(name)}</td><td class="r">${share}</td>${[c.amount, c.advance, c.settledBefore, c.settled, c.claim, c.supply, c.vat].map((v) => `<td class="r">${n0(v)}</td>`).join('')}</tr>`;
   return `<table class="grid"><tbody><tr><th>공사명</th><td colspan="3">${esc(form.workName || '(공사명)')}${q.multi ? `(제${r.phase}차)` : ''}</td></tr><tr><th>계약금액</th><td class="r">${n0(q.base)}</td><th>금회 기성금액</th><td class="r">${n0(nowOf(r.grand))}</td></tr></tbody></table>
     <p class="unit">(단위: 원)</p>
-    <table class="grid"><thead><tr><th>계약상대자</th><th>지분</th><th>기성금액</th><th>받은 선금</th><th>전회까지 정산</th><th>금회 선금 정산</th><th>청구금액</th><th>공급가액</th><th>부가세</th></tr></thead><tbody>
-    ${r.claims.map((c) => row(c.company, `${c.share}%`, c)).join('') || '<tr><td colspan="9" class="c">계약상대자를 넣으면 지분대로 나뉩니다.</td></tr>'}
+    <table class="grid"><thead><tr><th>계약상대자</th><th>지분</th><th>기성금액</th><th>선금 수령액</th><th>전회까지 정산</th><th>금회 선금 정산</th><th>청구금액</th><th>공급가액</th><th>부가세</th></tr></thead><tbody>
+    ${r.claims.map((c) => row(c.company, `${c.share}%`, c)).join('') || '<tr><td colspan="9" class="c">계약상대자를 입력하면 지분율에 따라 배분됩니다.</td></tr>'}
     ${r.claims.length > 1 ? row('계', '', { amount: t.amount, advance: t.adv, settledBefore: t.before, settled: t.settled, claim: t.claim, supply: t.supply, vat: t.vat }, 'total') : ''}</tbody></table>
     <p class="body">위와 같이 ${esc(roundName(form, r))} 기성금을 청구합니다.</p><p class="date">${kdate(i.edits.requestDate)}</p>${signers(form)}${receiver(form)}`;
 }

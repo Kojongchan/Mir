@@ -235,7 +235,7 @@ export function AccFilePicker({
     const wrong = done.length - usable.length;
     setStatus([
       `올림 ${done.length}/${files.length}`,
-      wrong ? `${wrong}개는 이 칸에 넣을 수 없는 형식(자료관리에만 올라감)` : '',
+      wrong ? `${wrong}개는 이 항목에 등록할 수 없는 형식(자료관리에만 올라감)` : '',
       failed.length ? `실패: ${failed.join(', ')}` : '',
       note,
       usable.length ? '아래에서 선택하세요.' : '',
@@ -266,7 +266,7 @@ export function AccFilePicker({
     dragDepth.current = 0;
     setDragging(false);
     if (!curId) { setStatus('폴더를 먼저 연 뒤 놓으세요.'); return; }
-    if (uploading) { setStatus('지금 올리는 중입니다. 끝난 뒤 다시 놓으세요.'); return; }
+    if (uploading) { setStatus('업로드 중입니다. 완료 후 다시 시도하세요.'); return; }
     const files: File[] = [];
     let dirs = 0;
     const entries = Array.from(e.dataTransfer.items ?? []).filter((it) => it.kind === 'file');

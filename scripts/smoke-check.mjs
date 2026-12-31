@@ -84,9 +84,9 @@ const openTree = async () => {
   if ((await isSlim()) && (await rail('트리').getAttribute('aria-pressed')) !== 'true') await rail('트리').click();
   await page.locator('.threed-test__panel--left').waitFor({ timeout: 30000 });
 };
-const setsTab = async () => ((await isSlim()) ? rail('묶음') : page.locator('.model-tree__mode button', { hasText: '저장 묶음' }));
-const treeTab = async () => ((await isSlim()) ? rail('트리') : page.locator('.model-tree__mode button', { hasText: '구조물 순' }));
-const clearSelection = async () => ((await isSlim()) ? page.locator('.member-panel button[aria-label="선택 해제"]') : toolbar('선택과 보이기').locator('button', { hasText: /^해제$/ })).click();
+const setsTab = async () => ((await isSlim()) ? rail('선택세트') : page.locator('.model-tree__mode button', { hasText: '선택세트' }));
+const treeTab = async () => ((await isSlim()) ? rail('트리') : page.locator('.model-tree__mode button', { hasText: '구조물별' }));
+const clearSelection = async () => ((await isSlim()) ? page.locator('.member-panel button[aria-label="선택 해제"]') : toolbar('선택·표시').locator('button', { hasText: /^해제$/ })).click();
 /** 4D/5D 를 보기로: 준비가 끝난 대상은 처음부터 보기라 단추가 없을 수 있다(새 배치). */
 const to4dView = async () => {
   await page.locator('.sim-setup__mode').waitFor({ timeout: 60000 });
@@ -227,12 +227,12 @@ await check('간섭 창: 기본값·도움말', async () => {
   return `도움말 ${await tips.count()}개`;
 });
 
-await check('간섭 창: 저장 묶음을 대상 A·B 로', async () => {
+await check('간섭 창: 선택세트를 대상 A·B 로', async () => {
   const picks = page.locator('.mir-clash__set');
   await page.waitForFunction(() => document.querySelector('.mir-clash__set'), null, { timeout: 20000 }).catch(() => {});
-  if (!(await picks.count())) return { skip: '저장 묶음이 꺼진 현장이거나 저장한 묶음이 없음' };
+  if (!(await picks.count())) return { skip: '선택세트가 꺼진 현장이거나 저장된 세트가 없음' };
   const names = await picks.first().locator('option').allInnerTexts();
-  if (names.length < 3) return { skip: '저장한 묶음이 둘보다 적음' };
+  if (names.length < 3) return { skip: '저장된 세트가 2개 미만' };
   for (const [side, i] of [[0, 1], [1, 2]]) {
     await picks.nth(side).selectOption({ index: i });
     const want = names[i].replace(/ \([\d,]+개\)$/, '');
@@ -259,12 +259,12 @@ await check('간섭 창: 저장 결과 전부 불러오기(1,000건 넘음)', as
     expect(n !== 1000, '정확히 1,000건 — 잘린 것으로 보임');
     biggest = Math.max(biggest, n);
   }
-  expect(await page.locator('.mir-clash button', { hasText: /^깊이 다시 재기$/ }).count() === 1, '「깊이 다시 재기」 버튼이 없음');
+  expect(await page.locator('.mir-clash button', { hasText: /^간섭깊이 재계산$/ }).count() === 1, '「간섭깊이 재계산」 버튼이 없음');
   return `최대 ${biggest.toLocaleString()}건`;
 });
 
-await check('간섭 창: 지난 결과와 비교(새로 생김·남음·해결됨)', async () => {
-  const cmp = page.locator('select[aria-label="지난 결과와 비교"]');
+await check('간섭 창: 이전 결과와 비교(신규·잔존·해결됨)', async () => {
+  const cmp = page.locator('select[aria-label="이전 결과와 비교"]');
   if (!(await cmp.count())) return { skip: '저장된 결과가 하나뿐' };
   await cmp.selectOption({ index: 1 });
   await page.waitForFunction(() => /비교:|비교 실패/.test(document.querySelector('.mir-clash__status')?.textContent || ''), null, { timeout: 120000 });
@@ -304,7 +304,7 @@ await check('통합모델 열기(모델 트리)', async () => {
   return `트리 ${treeSecs}s · 첫 화면(엔진) ${first}`;
 });
 
-await check('모델 트리: 구조물 순 ↔ 파일 순', async () => {
+await check('모델 트리: 구조물별 ↔ 파일별', async () => {
   const mode = page.locator('.model-tree__mode');
   if (!(await mode.count())) return '파일 순만(시험 메뉴가 꺼진 현장)';
   const first = page.locator('.model-tree__row .model-tree__name').first();
@@ -313,11 +313,11 @@ await check('모델 트리: 구조물 순 ↔ 파일 순', async () => {
   const top = (await first.innerText()).split('\n')[0];
   if (await page.locator('.model-tree__note').count()) return `구조물 속성이 없는 모델 — 파일 순으로 표시(${top})`;
   expect(!isFile(top), `구조물 순인데 첫 줄이 파일(${top})`);
-  await mode.locator('button', { hasText: '파일 순' }).click();
+  await mode.locator('button', { hasText: '파일별' }).click();
   await sleep(500);
   const file = (await first.innerText()).split('\n')[0];
   expect(isFile(file), `파일 순인데 첫 줄이 파일이 아님(${file})`);
-  await mode.locator('button', { hasText: '구조물 순' }).click();
+  await mode.locator('button', { hasText: '구조물별' }).click();
   await sleep(500);
   expect((await first.innerText()).split('\n')[0] === top, '구조물 순으로 돌아오지 않음');
   return `구조물 ${await page.locator('.model-tree__row').count()}줄 ↔ 파일`;
@@ -327,11 +327,11 @@ await check('숨기기 → 다시 보이기: 되돌리기 줄 닫힘', async () 
   const box = page.locator('.threed-test__panel--left input[type=checkbox]').nth(1);
   await box.uncheck();
   await sleep(800);
-  expect((await toolbar('선택과 보이기').count()) === 1, '숨긴 뒤 「선택과 보이기」 줄이 없음');
-  expect((await page.getByRole('button', { name: /되돌리기/ }).count()) === 1, '숨긴 뒤 되돌리기 버튼이 없음');
+  expect((await toolbar('선택·표시').count()) === 1, '숨긴 뒤 「선택·표시」 줄이 없음');
+  expect((await page.getByRole('button', { name: /실행 취소/ }).count()) === 1, '숨긴 뒤 실행 취소 버튼이 없음');
   await box.check();
   await sleep(800);
-  expect((await toolbar('선택과 보이기').count()) === 0, '다시 켠 뒤에도 줄이 남음');
+  expect((await toolbar('선택·표시').count()) === 0, '다시 켠 뒤에도 줄이 남음');
   return '숨김 → 줄 표시, 다시 켬 → 닫힘';
 });
 
@@ -345,12 +345,12 @@ await check('구조물 통째로: 숨기기·보이기·고르기', async () => 
   /** 누른 뒤 화면이 다시 그려질 때까지(ms). */
   const timed = async (act) => { const t = Date.now(); await act(); await page.evaluate(() => new Promise(r => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(r)))); return Date.now() - t; };
   const hide = await timed(() => box.uncheck());
-  expect((await toolbar('선택과 보이기').count()) === 1, '숨긴 뒤 「선택과 보이기」 줄이 없음');
+  expect((await toolbar('선택·표시').count()) === 1, '숨긴 뒤 「선택·표시」 줄이 없음');
   const show = await timed(() => box.check());
-  await toolbar('선택과 보이기').waitFor({ state: 'detached', timeout: 10000 });
+  await toolbar('선택·표시').waitFor({ state: 'detached', timeout: 10000 });
   const pick = await timed(() => row.locator('.model-tree__name').click());
-  await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
-  const bar = await toolbar('선택과 보이기').boundingBox();
+  await toolbar('선택·표시').waitFor({ timeout: 15000 });
+  const bar = await toolbar('선택·표시').boundingBox();
   for (const label of ['오른쪽 창', '트리 순서']) {
     const tab = await page.locator(`[role="group"][aria-label="${label}"]`).first().boundingBox().catch(() => null);
     if (!tab) continue;
@@ -364,7 +364,7 @@ await check('구조물 통째로: 숨기기·보이기·고르기', async () => 
 });
 
 // 저장 묶음(D50): 이름을 누르면 그 부재가 선택되고(저장할 때와 같은 수), 저장 칸은 열었다가 취소만 한다(쓰지 않음).
-await check('저장 묶음: 이름으로 다시 고르기', async () => {
+await check('선택세트: 이름으로 다시 선택', async () => {
   const tab = await setsTab();
   if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
   await tab.click();
@@ -379,11 +379,11 @@ await check('저장 묶음: 이름으로 다시 고르기', async () => {
     const text = (await rows.nth(i).innerText()).replace(/\s*\n\s*/g, ' · '), n = Number((/([\d,]+)개/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
     expect(n > 0, `부재를 찾지 못함: ${text} / ${(await page.locator('.obj-sets__note').allInnerTexts()).join(' ')}`);
     expect(!/저장할 때|못 찾음/.test(text), `저장할 때와 다름: ${text}`);
-    const bar = await toolbar('선택과 보이기').innerText();
+    const bar = await toolbar('선택·표시').innerText();
     expect(bar.replace(/,/g, '').includes(`선택 ${n}개`), `선택 줄이 묶음 수(${n})와 다름: ${bar.slice(0, 40)}`);
     out.push(`${text.slice(0, 60)} (${ms}ms)`);
   }
-  await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
+  await toolbar('선택·표시').locator('button', { hasText: '세트 저장' }).click();
   await page.locator('.obj-sets__new input').waitFor({ timeout: 5000 });
   await page.locator('.obj-sets__new button', { hasText: '취소' }).click();
   await clearSelection();
@@ -391,7 +391,7 @@ await check('저장 묶음: 이름으로 다시 고르기', async () => {
   return out.join(' / ');
 });
 
-await check('측정: 종류·스냅·방향, 끝내기', async () => {
+await check('측정: 종류·스냅·방향, 종료', async () => {
   await barButton('측정').click();
   const bar = toolbar('측정');
   await bar.waitFor({ timeout: 10000 });
@@ -406,7 +406,7 @@ await check('측정: 종류·스냅·방향, 끝내기', async () => {
   const box = await page.locator('canvas').first().boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await sleep(1500);
-  await bar.locator('button', { hasText: '끝내기' }).click();
+  await bar.locator('button', { hasText: '종료' }).click();
   await sleep(500);
   expect((await toolbar('측정').count()) === 0, '끝내기 뒤에도 측정 줄이 남음');
   return '거리·각도·면적, 자유·수평·수직, 끝내기';
@@ -452,7 +452,7 @@ if (WRITES) {
     await barButton('시점').click();
     const panel = page.locator('aside.mir-vp');
     await panel.locator('input[placeholder^="관측점 이름"]').fill(name);
-    await panel.locator('button', { hasText: '지금 시점 추가' }).click();
+    await panel.locator('button', { hasText: '현재 시점 추가' }).click();
     const row = panel.locator('.mir-vp__list li', { hasText: name });
     await row.waitFor({ timeout: 15000 });
     page.once('dialog', d => void d.accept());
@@ -461,30 +461,30 @@ if (WRITES) {
     return `「${name}」 추가·삭제`;
   });
 
-  await check('쓰기: 저장 묶음 만들기 → 다시 고르기 → 지우기', async () => {
+  await check('쓰기: 선택세트 저장 → 다시 선택 → 삭제', async () => {
     await gotoRetry(`${P()}/model`);
     await openTree();
     const tab = await setsTab();
     if (!(await tab.count())) return { skip: '저장 묶음이 꺼진 현장' };
-    const names = page.locator('.obj-sets__pick'), NAME = '자동 점검 묶음', mine = page.locator('.obj-sets li', { hasText: NAME });
+    const names = page.locator('.obj-sets__pick'), NAME = '자동 점검 세트', mine = page.locator('.obj-sets li', { hasText: NAME });
     const idle = () => page.waitForFunction(() => !document.querySelector('.obj-sets li.is-busy') && ![...document.querySelectorAll('.obj-sets__pick, .obj-sets__new button[type=submit]')].some(x => /중…/.test(x.textContent)), null, { timeout: 90000 });
-    const drop = async () => { await mine.first().getByRole('button', { name: /고치기/ }).click(); await page.locator('.obj-sets__new button', { hasText: '지우기' }).click(); await page.locator('[role=dialog],[role=alertdialog]').getByRole('button', { name: '지우기', exact: true }).click(); await mine.first().waitFor({ state: 'detached', timeout: 20000 }); };
-    const selected = async () => Number((/선택 ([\d,]+)개/.exec(await toolbar('선택과 보이기').innerText())?.[1] ?? '0').replace(/,/g, ''));
+    const drop = async () => { await mine.first().getByRole('button', { name: /수정/ }).click(); await page.locator('.obj-sets__new button', { hasText: '삭제' }).click(); await page.locator('[role=dialog],[role=alertdialog]').getByRole('button', { name: '삭제', exact: true }).click(); await mine.first().waitFor({ state: 'detached', timeout: 20000 }); };
+    const selected = async () => Number((/선택 ([\d,]+)개/.exec(await toolbar('선택·표시').innerText())?.[1] ?? '0').replace(/,/g, ''));
     const first = page.locator('.model-tree__row .model-tree__name').first();
     await first.waitFor({ timeout: 120000 });
     await tab.click(); await page.waitForFunction(() => document.querySelector('.obj-sets__pick, .obj-sets__empty'), null, { timeout: 20000 });
     if (await mine.count()) await drop(); // 지난 점검이 남긴 것
     await (await treeTab()).click();
     await first.click();
-    await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
+    await toolbar('선택·표시').waitFor({ timeout: 15000 });
     const n = await selected();
-    await toolbar('선택과 보이기').locator('button', { hasText: '묶음 저장' }).click();
+    await toolbar('선택·표시').locator('button', { hasText: '세트 저장' }).click();
     await page.locator('.obj-sets__new input').fill(NAME);
     await page.locator('.obj-sets__new button[type=submit]').click();
     await mine.first().waitFor({ timeout: 60000 }); await idle();
     await clearSelection();
     await names.filter({ hasText: NAME }).click(); await idle();
-    await toolbar('선택과 보이기').waitFor({ timeout: 15000 });
+    await toolbar('선택·표시').waitFor({ timeout: 15000 });
     const again = await selected(), text = (await mine.first().innerText()).replace(/\s*\n\s*/g, ' · ');
     await drop();
     expect(n > 0 && again === n, `저장할 때 ${n}개, 다시 고르니 ${again}개 (${text})`);
@@ -548,11 +548,11 @@ await check('4D/5D → 통합모델: 4D 상태가 넘어가지 않음', async ()
   await barButton('시점').waitFor({ timeout: 180000 });
   await sleep(5000);
   expect(await page.locator('section[aria-label="공정·공사비 패널"]').count() === 0, '통합모델에 4D/5D 패널이 남음');
-  expect(await page.locator('button', { hasText: '되돌리기' }).count() === 0, '통합모델에 숨김(되돌리기 줄)이 남음');
+  expect(await page.locator('button', { hasText: '실행 취소' }).count() === 0, '통합모델에 숨김(되돌리기 줄)이 남음');
   return `${note} → 통합모델: 패널·숨김 없음`;
 });
 
-await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다리 띠 → 부재 창', async () => {
+await check('4D/5D 새 배치: 날짜 창·시간 막대·진행·지연 작업·교량 시공현황도 → 부재 창', async () => {
   await gotoRetry(`${P()}/4d5d`);
   await to4dView();
   await page.locator('.threed-test__canvas').waitFor({ timeout: 60000 });
@@ -561,13 +561,13 @@ await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다
   if (!(await page.locator('select[aria-label="대상"]:not([disabled])').count())) return { skip: '공정 대상이 없음' };
   await page.locator('.sim-hud').waitFor({ timeout: 120000 });
   expect(await page.locator('.portal-body[data-sidebar="collapsed"]').count() === 1, '3D 화면인데 옆 메뉴가 아이콘만으로 접히지 않음');
-  for (const m of ['공정표 크게', '3D + 공정표']) {
+  for (const m of ['공정표 확대', '3D + 공정표']) {
     await page.locator('.view-tools button', { hasText: m }).click();
     await page.locator('.sim-panel').waitFor({ timeout: 10000 });
   }
-  const now = Number(/(\d+)/.exec(await page.locator('.sim-chip', { hasText: '지금' }).innerText())?.[1] ?? -1);
+  const now = Number(/(\d+)/.exec(await page.locator('.sim-chip', { hasText: '진행·지연' }).innerText())?.[1] ?? -1);
   await page.locator('.sim-dock__tab', { hasText: '공정표' }).click();
-  await page.locator('.sim-chip', { hasText: '지금' }).click();
+  await page.locator('.sim-chip', { hasText: '진행·지연' }).click();
   await sleep(500);
   const rows = await page.locator('.sgantt--view .sgantt__row').count();
   expect(now >= 0 && (now > 0 ? rows > 0 : rows === 0), `지금·늦은 작업 ${now}개인데 ${rows}줄`);
@@ -585,13 +585,13 @@ await check('4D/5D 새 배치: 날짜 창·시간 막대·지금 할 작업·다
   const title = (await page.locator('.member-panel .member-card__head strong').innerText()).trim();
   await clearSelection();
   expect(await page.locator('.member-panel').count() === 0, '해제한 뒤에도 부재 창이 남음');
-  const only = barButton('대상만');
+  const only = barButton('대상 구조물만');
   await only.click();
-  expect((await only.getAttribute('aria-pressed')) === 'true', '「대상만」이 켜지지 않음');
+  expect((await only.getAttribute('aria-pressed')) === 'true', '「대상 구조물만」이 켜지지 않음');
   await only.click();
-  await barButton('대상 맞춤').click();
-  expect((await only.getAttribute('aria-pressed')) === 'false', '「대상만」이 꺼지지 않음');
-  return `날짜 창·색 뜻 표시(${(hud.match(/늦음/) ?? ['늦음 없음'])[0]}) · 띠에서 고름: ${title}`;
+  await barButton('대상 구조물 맞춤').click();
+  expect((await only.getAttribute('aria-pressed')) === 'false', '「대상 구조물만」이 꺼지지 않음');
+  return `날짜 창·색 뜻 표시(${(hud.match(/지연/) ?? ['지연 없음'])[0]}) · 띠에서 고름: ${title}`;
 });
 
 await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', async () => {
@@ -607,29 +607,29 @@ await check('공정·공사비: 산출서와 모델 수량 비교(읽기만)', a
   await sum.waitFor({ timeout: 90000 }).catch(() => {});
   if (!(await sum.count())) return { skip: `비교할 것이 없음 (${(await page.locator('.sim-tab__body').innerText()).slice(0, 60)})` };
   await page.locator('.qchk__bar button', { hasText: /^전체$/ }).click();
-  const n = await page.locator('.qchk__list tbody tr').count(), total = Number((/비교 ([\d,]+)곳/.exec(await sum.innerText())?.[1] ?? '0').replace(/,/g, ''));
-  expect(n > 0 && n === total, `전체 ${total}곳인데 ${n}줄`);
+  const n = await page.locator('.qchk__list tbody tr').count(), total = Number((/비교 ([\d,]+)개소/.exec(await sum.innerText())?.[1] ?? '0').replace(/,/g, ''));
+  expect(n > 0 && n === total, `전체 ${total}개소인데 ${n}행`);
   await page.locator('.qchk__list tbody tr').first().click();
   expect(await page.locator('.qchk__verdicts button').count() === 4, '판정 단추 4개가 없음');
   return (await sum.innerText()).replace(/\s*\n\s*/g, ' ');
 });
 
-await check('공사일보: 경간 골라 적기(읽기만)', async () => {
+await check('공사일보: 경간 선택 입력(읽기만)', async () => {
   await gotoRetry(`${P()}/logs`);
-  const find = page.locator('.daily-prog button', { hasText: '다른 작업 찾기' });
+  const find = page.locator('.daily-prog button', { hasText: '다른 작업 검색' });
   await find.waitFor({ timeout: 45000 }).catch(() => {});
   if (!(await find.count())) return { skip: '공정 실적 칸이 없음(시험 메뉴가 꺼졌거나 작업 없음)' };
   await find.click();
   await page.locator('.daily-prog__pick input').fill('거치');
   await sleep(500);
-  const group = page.locator('.daily-prog__act', { hasText: '경간 골라 적기' });
+  const group = page.locator('.daily-prog__act', { hasText: '경간 선택 입력' });
   if (!(await group.count())) return { skip: '경간으로 나눈 작업이 없음' };
   await group.first().click();
   const row = page.locator('.span-row').first(), chips = row.locator('.span-chip:not([disabled])');
   await chips.first().click();
-  expect(/오늘 1경간/.test(await row.innerText()), '누른 경간이 세어지지 않음');
+  expect(/금일 1경간/.test(await row.innerText()), '누른 경간이 세어지지 않음');
   await chips.first().click();
-  expect(/오늘 끝낸 경간을 누르세요/.test(await row.innerText()), '다시 눌러 풀리지 않음');
+  expect(/금일 완료한 경간을 선택하세요/.test(await row.innerText()), '다시 눌러 풀리지 않음');
   return `경간 ${await row.locator('.span-chip').count()}개`;
 });
 
@@ -736,19 +736,19 @@ await check('기성 회차: 단계 탭·서류 미리보기·금액 일치', asy
 
 // 작성 중인 회차가 있을 때만: 이번 회차 부재를 찾아 색을 칠하는 데까지 보고 「취소」로 돌아온다(저장하지 않는다).
 await check('기성 현황도: 회차 부재를 3D 에 색으로', async () => {
-  const start = page.getByRole('button', { name: /^(3D 현황도 만들기|다시 찾기)$/ });
+  const start = page.getByRole('button', { name: /^(3D 현황도 작성|다시 찾기)$/ });
   if (!(await start.count())) return { skip: '작성 중인 회차 없음' };
   await start.click();
   await page.waitForURL(/\/model/, { timeout: 30000 });
-  const legend = page.locator('[aria-label="부재 묶음 색"]');
+  const legend = page.locator('[aria-label="부재 색상 범례"]');
   await legend.waitFor({ timeout: 180000 });
   const save = page.locator('.bim-pick .btn--primary');
   for (let i = 0; i < 60 && (await save.isDisabled()); i++) await sleep(1000);
   expect(!(await save.isDisabled()), '부재를 찾은 뒤에도 저장 버튼이 켜지지 않음');
   await sleep(6000); // 색이 칠해진 화면을 점검 사진으로
   const text = (await legend.innerText()).replace(/\s+/g, ' ').trim(), count = (await page.locator('.bim-pick__count').innerText()).replace(/\s+/g, ' ');
-  expect(/이번 회차/.test(text) && /아직/.test(text), text);
-  expect((await page.locator('.bim-pick').getByRole('button', { name: '지금 화면 그대로' }).count()) === 1, '「지금 화면 그대로」 단추 없음');
+  expect(/금회/.test(text) && /잔여/.test(text), text);
+  expect((await page.locator('.bim-pick').getByRole('button', { name: '현재 화면' }).count()) === 1, '「현재 화면」 단추 없음');
   await page.locator('.bim-pick').getByRole('button', { name: '취소' }).click();
   await page.waitForURL(/\/billing/, { timeout: 30000 });
   return `${text} · ${count}`;

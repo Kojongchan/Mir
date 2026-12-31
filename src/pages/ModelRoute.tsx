@@ -16,7 +16,7 @@ const ThreeDTest2 = lazy(() => loadPage(import('./ThreeDTest2'), 'ThreeDTest2'))
 const FALLBACK_NOTE: Record<ViewerUnavailable, string> = {
   'no-mapping': '이 현장은 ACC 프로젝트가 아직 연결되지 않아 기존 뷰어에서 연결합니다.',
   'no-model': '통합모델(3D)용 모델이 아직 지정되지 않아 기존 뷰어로 표시합니다.',
-  'no-tiles': '지정한 모델에 자체 엔진용 타일이 아직 없어 기존(Autodesk) 뷰어로 표시합니다. 타일을 만들면 자체 엔진으로 열립니다.',
+  'no-tiles': '지정한 모델에 자체 엔진용 타일이 아직 없어 기존(Autodesk) 뷰어로 표시합니다. 타일을 생성하면 자체 엔진으로 표시됩니다.',
 };
 
 /**
@@ -50,7 +50,7 @@ export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' 
   const clash = purpose === 'clash';
   // 장비 운용(D57)은 자체 엔진의 통합모델 위에서만 된다 — 기존 뷰어로 대신하지 않고 까닭을 알린다.
   if (purpose === 'equip' && (engine === 'aps' || fallback)) {
-    return <EmptyState title="장비 운용은 자체 엔진 통합모델에서 됩니다" desc={engine === 'aps' ? '이 현장의 통합모델은 Autodesk 뷰어로 설정되어 있습니다. 시스템 관리자가 뷰어를 자체 엔진으로 바꾸면 쓸 수 있습니다.' : '통합모델(3D)에 지정한 모델이 아직 없거나 자체 엔진용 타일이 만들어지지 않았습니다. 통합모델(3D) 메뉴에서 먼저 준비해 주세요.'} />;
+    return <EmptyState title="장비 운용은 자체 엔진 통합모델에서 됩니다" desc={engine === 'aps' ? '이 현장의 통합모델은 Autodesk 뷰어로 설정되어 있습니다. 시스템 관리자가 뷰어를 자체 엔진으로 변경하면 쓸 수 있습니다.' : '통합모델(3D)에 지정한 모델이 아직 없거나 자체 엔진용 타일이 생성되지 않았습니다. 통합모델(3D) 메뉴에서 먼저 준비해 주세요.'} />;
   }
   if (engine === 'aps' || apsLink) return <AccModels key={`aps-${purpose}-${projectId}`} autoClash={clash} />;
   if (fallback) {

@@ -396,7 +396,7 @@ export function LabModel() {
   /** 위치 보기: 그 이슈의 객체(간섭 이슈면 둘)를 선택해 화면에. */
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map((x) => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
-    if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
+    if (!ids.length) { setStatus('이 이슈의 객체를 현재 모델에서 찾지 못했습니다.'); return; }
     setSelection(ids); setRevealDb(ids[ids.length - 1]);
     void zoomTo(ids);
   }, [anchors, zoomTo]);
@@ -438,7 +438,7 @@ export function LabModel() {
       const saved = await saveViewFor(issueId, form.title);
       reloadIssues();
       setIssueFormOpen(false);
-      setStatus(saved ? `이슈를 만들었습니다: ${form.title} (현재 뷰 저장)` : `이슈를 만들었습니다: ${form.title}`);
+      setStatus(saved ? `이슈를 등록했습니다: ${form.title} (현재 뷰 저장)` : `이슈를 등록했습니다: ${form.title}`);
     } catch (e) { setStatus(`이슈 생성 실패: ${errMessage(e)}`); }
   }, [selection, index, projectId, authorName, loadBoxes, saveViewFor, reloadIssues]);
 
@@ -447,7 +447,7 @@ export function LabModel() {
     const off: string[] = [];
     if (who !== 'measure' && measuringRef.current) { setMeasuring(false); setMeasurePts([]); off.push('측정'); }
     if (who !== 'zoom' && zoomBox) { setZoomBox(false); setZoomRect(null); off.push('영역 줌'); }
-    if (who !== 'walk' && placingRef.current) { setPlacing(false); off.push('보행 시작 위치 고르기'); }
+    if (who !== 'walk' && placingRef.current) { setPlacing(false); off.push('보행 시작 위치 선택'); }
     if (off.length) setStatus(`${off.join('·')}을(를) 끄고 ${who === 'measure' ? '측정' : who === 'zoom' ? '영역 줌' : '보행'}을 켰습니다.`);
   };
 
@@ -515,7 +515,7 @@ export function LabModel() {
         return;
       }
       if (placingRef.current) {
-        void walkToolRef.current?.startAt(e.clientX, e.clientY).then((ok) => { if (!ok) setStatus('그곳에는 설 곳이 없습니다 — 모델 위를 클릭하세요.'); });
+        void walkToolRef.current?.startAt(e.clientX, e.clientY).then((ok) => { if (!ok) setStatus('해당 위치에 보행 가능한 바닥면이 없습니다 — 모델 위를 클릭하세요.'); });
         return;
       }
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
@@ -621,7 +621,7 @@ export function LabModel() {
     }
     if (!fitted) tool.box();
     setSection((v) => ({ mode: 'box', axis: v?.axis ?? 2, gizmo: v?.gizmo && v.gizmo !== 'rotate' ? v.gizmo : 'scale' }));
-    setStatus(fitted ? '단면 상자: 선택한 객체 둘레(1 m 여유) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 지금 보는 곳 둘레 — 손잡이로 크기·위치·방향 조절');
+    setStatus(fitted ? '단면 상자: 선택한 객체 범위(여유 1 m) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 현재 시야 중심 범위 — 손잡이로 크기·위치·방향 조절');
   }, [boxOf, selection]);
 
   /** 지금 화면(받는 중인 단계가 다 들어온 뒤)을 PNG 로 저장. */
@@ -679,18 +679,18 @@ export function LabModel() {
             <button className={`btn btn--sm${terrainOn ? ' btn--primary' : ''}`} aria-pressed={terrainOn} disabled={!ready} title="지형(항공사진) 표시"
               onClick={() => { const on = !terrainOn; setTerrainOn(on); engineRef.current?.setTerrainShown(on); }}>지형</button>
             <button className="btn btn--sm" disabled={!ready || capturing} onClick={() => void capture()}
-              title="지금 화면을 받는 중인 세밀한 단계까지 다 들어온 뒤 PNG 로 저장">{capturing ? '저장 중…' : '화면 저장'}</button>
+              title="현재 화면을 받는 중인 세밀한 단계까지 다 들어온 뒤 PNG 로 저장">{capturing ? '저장 중…' : '화면 저장'}</button>
             <details className="threed-test2__settings" ref={settingsRef}>
               <summary className="btn btn--sm" title="보기 설정: 단계 기준·외곽선·색 구분·성능 표시">보기 설정</summary>
               <div className="threed-test2__settings-pop">
                 <label className="threed-test2__tier" title="허용 화면 오차: 작을수록 멀리 있는 부분도 곱게 그립니다(1px 가 가장 고움)">
                   단계 기준
                   <select value={tau} onChange={(e) => pickTau(Number(e.target.value))}>
-                    {TAUS.map((v) => <option key={v} value={v}>{v}px{v === 1 ? ' (가장 고움)' : ''}</option>)}
+                    {TAUS.map((v) => <option key={v} value={v}>{v}px{v === 1 ? ' (최고 정밀)' : ''}</option>)}
                   </select>
                 </label>
                 <button className={`btn btn--sm${outlines ? ' btn--primary' : ''}`} aria-pressed={outlines}
-                  title="객체 사이 경계선: 붙어 있거나 겹친 같은 색 구조물을 구분합니다"
+                  title="객체 간 경계선: 인접하거나 겹친 동일 색상 구조물을 구분합니다"
                   onClick={() => { const next = !outlines; setOutlines(next); engineRef.current?.setOutlines(next); remember(LAB_OUTLINE_KEY, next ? '1' : '0'); }}>외곽선</button>
                 <label className="threed-test2__tier" title="색 구분: 파일별 또는 분류(Revit 범주·도면층)별로 칠합니다">
                   색
@@ -702,8 +702,8 @@ export function LabModel() {
                   <input type="checkbox" checked={statsOn} onChange={(e) => { setStatsOn(e.target.checked); remember(LAB_STATS_KEY, e.target.checked ? '1' : '0'); }} />
                   성능 표시
                 </label>
-                <button className="btn btn--sm" disabled={!ready} title="정해진 길을 20초 날아다니며 이 PC 가 1초에 몇 장을 그리는지 재고 기록합니다 — 통합모델(3D)에도 같은 단추가 있어 견줄 수 있습니다"
-                  onClick={() => { setBenchOpen(true); if (settingsRef.current) settingsRef.current.open = false; }}>성능 재기</button>
+                <button className="btn btn--sm" disabled={!ready} title="지정 경로를 20초간 이동하며 이 PC 의 화면 표시 속도(fps)를 측정·기록합니다 — 통합모델(3D)에서도 같은 경로로 측정하여 비교할 수 있습니다"
+                  onClick={() => { setBenchOpen(true); if (settingsRef.current) settingsRef.current.open = false; }}>성능 측정</button>
               </div>
             </details>
             <button className={`btn btn--sm${treeOpen ? ' btn--primary' : ''}`} disabled={!tree} onClick={() => setTreeOpen((o) => !o)}>모델 트리</button>
@@ -712,31 +712,31 @@ export function LabModel() {
               title="이슈 핀 표시/숨김 (객체에 묶인 이슈 — 빨강 미해결·초록 해결, 통합모델(3D)과 같은 이슈)">이슈 핀</button>
             {canEdit && (
               <button className="btn btn--sm" disabled={!tree || selection.length !== 1} onClick={() => setIssueFormOpen(true)}
-                title={selection.length === 1 ? '선택한 객체 위치에 이슈 만들기 (지금 화면이 뷰포인트로 저장됨)' : '객체 하나를 선택하면 그 위치에 이슈를 만들 수 있습니다'}>＋ 이슈</button>
+                title={selection.length === 1 ? '선택한 객체 위치에 이슈 등록 (현재 화면이 뷰포인트로 저장됨)' : '객체를 하나 선택하면 해당 위치에 이슈를 등록할 수 있습니다'}>＋ 이슈</button>
             )}
             <button className={`btn btn--sm${vpOpen ? ' btn--primary' : ''}`} aria-pressed={vpOpen} disabled={!host} onClick={() => setVpOpen((v) => !v)}
-              title="관측점(이름 붙인 시점) 저장·이동 — 통합모델(3D)과 같은 목록">시점</button>
+              title="관측점(저장 시점) 저장·이동 — 통합모델(3D)과 동일 목록">시점</button>
             <button className={`btn btn--sm${measuring ? ' btn--primary' : ''}`} aria-pressed={measuring} disabled={!ready}
               onClick={() => { if (!measuring) takeClicks('measure'); setMeasuring((v) => !v); setMeasurePts([]); setMeasureHover(null); }}
-              title="측정: 거리(두 점)·각도(세 점)·면적(여러 점) — 모델 위를 클릭 (Esc 로 끝)">측정</button>
+              title="측정: 거리(두 점)·각도(세 점)·면적(여러 점) — 모델을 클릭 (Esc로 종료)">측정</button>
             <button className={`btn btn--sm${section ? ' btn--primary' : ''}`} aria-pressed={!!section} disabled={!ready}
               onClick={() => setSection((v) => (v ? null : { mode: 'plane', axis: 2, gizmo: 'translate' }))}
               title="단면: 평면이나 상자로 잘라 안쪽 보기 — 손잡이로 이동·회전·크기 조절">단면</button>
             <button className={`btn btn--sm${walk || placing ? ' btn--primary' : ''}`} aria-pressed={!!walk || placing} disabled={!ready}
-              title="보행 모드: 시작할 곳을 클릭한 뒤 사람 눈높이로 걷기 — W·A·S·D(방향키) 이동, Shift 달리기, Space 점프, 드래그로 둘러보기, 휠로 속도. 중력·충돌(보이는 객체에 막힘, 숨긴 객체는 통과)"
+              title="보행 모드: 시작 위치를 클릭한 뒤 눈높이로 보행 — W·A·S·D(방향키) 이동, Shift 달리기, Space 점프, 드래그로 둘러보기, 휠로 속도. 중력·충돌(보이는 객체에 막힘, 숨긴 객체는 통과)"
               onClick={() => { if (walk) walkToolRef.current?.set(false); else { if (!placing) takeClicks('walk'); setPlacing((p) => !p); } }}>보행</button>
-            <button className="btn btn--sm" disabled={!ready} onClick={() => void openMarkup()} title="마크업: 지금 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
+            <button className="btn btn--sm" disabled={!ready} onClick={() => void openMarkup()} title="마크업: 현재 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
             <details className="threed-test2__settings" ref={toolsRef}>
               <summary className="btn btn--sm" title="영역 줌·분해·층 필터·미니맵">도구</summary>
               <div className="threed-test2__settings-pop">
                 <button type="button" className={`btn btn--sm${zoomBox ? ' btn--primary' : ''}`} disabled={!ready}
-                  onClick={() => { if (!zoomBox) takeClicks('zoom'); setZoomBox((v) => !v); closeTools(); }} title="끌어서 그린 사각형 부분으로 확대">영역 줌</button>
+                  onClick={() => { if (!zoomBox) takeClicks('zoom'); setZoomBox((v) => !v); closeTools(); }} title="드래그한 사각형 영역으로 확대">영역 줌</button>
                 <button type="button" className={`btn btn--sm${explode !== null ? ' btn--primary' : ''}`} disabled={!ready}
-                  onClick={() => { setExplode((v) => (v === null ? 30 : null)); closeTools(); }} title="지금 회전 중심에서 객체를 벌려 보기">분해</button>
+                  onClick={() => { setExplode((v) => (v === null ? 30 : null)); closeTools(); }} title="현재 회전 중심을 기준으로 객체를 분해해 표시">분해</button>
                 <button type="button" className={`btn btn--sm${levelsOpen ? ' btn--primary' : ''}`} disabled={!tree}
-                  onClick={() => { setLevelsOpen((v) => !v); closeTools(); }} title="층(레벨) 속성별로 그 층만 보기">층 필터</button>
+                  onClick={() => { setLevelsOpen((v) => !v); closeTools(); }} title="층(레벨) 속성별로 해당 층만 표시">층 필터</button>
                 <button type="button" className={`btn btn--sm${minimap ? ' btn--primary' : ''}`} disabled={!ready}
-                  onClick={() => { if (minimap) setMinimap(null); else void openMinimap(); closeTools(); }} title="평면 배치와 카메라 위치(누르면 그곳으로)">미니맵</button>
+                  onClick={() => { if (minimap) setMinimap(null); else void openMinimap(); closeTools(); }} title="평면 배치와 카메라 위치(클릭하면 이동)">미니맵</button>
               </div>
             </details>
           </div>
@@ -744,7 +744,7 @@ export function LabModel() {
           <div className="spacer" />
           <span className="muted threed-test2__status">
             {status || (ready && '같은 모델을 새 엔진(WebGPU)으로')}
-            {ready && s && s.wholeTotal > 0 && (s.wholeDone < s.wholeTotal ? ` · 모델 전체를 띄우는 중 ${Math.floor((s.wholeDone / s.wholeTotal) * 100)}%` : ' · 모델 전체를 띄움')}
+            {ready && s && s.wholeTotal > 0 && (s.wholeDone < s.wholeTotal ? ` · 모델 전체를 띄우는 중 ${Math.floor((s.wholeDone / s.wholeTotal) * 100)}%` : ' · 모델 전체 적재 완료')}
             {phase === 'loading' && '시험 데이터를 여는 중…'}
             {phase === 'starting' && 'WebGPU 확인 중…'}
             {built && ready && ` · 데이터 ${new Date(built).toLocaleDateString('ko-KR')}`}
@@ -757,7 +757,7 @@ export function LabModel() {
             <div className="threed-test__empty lab-model__empty">
               <strong>{phase === 'nogpu' ? '이 PC·브라우저에서는 WebGPU 를 쓸 수 없습니다' : '시험 화면을 열지 못했습니다'}</strong>
               <p>{message}</p>
-              {phase === 'nogpu' && <p className="muted">크롬·엣지 최신 버전, 설정의 「하드웨어 가속」 켬을 확인하세요. 주소창에 chrome://gpu 를 열면 WebGPU 줄에서 상태를 볼 수 있습니다. 기존 「통합모델 (3D)」은 그대로 쓸 수 있습니다.</p>}
+              {phase === 'nogpu' && <p className="muted">크롬·엣지 최신 버전, 설정의 「하드웨어 가속」 사용 여부를 확인하세요. 주소창에 chrome://gpu 를 열면 WebGPU 항목에서 상태를 볼 수 있습니다. 기존 「통합모델 (3D)」은 그대로 사용할 수 있습니다.</p>}
             </div>
           )}
           {tree && treeOpen && (
@@ -767,7 +767,7 @@ export function LabModel() {
                 <span className="muted">{(tree.n - 1).toLocaleString()}개 객체</span>
                 <div className="spacer" />
                 {hiddenNodes.size > 0 && (
-                  <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
+                  <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체 모두 표시 (Shift+H)">전체 표시</button>
                 )}
                 <button type="button" className="ic-only" onClick={() => setTreeOpen(false)} aria-label="모델 트리 닫기">✕</button>
               </div>
@@ -809,14 +809,14 @@ export function LabModel() {
               onClose={() => setVpOpen(false)} onStatus={setStatus} />
           )}
           {zoomBox && (
-            <div className="mir-zoombox" aria-label="영역 줌: 확대할 부분을 끌어서 그리세요"
+            <div className="mir-zoombox" aria-label="영역 줌: 확대할 영역을 드래그하세요"
               onPointerDown={(e) => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); setZoomRect({ x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top }); }}
               onPointerMove={(e) => { if (!zoomRect) return; const r = e.currentTarget.getBoundingClientRect(); setZoomRect({ ...zoomRect, x1: e.clientX - r.left, y1: e.clientY - r.top }); }}
               onPointerUp={() => {
                 const z = zoomRect; setZoomRect(null);
                 if (z && Math.abs(z.x1 - z.x0) > 6 && Math.abs(z.y1 - z.y0) > 6) { void engineRef.current?.zoomToRect(z.x0, z.y0, z.x1, z.y1); setZoomBox(false); }
               }}>
-              <span className="mir-zoombox__hint">확대할 부분을 끌어서 그리세요 · <button type="button" className="btn btn--sm" onPointerDown={(e) => e.stopPropagation()} onClick={() => setZoomBox(false)}>취소</button></span>
+              <span className="mir-zoombox__hint">확대할 영역을 드래그하세요 · <button type="button" className="btn btn--sm" onPointerDown={(e) => e.stopPropagation()} onClick={() => setZoomBox(false)}>취소</button></span>
               {zoomRect && <div className="mir-zoombox__rect" style={{ left: Math.min(zoomRect.x0, zoomRect.x1), top: Math.min(zoomRect.y0, zoomRect.y1), width: Math.abs(zoomRect.x1 - zoomRect.x0), height: Math.abs(zoomRect.y1 - zoomRect.y0) }} />}
             </div>
           )}
@@ -839,18 +839,18 @@ export function LabModel() {
                   ))}
                 </span>
                 <button type="button" className={`btn btn--sm${snapOn ? ' btn--primary' : ''}`} onClick={() => setSnapOn((v) => !v)}
-                  title="스냅: 가까운 꼭짓점(□)·모서리 선(◇)에 붙습니다(원본 형상). 끄면 누른 면 위의 점 그대로">스냅 {snapOn ? '켬' : '끔'}</button>
+                  title="스냅: 인접 꼭짓점(□)·모서리(◇)에 맞춥니다(원본 형상). 해제 시 클릭한 지점을 그대로 사용">스냅 {snapOn ? '켬' : '끔'}</button>
                 {measureKind === 'distance' && <span className="mir-seg">{(['free', 'h', 'v'] as const).map((a) => (
                   <button key={a} type="button" className={`btn btn--sm${measureAxis === a ? ' btn--primary' : ''}`} onClick={() => { setMeasureAxis(a); setMeasurePts([]); }}
-                    title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 누른 쪽으로 수평으로 나아가 처음 닿는 객체까지(닿지 않으면 누른 점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 닿는 객체까지(닿지 않으면 누른 점까지의 높이차)'}>
+                    title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 클릭한 방향으로 처음 만나는 객체까지(없으면 클릭 지점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 만나는 객체까지(없으면 클릭 지점까지의 고저차)'}>
                     {a === 'free' ? '자유' : a === 'h' ? '수평' : '수직'}</button>
                 ))}</span>}
                 <span className="muted">{measureKind === 'distance' ? (measurePts.length ? '끝점을 클릭' : '시작점을 클릭')
                   : measureKind === 'angle' ? ['첫 점을 클릭', '꼭짓점을 클릭', '끝점을 클릭'][measurePts.length] ?? ''
-                    : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 누르거나 「닫기」'} · 측정 {measures.length}개</span>
+                    : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 클릭하거나 「닫기」'} · 측정 {measures.length}개</span>
                 {measureKind === 'area' && measurePts.length >= 3 && <button type="button" className="btn btn--sm btn--primary" onClick={closeArea}>닫기</button>}
-                {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>모두 지우기</button>}
-                <button type="button" className="btn btn--sm" onClick={() => { setMeasuring(false); setMeasurePts([]); setMeasureHover(null); }}>끝내기</button>
+                {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>모두 삭제</button>}
+                <button type="button" className="btn btn--sm" onClick={() => { setMeasuring(false); setMeasurePts([]); setMeasureHover(null); }}>종료</button>
               </div>
             )}
             {explode !== null && (
@@ -864,25 +864,25 @@ export function LabModel() {
             {placing && !walk && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="보행 시작 위치">
                 <strong>보행</strong>
-                <span className="muted">시작할 곳을 클릭하세요 (바닥·벽 앞·천장 아래) · 드래그·휠로 찾기 · Esc 취소</span>
-                <button type="button" className="btn btn--sm" title="지금 카메라 아래 바닥에서 시작"
-                  onClick={() => { setPlacing(false); walkToolRef.current?.set(true); }}>지금 위치에서</button>
+                <span className="muted">보행 시작 위치를 클릭하세요 (바닥·벽 앞·천장 아래) · 드래그·휠로 찾기 · Esc 취소</span>
+                <button type="button" className="btn btn--sm" title="현재 카메라 하부 바닥에서 시작"
+                  onClick={() => { setPlacing(false); walkToolRef.current?.set(true); }}>현재 위치에서</button>
                 <button type="button" className="btn btn--sm" onClick={() => setPlacing(false)}>취소</button>
               </div>
             )}
             {walk && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="보행 모드">
                 <strong>보행</strong>
-                <span className="muted">W·A·S·D 이동 · Shift 달리기 · {walk.gravity ? 'Space 점프' : 'Q/E 아래·위'} · 드래그 둘러보기 · 휠 속도</span>
-                <span title="걷는 속도 (휠로 바꿈, Shift 를 누르면 3배)">{walk.speed < 10 ? walk.speed.toFixed(1) : Math.round(walk.speed)} m/s</span>
+                <span className="muted">W·A·S·D 이동 · Shift 달리기 · {walk.gravity ? 'Space 점프' : 'Q/E 하강·상승'} · 드래그 둘러보기 · 휠 속도</span>
+                <span title="보행 속도 (휠로 변경, Shift 를 누르면 3배)">{walk.speed < 10 ? walk.speed.toFixed(1) : Math.round(walk.speed)} m/s</span>
                 <button type="button" className={`btn btn--sm${walk.gravity ? ' btn--primary' : ''}`} aria-pressed={walk.gravity}
-                  title="중력: 바닥을 따라 걷고 45cm 이하 턱은 오르며, 더 높은 곳에서는 떨어집니다. 끄면 Q/E 로 아래·위"
+                  title="중력: 바닥면을 따라 보행하며 45cm 이하 단차는 오르고, 그보다 높은 곳에서는 낙하합니다. 해제하면 Q/E 로 하강·상승"
                   onClick={() => walkToolRef.current?.options({ gravity: !walk.gravity })}>중력</button>
                 <button type="button" className={`btn btn--sm${walk.collide ? ' btn--primary' : ''}`} aria-pressed={walk.collide}
-                  title="충돌: 보이는 객체에 막혀 벽을 따라 미끄러집니다 (숨긴 객체는 통과)"
+                  title="충돌: 표시된 객체는 통과할 수 없습니다(숨긴 객체는 통과)"
                   onClick={() => walkToolRef.current?.options({ collide: !walk.collide })}>충돌</button>
                 <button type="button" className={`btn btn--sm${walk.figure ? ' btn--primary' : ''}`} aria-pressed={walk.figure}
-                  title="캐릭터: 건설 작업자를 뒤에서 따라가며 봅니다(3인칭). 끄면 사람 눈높이에서 봅니다(1인칭)"
+                  title="캐릭터: 작업자 모형을 후방에서 표시합니다(3인칭). 해제 시 눈높이 시점(1인칭)"
                   onClick={() => walkToolRef.current?.options({ figure: !walk.figure })}>캐릭터</button>
                 <label className="threed-test2__height" title="키 (140~200cm, 기본 172.5cm: 대한민국 성인 남성 평균) — 눈높이는 키의 93.6%">
                   키
@@ -907,7 +907,7 @@ export function LabModel() {
                     }} />
                   cm
                 </label>
-                <button type="button" className="btn btn--sm" onClick={() => walkToolRef.current?.set(false)} title="보행 끝내기 (일반 조작으로)">끝내기</button>
+                <button type="button" className="btn btn--sm" onClick={() => walkToolRef.current?.set(false)} title="보행 종료 (일반 조작으로)">종료</button>
               </div>
             )}
             {section && (
@@ -916,34 +916,34 @@ export function LabModel() {
                 <span className="mir-seg">
                   <button type="button" className={`btn btn--sm${section.mode === 'plane' ? ' btn--primary' : ''}`}
                     onClick={() => { sectionToolRef.current?.plane(section.axis); setSection({ ...section, mode: 'plane', gizmo: section.gizmo === 'scale' ? 'translate' : section.gizmo }); }}
-                    title="평면 하나로 자르기">평면</button>
+                    title="단일 평면으로 절단">평면</button>
                   <button type="button" className={`btn btn--sm${section.mode === 'box' ? ' btn--primary' : ''}`} onClick={() => void sectionBoxFit()}
-                    title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '지금 화면 가운데 보는 곳 둘레의 상자 — 손잡이로 크기·위치 조절'}>
-                    {selection.length ? '상자(선택)' : '상자(보는 곳)'}</button>
+                    title={selection.length ? '선택한 객체 범위(여유 1 m)만 표시하는 상자' : '현재 화면 중심 주변 범위의 상자 — 손잡이로 크기·위치 조절'}>
+                    {selection.length ? '상자(선택)' : '상자(시야 중심)'}</button>
                 </span>
                 {section.mode === 'plane' && (
                   <>
                     <span className="mir-seg">
                       {(['X축', 'Y축', '높이'] as const).map((label, a) => (
                         <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
-                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
+                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향 절단(현재 위치)`}>{label}</button>
                       ))}
                     </span>
-                    <button type="button" className="btn btn--sm" onClick={() => sectionToolRef.current?.flip()} title="잘라 내는 쪽 바꾸기">뒤집기</button>
+                    <button type="button" className="btn btn--sm" onClick={() => sectionToolRef.current?.flip()} title="절단 방향 반전">뒤집기</button>
                   </>
                 )}
                 <span className="mir-seg" title="손잡이 종류">
                   {([['translate', '이동'], ['rotate', '회전'], ...(section.mode === 'box' ? [['scale', '크기']] : [])] as [GizmoMode, string][]).map(([g, label]) => (
                     <button key={g} type="button" className={`btn btn--sm${section.gizmo === g ? ' btn--primary' : ''}`}
                       onClick={() => setSection({ ...section, gizmo: section.gizmo === g ? null : g })}
-                      title={`손잡이: ${label} (화살표·고리·상자를 끌기, 다시 누르면 손잡이 숨김)`}>{label}</button>
+                      title={`손잡이: ${label} (화살표·고리·상자를 끌기, 다시 클릭하면 손잡이 숨김)`}>{label}</button>
                   ))}
                 </span>
                 <button type="button" className="btn btn--sm" onClick={() => setSection(null)}>끄기</button>
               </div>
             )}
             {tree && (selection.length > 0 || hiddenNodes.size > 0) && (
-              <div className="threed-test2__selbar" role="toolbar" aria-label="선택과 보이기">
+              <div className="threed-test2__selbar" role="toolbar" aria-label="선택·표시">
                 {selection.length > 0 && (
                   <>
                     <strong>선택 {selection.length.toLocaleString()}개</strong>
@@ -957,11 +957,11 @@ export function LabModel() {
                 {hiddenNodes.size > 0 && (
                   <>
                     <span className="muted">숨김 {hiddenCount.toLocaleString()}개</span>
-                    <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
+                    <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체 모두 표시 (Shift+H)">전체 표시</button>
                   </>
                 )}
                 {visibility.past.length > 0 && hiddenNodes.size > 0 && (
-                  <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨기기·보이기를 한 단계 되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+                  <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨김·표시 한 단계 실행 취소 (Ctrl+Z)">↶ 실행 취소</button>
                 )}
               </div>
             )}
@@ -979,10 +979,10 @@ export function LabModel() {
           {warning && ready && <div className="lab-model__warning" role="status">{warning}</div>}
           {statsOn && s && (
             <div className="threed-test2__stats" aria-live="off">
-              {s.fps} fps · 그래픽 {s.gpuMs ? `${s.gpuMs.total.toFixed(1)} ms` : '-'} · 화면 {s.frameMs} ms · 삼각형 {(s.triangles / 1e6).toFixed(2)}M(+지형 {(s.terrainTriangles / 1e6).toFixed(2)}M) · 덩어리 {s.clusters.toLocaleString()}
+              {s.fps} fps · 그래픽 {s.gpuMs ? `${s.gpuMs.total.toFixed(1)} ms` : '-'} · 화면 {s.frameMs} ms · 삼각형 {(s.triangles / 1e6).toFixed(2)}M(+지형 {(s.terrainTriangles / 1e6).toFixed(2)}M) · 표시 단위 {s.clusters.toLocaleString()}
               {s.moveFrames > 0 && <> · 움직일 때 {s.moveFps} fps</>}
               <br />
-              전체 띄움 {s.wholeTotal ? Math.floor((s.wholeDone / s.wholeTotal) * 100) : 0}%({(s.wholeError * 100).toFixed(0)} cm{s.wholeMs !== null && `, ${(s.wholeMs / 1000).toFixed(1)}초`}) · 받은 {s.loadedMB} MB · 메모리 {s.poolMB} MB · 받는 중 {s.requests} · 첫 그림 {s.firstMs ?? '-'} ms · 또렷 {s.settledMs ?? '-'} ms
+              전체 모델 적재 {s.wholeTotal ? Math.floor((s.wholeDone / s.wholeTotal) * 100) : 0}%({(s.wholeError * 100).toFixed(0)} cm{s.wholeMs !== null && `, ${(s.wholeMs / 1000).toFixed(1)}초`}) · 받은 {s.loadedMB} MB · 메모리 {s.poolMB} MB · 받는 중 {s.requests} · 첫 그림 {s.firstMs ?? '-'} ms · 정밀 표시 {s.settledMs ?? '-'} ms
               <br />
               {s.drawW}×{s.drawH} · 기준 {s.tau}px · {s.gpu || 'GPU'}
             </div>

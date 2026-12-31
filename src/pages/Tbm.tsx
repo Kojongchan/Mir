@@ -113,7 +113,7 @@ export function Tbm() {
       if (picked) await saveTbmArea(openId, picked.view, picked.image).catch((e) => setMsg(`작업 구역 저장 실패: ${errMessage(e)}`));
       const s = await getTbm(openId).catch(() => null);
       if (!alive) return;
-      if (s) { setCur(s); setDirty(false); setTab('content'); if (picked && s.area_view) setMsg('작업 구역을 저장했습니다 — 진행 모드·근로자 화면·일지에 함께 나옵니다.'); }
+      if (s) { setCur(s); setDirty(false); setTab('content'); if (picked && s.area_view) setMsg('작업 구역을 저장했습니다 — 진행 모드·근로자 화면·일지에 함께 표시됩니다.'); }
       void refresh();
       setParams((p) => { const n = new URLSearchParams(p); n.delete('open'); return n; }, { replace: true });
     })();
@@ -166,13 +166,13 @@ export function Tbm() {
   const lang = cur && transLang && cur.languages.includes(transLang) ? transLang : cur?.languages[0] ?? null;
 
   const select = (s: TbmSession | null) => {
-    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 넘어갈까요?')) return false;
+    if (dirty && !window.confirm('저장하지 않은 변경 사항이 있습니다. 저장하지 않고 이동할까요?')) return false;
     setCur(s); setDirty(false); setMore(false); setMsg('');
     return true;
   };
 
   const startNew = async (copyFrom?: TbmSession) => {
-    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 새로 만들까요?')) return;
+    if (dirty && !window.confirm('저장하지 않은 변경 사항이 있습니다. 새 TBM 을 작성할까요?')) return;
     setMsg('');
     try {
       const d = todayKst();
@@ -188,8 +188,8 @@ export function Tbm() {
       });
       await refresh();
       setCur(created); setDirty(false); setTab('content');
-      setMsg(copyFrom ? `「${copyFrom.title}」을 오늘 날짜로 복사했습니다 — 바뀐 작업만 고치세요.` : '');
-    } catch (e) { setMsg(`만들기 실패: ${errMessage(e)}`); }
+      setMsg(copyFrom ? `「${copyFrom.title}」을 금일 일자로 복사했습니다 — 변경된 작업만 수정하세요.` : '');
+    } catch (e) { setMsg(`작성 실패: ${errMessage(e)}`); }
   };
 
   const onSave = async (extra?: Partial<TbmSession>): Promise<TbmSession | null> => {
@@ -211,9 +211,9 @@ export function Tbm() {
   const publish = async (): Promise<TbmSession | null> => {
     if (!cur) return null;
     const missing = cur.languages.filter((l) => cur.lines.some((line) => !cellOf(line, l, cur.translations)?.text));
-    if (missing.length && !window.confirm(`번역이 빈 칸이 있는 언어: ${missing.map((l) => LANG_BY_CODE[l].ko).join(', ')}\n빈 칸은 근로자 화면에 한국어로 보입니다. 게시할까요?`)) return null;
+    if (missing.length && !window.confirm(`미번역 항목이 있는 언어: ${missing.map((l) => LANG_BY_CODE[l].ko).join(', ')}\n미번역 항목은 근로자 화면에 한국어로 표시됩니다. 게시할까요?`)) return null;
     const s = await onSave({ status: 'published', public_code: cur.public_code ?? newPublicCode() });
-    if (s) setMsg('게시했습니다. QR 을 띄우거나 인쇄해 근로자가 휴대폰으로 열게 하세요.');
+    if (s) setMsg('게시했습니다. QR 을 화면에 표시하거나 인쇄해 근로자가 휴대폰으로 접속하도록 안내하세요.');
     return s;
   };
 
@@ -228,7 +228,7 @@ export function Tbm() {
   };
 
   const onDelete = async () => {
-    if (!cur || !window.confirm(`「${cur.title}」을 지울까요? 확인·서명 기록도 함께 지워집니다.`)) return;
+    if (!cur || !window.confirm(`「${cur.title}」을 삭제할까요? 확인·서명 기록도 함께 삭제됩니다.`)) return;
     try {
       for (const p of cur.photos) await removeTbmPhoto(p.path).catch(() => {});
       await deleteTbm(cur.id); setCur(null); setDirty(false); await refresh();
@@ -249,14 +249,14 @@ export function Tbm() {
   const fillBrowser = async (l: LangCode) => {
     if (!cur) return;
     const todo = cur.lines.filter((x) => !cellOf(x, l, cur.translations)?.text);
-    if (!todo.length) { setMsg(`${LANG_BY_CODE[l].ko}: 빈 칸이 없습니다.`); return; }
+    if (!todo.length) { setMsg(`${LANG_BY_CODE[l].ko}: 미번역 항목이 없습니다.`); return; }
     setBusy(true); setMsg(`${LANG_BY_CODE[l].ko} 번역 중… (처음이면 브라우저가 번역 모델을 내려받습니다)`);
     try {
       const out = await browserTranslate(l, todo.map((x) => applyGlossary(x.ko, glossary)));
       const tr: Translations = { ...cur.translations, [l]: { ...(cur.translations[l] ?? {}) } };
       todo.forEach((x, i) => { tr[l]![x.id] = { text: out[i], src: 'browser', ok: false }; });
       patch({ translations: tr });
-      setMsg(`${LANG_BY_CODE[l].ko}: ${todo.length}줄 번역했습니다(검수 필요).`);
+      setMsg(`${LANG_BY_CODE[l].ko}: ${todo.length}건을 번역했습니다(검수 필요).`);
     } catch (e) { setMsg(`브라우저 번역 실패: ${errMessage(e)}`); }
     finally { setBusy(false); }
   };
@@ -292,14 +292,14 @@ export function Tbm() {
     if (!fresh) return;
     if (!dirtyRef.current) {
       setCur((x) => (x && x.id === fresh.id ? fresh : x));
-      setMsg('Claude 가 번역을 저장했습니다 — 「Claude」 표시 칸을 확인하고 「검수」를 눌러 주세요.');
+      setMsg('Claude 가 번역을 저장했습니다 — 「Claude」 표시 칸을 확인하고 「검수」를 클릭하세요.');
       void refresh();
       return;
     }
     const n = mergeClaudeCells(c, fresh.translations, siteRef.current).merged;
     if (!n) return;
     setCur((x) => (x && x.id === c.id ? { ...x, translations: mergeClaudeCells(x, fresh.translations, siteRef.current).translations } : x));
-    setMsg(`Claude 번역 ${n}칸을 화면에 합쳤습니다 — 고치던 내용과 함께 「저장」을 눌러 주세요.`);
+    setMsg(`Claude 번역 ${n}건을 화면에 반영했습니다 — 수정 중인 내용과 함께 「저장」을 클릭하세요.`);
   }, [refresh]);
   useEffect(() => {
     if (!claudeSince) return;
@@ -324,15 +324,15 @@ export function Tbm() {
   const askClaude = () => {
     if (!cur) return;
     const n = Object.values(claudeTodo(cur, site)).reduce((k, ids) => k + (ids?.length ?? 0), 0);
-    if (!n) { setMsg('Claude 가 채울 칸이 없습니다(빈 칸·검수 안 된 기계 번역이 없음).'); return; }
+    if (!n) { setMsg('Claude로 번역할 항목이 없습니다(미번역·미검수 항목 없음).'); return; }
     const { opened, copied } = openClaude(tbmClaudeRequest(cur, cur.languages.map((l) => LANG_BY_CODE[l].ko), n));
     if (dirty) void onSave();
     setClaudeSince(new Date(Date.now() - 5_000).toISOString());
     setClaudeLog([]);
     setMsg(opened
-      ? 'Claude 창에 요청문을 넣었습니다 — 보내면 번역이 저장되는 대로 이 표가 바뀝니다. 처음이면 「연결 설정」에서 내 Claude 에 MIR 연결을 먼저 등록하세요.'
-      : '팝업이 막혔습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.');
-    void copied.then((ok) => { if (!ok && opened) setMsg('Claude 창을 열었습니다. 요청문이 안 들어가 있으면 한 번 더 눌러 주세요(클립보드 권한 없음).'); });
+      ? 'Claude 창에 요청문을 입력했습니다 — 보내면 번역이 저장되는 대로 이 표가 변경됩니다. 처음이면 「연결 설정」에서 내 Claude 에 MIR 연결을 먼저 등록하세요.'
+      : '팝업이 막혔습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용한 뒤 다시 클릭하세요.');
+    void copied.then((ok) => { if (!ok && opened) setMsg('Claude 창을 열었습니다. 요청문이 입력되지 않은 경우 한 번 더 클릭하세요(클립보드 권한 없음).'); });
   };
 
   // ---------- 사진 ----------
@@ -346,16 +346,16 @@ export function Tbm() {
       const photos = [...(fresh?.photos ?? cur.photos), ...added];
       const saved = await saveTbm(cur.id, { photos });
       setCur((c) => (c && c.id === saved.id ? { ...c, photos: saved.photos, updated_at: saved.updated_at } : c));
-    } catch (e) { setMsg(`사진 올리기 실패: ${errMessage(e)}`); }
+    } catch (e) { setMsg(`사진 업로드 실패: ${errMessage(e)}`); }
     finally { setUploading(false); }
   };
   const removePhoto = async (path: string) => {
-    if (!cur || !window.confirm('이 사진을 지울까요?')) return;
+    if (!cur || !window.confirm('이 사진을 삭제할까요?')) return;
     try {
       await removeTbmPhoto(path).catch(() => {});
       const saved = await saveTbm(cur.id, { photos: cur.photos.filter((p) => p.path !== path) });
       setCur((c) => (c && c.id === saved.id ? { ...c, photos: saved.photos, updated_at: saved.updated_at } : c));
-    } catch (e) { setMsg(`사진 지우기 실패: ${errMessage(e)}`); }
+    } catch (e) { setMsg(`사진 삭제 실패: ${errMessage(e)}`); }
   };
 
   // ---------- 메뉴 연계 ④: 전 공사일보의 「내일 작업 예정」 → 오늘 작업 초안 ----------
@@ -442,8 +442,8 @@ export function Tbm() {
         },
       }, profile?.full_name ?? profile?.username ?? null);
       setReportIssues((m) => ({ ...m, [a.id]: id }));
-      setMsg(`${a.worker_name} 의 제보를 안전 이슈로 만들었습니다${cur.area_view ? ' — 작업 위치(3D)가 함께 붙었습니다' : ''}${ko || a.lang === 'ko' ? '' : ' (이 브라우저에 번역 모델이 없어 제목은 원문입니다 — 「한국어로」로 번역해 이슈를 고칠 수 있습니다)'}.`);
-    } catch (e) { setMsg(`이슈 만들기 실패: ${errMessage(e)}`); }
+      setMsg(`${a.worker_name} 의 제보를 안전 이슈로 등록했습니다${cur.area_view ? ' — 작업 위치(3D)가 함께 첨부되었습니다' : ''}${ko || a.lang === 'ko' ? '' : ' (이 브라우저에 번역 모델이 없어 제목은 원문입니다 — 「한국어로」로 번역해 이슈를 수정할 수 있습니다)'}.`);
+    } catch (e) { setMsg(`이슈 등록 실패: ${errMessage(e)}`); }
     finally { setIssueBusy(null); }
   };
 
@@ -466,16 +466,16 @@ export function Tbm() {
   const showArea = () => {
     const v = cur?.area_view;
     if (!v) return;
-    if (dirty && !window.confirm('저장하지 않은 변경이 있습니다. 3D 화면으로 넘어갈까요?')) return;
+    if (dirty && !window.confirm('저장하지 않은 변경 사항이 있습니다. 저장하지 않고 3D 화면으로 이동할까요?')) return;
     openBimView(navigate, projectId, v);
   };
   const clearArea = async () => {
-    if (!cur || !window.confirm('작업 구역(3D 화면)을 지울까요?')) return;
+    if (!cur || !window.confirm('작업 구역(3D 화면)을 삭제할까요?')) return;
     try {
       await saveTbmArea(cur.id, null, null);
       const fresh = await getTbm(cur.id);
       if (fresh) setCur((c) => (c && c.id === fresh.id ? { ...c, area_view: null, updated_at: fresh.updated_at } : c));
-    } catch (e) { setMsg(`작업 구역 지우기 실패: ${errMessage(e)}`); }
+    } catch (e) { setMsg(`작업 구역 삭제 실패: ${errMessage(e)}`); }
   };
 
   const grouped = useMemo(() => {
@@ -498,11 +498,11 @@ export function Tbm() {
       <div className="tbm-top">
         <div className="tbm-top__title">
           <h1 className="dash-h1">안전·TBM <span className="tbm-test">시험</span></h1>
-          <p className="muted">작업 전 안전점검회의 — 오늘 작업과 위험을 근로자 언어로 보여 주고 읽어 주며, 휴대폰으로 확인·서명을 받습니다.</p>
+          <p className="muted">작업 전 안전점검회의 — 금일 작업과 위험요인을 근로자 언어로 표시하고 음성으로 안내하며, 휴대폰으로 확인·서명을 받습니다.</p>
         </div>
         {canEdit && (
           <div className="tbm-top__actions">
-            <button type="button" className="btn" disabled={!list.length} onClick={() => void startNew(list[0])} title="가장 최근 TBM 을 오늘 날짜로 복사(작업·위험·언어·번역)"><TbmIcon name="copy" size={16} />최근 TBM 복사</button>
+            <button type="button" className="btn" disabled={!list.length} onClick={() => void startNew(list[0])} title="최근 TBM 을 금일 일자로 복사(작업·위험요인·언어·번역)"><TbmIcon name="copy" size={16} />최근 TBM 복사</button>
             <button type="button" className="btn btn--primary" onClick={() => void startNew()}><TbmIcon name="plus" size={16} />새 TBM</button>
           </div>
         )}
@@ -511,7 +511,7 @@ export function Tbm() {
 
       <div className="tbm-layout">
         <aside className="tbm-list" aria-label="TBM 목록">
-          {list.length === 0 && <p className="muted tbm-list__empty">아직 없습니다. 「새 TBM」으로 시작하세요.</p>}
+          {list.length === 0 && <p className="muted tbm-list__empty">작성된 TBM 이 없습니다. 「새 TBM」으로 시작하세요.</p>}
           {grouped.map(([day, items]) => (
             <div key={day} className="tbm-list__group">
               <h4>{day}</h4>
@@ -530,8 +530,8 @@ export function Tbm() {
         {!cur || !ctl ? (
           <section className="tbm-blank">
             <span className="tbm-blank__icon"><TbmIcon name="hardhat" size={36} /></span>
-            <h3>오늘 TBM 을 시작하세요</h3>
-            <p>① 오늘 작업과 위험을 고르고 → ② 근로자 언어로 번역·검수 → ③ 조회장에서 큰 화면으로 진행하고 QR 로 휴대폰 연결 → ④ 확인·서명과 사진을 일지로 남깁니다.</p>
+            <h3>금일 TBM을 시작하세요</h3>
+            <p>① 금일 작업과 위험요인 선택 → ② 근로자 언어로 번역·검수 → ③ 조회장 큰 화면으로 진행, QR 로 근로자 휴대폰 연결 → ④ 확인·서명과 사진을 TBM 일지로 저장</p>
             {canEdit && <button type="button" className="btn btn--primary" onClick={() => void startNew()}><TbmIcon name="plus" size={16} />새 TBM</button>}
           </section>
         ) : (
@@ -548,7 +548,7 @@ export function Tbm() {
                     {cur.status !== 'published' ? (
                       <button type="button" className="btn" disabled={busy} onClick={() => void publish()}><TbmIcon name="qr" size={16} />게시</button>
                     ) : dirty ? (
-                      <button type="button" className="btn" disabled={busy} onClick={() => void onSave()}><TbmIcon name="refresh" size={16} />고친 내용 게시</button>
+                      <button type="button" className="btn" disabled={busy} onClick={() => void onSave()}><TbmIcon name="refresh" size={16} />수정 내용 게시</button>
                     ) : null}
                     <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void present()}><TbmIcon name="monitor" size={16} />진행 모드</button>
                     <div className="tbm-more">
@@ -557,7 +557,7 @@ export function Tbm() {
                         <div className="tbm-more__menu" role="menu">
                           <button type="button" role="menuitem" onClick={() => doPrint('log')}><TbmIcon name="printer" size={15} />TBM 일지 출력</button>
                           {cur.public_code && <button type="button" role="menuitem" onClick={() => doPrint('qr')}><TbmIcon name="qr" size={15} />QR 안내문 출력</button>}
-                          <button type="button" role="menuitem" onClick={() => void startNew(cur)}><TbmIcon name="copy" size={15} />오늘 날짜로 복사</button>
+                          <button type="button" role="menuitem" onClick={() => void startNew(cur)}><TbmIcon name="copy" size={15} />금일 일자로 복사</button>
                           {cur.status === 'published' && <button type="button" role="menuitem" onClick={() => { setMore(false); void onSave({ status: 'closed' }).then((s) => { if (s) setMsg('마감했습니다. 근로자 화면이 닫혔습니다.'); }); }}><TbmIcon name="clock" size={15} />마감</button>}
                           <button type="button" role="menuitem" className="is-danger" onClick={() => { setMore(false); void onDelete(); }}><TbmIcon name="trash" size={15} />삭제</button>
                         </div>
@@ -576,7 +576,7 @@ export function Tbm() {
 
             <nav className="tbm-tabs" role="tablist" aria-label="TBM 단계">
               {TABS.map((t, i) => {
-                const badge = t.key === 'translate' ? (gaps ? `빈 칸 ${gaps}` : cur.languages.length ? '완료' : '') : t.key === 'record' ? (acks.length ? `${acks.length}명` : '') : t.key === 'run' ? (cur.status === 'published' ? 'QR 열림' : '') : `${cur.lines.length}줄`;
+                const badge = t.key === 'translate' ? (gaps ? `미번역 ${gaps}` : cur.languages.length ? '완료' : '') : t.key === 'record' ? (acks.length ? `${acks.length}명` : '') : t.key === 'run' ? (cur.status === 'published' ? 'QR 열림' : '') : `${cur.lines.length}건`;
                 return (
                   <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tbm-tab${tab === t.key ? ' is-on' : ''}`} onClick={() => setTab(t.key)}>
                     <span className="tbm-tab__no">{i + 1}</span>
@@ -594,7 +594,7 @@ export function Tbm() {
                 <TranslateTab ctl={ctl} lang={lang} setLang={setTransLang} avail={avail} onBrowser={(l) => void fillBrowser(l)} onClaude={askClaude}
                   onConnect={() => setMcpOpen(true)} claudeOn={!!claudeSince} claudeLog={claudeLog} onStopClaude={() => setClaudeSince(null)} onCommit={commitCell} />
               )}
-              {tab === 'translate' && !lang && <p className="tbm-empty-line">① 내용 탭에서 근로자 언어를 골라 주세요.</p>}
+              {tab === 'translate' && !lang && <p className="tbm-empty-line">① 내용 탭에서 근로자 언어를 선택하세요.</p>}
               {tab === 'run' && <RunTab ctl={ctl} qr={qr} url={url} onPresent={() => void present()} onPublish={() => void publish()} onDeviceSign={() => setSigning(true)} onPrintQr={() => doPrint('qr')} />}
               {tab === 'record' && <RecordTab ctl={ctl} acks={acks} onRefreshAcks={reloadAcks} photoUrls={photoUrls} onAddPhotos={(f) => void addPhotos(f)} onRemovePhoto={(p) => void removePhoto(p)} onPrintLog={() => doPrint('log')} uploading={uploading} />}
             </div>

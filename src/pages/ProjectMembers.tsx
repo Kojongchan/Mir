@@ -79,7 +79,7 @@ export function ProjectMembers() {
         role: nu.role,
       });
       setNu({ username: '', fullName: '', password: '', role: 'viewer' });
-      ok('새 사용자를 만들고 이 프로젝트에 배정했습니다.');
+      ok('신규 사용자를 등록하고 이 프로젝트에 배정했습니다.');
       reload();
     } catch (e) { err(e); } finally { setBusy(false); }
   };
@@ -144,7 +144,7 @@ export function ProjectMembers() {
 
       {/* 신규 계정 생성 + 배정 */}
       <section className="admin-card">
-        <h3 style={{ marginTop: 0, fontSize: 14 }}>신규 사용자 만들기 (이 프로젝트에 배정)</h3>
+        <h3 style={{ marginTop: 0, fontSize: 14 }}>신규 사용자 등록 (이 프로젝트에 배정)</h3>
         <div className="admin-form-row">
           <input placeholder="아이디 (한글 가능)" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
           <input placeholder="표시이름" value={nu.fullName} onChange={(e) => setNu({ ...nu, fullName: e.target.value })} />

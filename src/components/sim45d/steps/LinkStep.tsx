@@ -123,7 +123,7 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
       </div>
     );
   }
-  if (!models.length) return <p className="sim-step__empty">자료 준비에서 BIM 모델을 고르세요.</p>;
+  if (!models.length) return <p className="sim-step__empty">자료 준비에서 BIM 모델을 선택하세요.</p>;
 
   return (
     <div className="sim-step">
@@ -136,14 +136,14 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
           </label>
           <label className="sim-form__wide">대상 WBS(이 아래 작업에만 연결)
             <select value={root} onChange={e => { setRoot(e.target.value); setResults(null); }}>
-              <option value="">— 고르세요 —</option>
+              <option value="">— 선택하세요 —</option>
               {wbs.nodes.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
             </select>
           </label>
         </div>
         <div className="sim-step__actions">
           <button className="btn btn--sm" disabled={!model?.urn || !!loading} onClick={() => void load()}
-            title={model?.urn ? '' : '이 파일은 URN 없이 골라졌습니다 — 자료 준비에서 다시 고르세요'}>모델 객체 읽기</button>
+            title={model?.urn ? '' : '이 파일은 URN 없이 선택되었습니다 — 자료 준비에서 다시 선택하세요'}>모델 객체 읽기</button>
           <button className="btn btn--sm btn--primary" disabled={!objects || !root} onClick={run}>자동 연결</button>
           {loading && <span className="muted" aria-live="polite">{loading}</span>}
           {objects && <span className="muted">객체 {objects.length.toLocaleString()} · 체적 없음 {objects.filter(o => o.volume == null).length.toLocaleString()}</span>}
@@ -155,16 +155,16 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
           <h4>연결 {stats.linked.toLocaleString()} / {results.length.toLocaleString()} · 미정 {stats.open}</h4>
           {match && (match.matched > 0 || match.split.length > 0) && (
             <p>모델의 실제 IPS 코드로 맞춘 작업 <strong>{match.matched}</strong>개
-              <span className="muted"> — 저장하면 채택안이 이 코드로 나갑니다(P6·모델 반영·4D 가 같은 ID). 묶음이 달라 엔진 코드로 남는 작업 {match.unmatched}개
+              <span className="muted"> — 저장하면 채택안에 이 코드가 적용됩니다(P6·모델 반영·4D 가 같은 ID). 작업 구분이 달라 자동 코드로 유지되는 작업 {match.unmatched}개
                 {match.split.length > 0 && `(예: 모델 코드 ${match.split[0].real} 가 ${match.split[0].draft.slice(0, 4).join('·')}${match.split[0].draft.length > 4 ? '…' : ''} 에 나뉨)`}.</span></p>
           )}
           {stats.hadCode > 0 && (
-            <p>모델에 이미 들어 있던 코드 {stats.hadCode.toLocaleString()}개와 비교: <span className="sim-ok">같음 {stats.agree.toLocaleString()}</span> · <span className="sim-error">다름 {stats.differ}</span>
-              <span className="muted"> — 다른 것은 사람 입력 오류이거나 규칙 오류입니다. 아래에서 객체의 개소(Level7)와 함께 확인하세요.</span></p>
+            <p>모델에 기입력된 코드 {stats.hadCode.toLocaleString()}개와 비교: <span className="sim-ok">같음 {stats.agree.toLocaleString()}</span> · <span className="sim-error">다름 {stats.differ}</span>
+              <span className="muted"> — 불일치는 입력 오류 또는 규칙 오류입니다. 아래에서 객체의 개소(Level7)와 함께 확인하세요.</span></p>
           )}
           {stats.diffs.length > 0 && (
             <details className="sim-step__details" open={stats.diffs.length <= 20}>
-              <summary>코드가 다른 객체 {stats.diffs.length}</summary>
+              <summary>코드 불일치 객체 {stats.diffs.length}</summary>
               <div className="sim-table-wrap">
                 <table className="sim-table">
                   <thead><tr><th>객체</th><th>객체명칭</th><th>Level7</th><th>모델 코드</th><th>자동</th><th>근거</th></tr></thead>
@@ -192,7 +192,7 @@ export function LinkStep({ projectId, canEdit, data, persist, sim, setStatus, op
             <AiStatus busy={ai.busy} error={ai.error} />
           </div>
           {aiLinks.size > 0 && (
-            <AiBox title={`AI 가 고른 연결 ${aiLinks.size}개(규칙 미정분)`} usage={ai.usage}>
+            <AiBox title={`AI 가 선택한 연결 ${aiLinks.size}개(규칙 미정분)`} usage={ai.usage}>
               <ul className="sim-list">{[...aiLinks].slice(0, 30).map(([id, l]) => <li key={id}>{objects?.find(o => String(o.id) === id)?.name} → {l.code} — {l.reason}</li>)}</ul>
             </AiBox>
           )}

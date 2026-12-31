@@ -132,7 +132,7 @@ export function PropertyPanel({ part, tree, selected, selection, unindexed, load
             </button>
             {onSelectMany && (
               <button type="button" className="btn btn--sm" disabled={!result.total} onClick={e => onSelectMany(result.ids, additive(e), valuePending ? undefined : { q: term, value: byValue })}
-                title="검색된 객체를 모두 선택합니다 — 선택한 뒤 숨기기·선택만 보기 (Ctrl+클릭: 지금 선택에 더하기)">모두 선택</button>
+                title="검색된 객체를 모두 선택합니다 — 선택한 뒤 숨기기·선택만 보기 (Ctrl+클릭: 현재 선택에 추가)">모두 선택</button>
             )}
             <button type="button" className="btn btn--sm" disabled={!result.total} onClick={() => onZoom(result.ids)} title="검색된 객체가 모두 보이도록 확대">확대</button>
           </div>
@@ -152,14 +152,14 @@ export function PropertyPanel({ part, tree, selected, selection, unindexed, load
             {result.total > SHOWN && <li className="muted prop-panel__more">외 {(result.total - SHOWN).toLocaleString()}건 (강조·확대는 전체에 적용)</li>}
           </ul>
         )}
-        {part === 'search' && !result && <p className="muted prop-panel__hint">이름·유형으로 부재를 찾습니다. 여러 단어를 쓰면 모두 든 것만 나옵니다.</p>}
+        {part === 'search' && !result && <p className="muted prop-panel__hint">이름·유형으로 부재를 검색합니다. 여러 단어를 입력하면 모두 포함된 부재만 표시합니다.</p>}
       </div>}
 
       {part !== 'search' && <div className="prop-panel__body">
         {selection && selection.length > 1 ? (
           <>
             <div className="prop-panel__title"><strong>{selection.length.toLocaleString()}개 선택</strong></div>
-            <p className="muted prop-panel__hint">속성은 하나를 고르면 표시됩니다. Ctrl+클릭으로 선택에 더하거나 뺍니다.</p>
+            <p className="muted prop-panel__hint">속성은 하나를 선택하면 표시됩니다. Ctrl+클릭으로 선택에 추가하거나 제외합니다.</p>
             <ul className="prop-panel__results prop-panel__chosen">
               {selection.slice(0, SHOWN).map(id => (
                 <li key={id}>

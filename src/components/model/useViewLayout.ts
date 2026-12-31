@@ -5,10 +5,10 @@ import { keep, stored } from '../sim45d/stored';
 /** 3D 화면의 배치(D55): 3D 크게 · 3D + 공정표 · 공정표 크게 · 나란히(큰 모니터). */
 export type ViewMode = 'view' | 'gantt' | 'table' | 'side';
 export const VIEW_MODES: readonly { key: ViewMode; label: string; title: string }[] = [
-  { key: 'view', label: '3D 크게', title: '3D 와 시간 막대만' },
-  { key: 'gantt', label: '3D + 공정표', title: '아래에 공정표 — 윗변을 끌어 높이를 바꿉니다' },
-  { key: 'table', label: '공정표 크게', title: '공정표·내역·물량을 크게' },
-  { key: 'side', label: '나란히', title: '왼쪽 공정표, 오른쪽 3D — 가운데 선을 끌어 폭을 바꿉니다' },
+  { key: 'view', label: '3D 확대', title: '3D 와 시간 막대만' },
+  { key: 'gantt', label: '3D + 공정표', title: '아래에 공정표 — 상단 경계를 드래그해 높이를 조절합니다' },
+  { key: 'table', label: '공정표 확대', title: '공정표·내역·물량 확대' },
+  { key: 'side', label: '나란히', title: '왼쪽 공정표, 오른쪽 3D — 가운데 경계를 드래그해 폭을 조절합니다' },
 ];
 const MODE_KEY = 'mir.view.mode', SIZE_KEY = (m: ViewMode) => `mir.view.size.${m}`;
 /** 새 배치를 쓰는 가장 좁은 폭, 「나란히」를 쓰는 가장 좁은 폭. */

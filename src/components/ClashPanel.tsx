@@ -753,7 +753,7 @@ function ClashIssueModal({
   const [description, setDescription] = useState(
     `A: ${row.a.name || '(이름없음)'} [${row.a.category} #${row.a.expressID}]\n` +
       `B: ${row.b.name || '(이름없음)'} [${row.b.category} #${row.b.expressID}]\n` +
-      `관통깊이 ${row.depth.toFixed(3)}m\n\n조치사항: `,
+      `간섭깊이 ${row.depth.toFixed(3)}m\n\n조치사항: `,
   );
   const [priority, setPriority] = useState<IssuePriority>('high');
   const [assigneeId, setAssigneeId] = useState('');

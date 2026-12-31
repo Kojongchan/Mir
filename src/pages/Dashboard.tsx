@@ -236,7 +236,7 @@ export function Dashboard() {
       <section className="bento-grid">
         {/* HERO — 전체 진행률 */}
         <article className="bento-hero">
-          <div className="kpi__label">{autoP ? '공정률 (자동 계산)' : '전체 진행률'}</div>
+          <div className="kpi__label">{autoP ? '공정률 (자동 계산)' : '전체 공정률'}</div>
           <div className="kpi__value tabular">
             {auto.loading ? '…' : autoP ? (autoP.known || nowLine?.editId ? progress.toFixed(1) : '—') : progress.toFixed(0)}<span className="unit">%</span>
           </div>
@@ -292,7 +292,7 @@ export function Dashboard() {
 
         {/* CHART — 공사일지 인력 추이 (단일 계열: 범례 없음) */}
         <article className="bento-chart card">
-          <h3>공사일지 현황 <span className="muted">(투입 인력 추이)</span></h3>
+          <h3>공사일보 현황 <span className="muted">(투입 인력 추이)</span></h3>
           <div className="dash-chart">
             {manpowerData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
@@ -376,7 +376,7 @@ export function Dashboard() {
           <div className="dash-edit-row">
             <label>착공일<input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></label>
             <label>준공 예정<input type="date" value={draft.end_date} onChange={(e) => setDraft({ ...draft, end_date: e.target.value })} /></label>
-            {!autoP && <label>전체 진행률(%)<input type="number" min={0} max={100} step={0.1} value={draft.progress_pct} onChange={(e) => setDraft({ ...draft, progress_pct: Number(e.target.value) })} /></label>}
+            {!autoP && <label>전체 공정률(%)<input type="number" min={0} max={100} step={0.1} value={draft.progress_pct} onChange={(e) => setDraft({ ...draft, progress_pct: Number(e.target.value) })} /></label>}
             <button className="primary" onClick={onSaveInfo}>저장</button>
           </div>
           <div className="dash-edit-row">
@@ -419,7 +419,7 @@ export function Dashboard() {
       )}
 
       {/* ---- 월별 실적 편집 표 — 자동 계산이 되는 현장은 공정현황의 「고치기」로 ---- */}
-      {edit && autoP && <p className="muted">공정률은 공정현황에서 자동으로 계산됩니다. 고칠 달이 있으면 <button className="cde-link" onClick={() => navigate(`/project/${projectId}/schedule`)}>공정현황 → 고치기</button>를 쓰세요.</p>}
+      {edit && autoP && <p className="muted">공정률은 공정현황에서 자동으로 계산됩니다. 수정할 월은 <button className="cde-link" onClick={() => navigate(`/project/${projectId}/schedule`)}>공정현황 → 수정</button>에서 입력하세요.</p>}
       {edit && !autoP && (
         <section className="dash-edit card">
           <h3>월별 계획·실적·기성 입력</h3>

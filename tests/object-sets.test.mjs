@@ -56,7 +56,7 @@ test('손으로 고른 부재는 GlobalId 로, 이름이 하나뿐인 가지는 
   assert.deepEqual(parts, [{ t: 'node', path: ['통합.nwd', '교량.nwc', '기둥'] }, { t: 'ids', ids: ['G7', 'G8'] }]);
   const r = await O.resolveParts(parts, v2.ctx);
   assert.deepEqual(sorted(r), [4, 9]);
-  assert.deepEqual(r.missed, ['고른 부재 1개']); // 없어진 부재를 알린다
+  assert.deepEqual(r.missed, ['선택한 부재 1개']); // 없어진 부재를 알린다
 });
 
 test('검색으로 모두 고른 것은 검색식으로, 못 찾으면 그 이름을 알린다', async () => {
@@ -69,7 +69,7 @@ test('검색으로 모두 고른 것은 검색식으로, 못 찾으면 그 이�
 
 test('너무 많이 고르면 저장하지 않고 방법을 알려 준다 · 저장값은 아는 모양만', async () => {
   const many = Array.from({ length: O.MAX_PICKED + 1 }, () => 9);
-  await assert.rejects(O.partsOfSelection(many, {}, v1.tree, v1.ext), /구조물 순/);
+  await assert.rejects(O.partsOfSelection(many, {}, v1.tree, v1.ext), /구조물별/);
   await assert.rejects(O.partsOfSelection([4], {}, v1.tree, async () => null), /GlobalId/);
   assert.deepEqual(O.cleanParts([{ t: 'place', path: ['가', 3, ''] }, { t: 'x' }, null, { t: 'find', q: ' ' }, { t: 'ids', ids: [] }]), [{ t: 'place', path: ['가'] }]);
   assert.equal(O.partsText([{ t: 'place', path: ['가람교', '하부공', 'P1'] }, { t: 'find', q: '받침', value: true }]), '하부공 › P1, 검색 「받침」');

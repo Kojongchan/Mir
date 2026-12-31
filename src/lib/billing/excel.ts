@@ -26,7 +26,7 @@ export function roundSheets(r: RoundResult, form: BillingForm): ExcelSheet[] {
     const n = det.length + 1;
     // 다 끝난 항목은 계약 금액 그대로, 아니면 수량 × 단가 버림 — 화면과 같은 규칙.
     const done = l.cq >= l.qty && !l.gone, cum: Cell = l.gone || l.cq === 0 ? l.ca : done ? { f: `H${n}`, v: l.ca } : Math.trunc(l.cq * l.price + 1e-6) === l.ca ? { f: `TRUNC(M${n}*F${n}+0.000001)`, v: l.ca } : l.ca;
-    det.push([l.section, l.group, l.name, l.spec, l.unit, l.price, l.qty, l.amt, l.pq, l.pa, { f: `M${n}-I${n}`, v: l.cq - l.pq }, { f: `N${n}-J${n}`, v: l.ca - l.pa }, l.cq, cum, { f: `G${n}-M${n}`, v: l.qty - l.cq }, { f: `H${n}-N${n}`, v: l.amt - l.ca }, l.gone ? '지금 내역에 없음' : l.edited ? `정산${l.why ? `: ${l.why}` : ''}` : '']);
+    det.push([l.section, l.group, l.name, l.spec, l.unit, l.price, l.qty, l.amt, l.pq, l.pa, { f: `M${n}-I${n}`, v: l.cq - l.pq }, { f: `N${n}-J${n}`, v: l.ca - l.pa }, l.cq, cum, { f: `G${n}-M${n}`, v: l.qty - l.cq }, { f: `H${n}-N${n}`, v: l.amt - l.ca }, l.gone ? '현재 내역서에 없음' : l.edited ? `정산${l.why ? `: ${l.why}` : ''}` : '']);
   }
   const last = det.length, col = (c: string, v: number): Cell => (lines.length ? { f: `SUM(${c}${first}:${c}${last})`, v } : 0);
   const t = lines.reduce((s, l) => ({ a: s.a + l.amt, p: s.p + l.pa, c: s.c + l.ca }), { a: 0, p: 0, c: 0 });
@@ -35,7 +35,7 @@ export function roundSheets(r: RoundResult, form: BillingForm): ExcelSheet[] {
   const act: Cell[][] = [[`${name} 작업별 실적`], [`기준일 ${r.basis}`], ['구간', '작업', '작업 코드', '배분 공사비', '전회 %', '기록 %', '금회 %', '누계 %', '근거']];
   for (const a of r.acts) if (a.pct || a.prev) act.push([a.where, a.name, a.code, a.amount, a.prev / 100, a.rec === null ? null : a.rec / 100, (a.pct - a.prev) / 100, a.pct / 100, a.edited ? `정산${a.why ? `: ${a.why}` : ''}` : '실적 기록']);
 
-  const claim: Cell[][] = [[`${name} 기성금 청구`], ['단위 원'], ['계약상대자', '지분(%)', '기성금액', '받은 선금', '전회까지 정산', '금회 선금 정산', '청구금액', '공급가액', '부가세']];
+  const claim: Cell[][] = [[`${name} 기성금 청구`], ['단위 원'], ['계약상대자', '지분(%)', '기성금액', '선금 수령액', '전회까지 정산', '금회 선금 정산', '청구금액', '공급가액', '부가세']];
   for (const c of r.claims) claim.push([c.company, c.share, c.amount, c.advance, c.settledBefore, c.settled, c.claim, c.supply, c.vat]);
 
   return [

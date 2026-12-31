@@ -30,7 +30,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
   const works = useMemo(() => (r && s ? workRows(r, s, p6Cost(s)?.byCode ?? null) : []), [r, s]);
   const other = lineOf(name) === '상선' ? '하선' : lineOf(name) === '하선' ? '상선' : null;
 
-  const save = (next: QtySplitData, what: string) => persist(appendLog({ ...data, qtySplit: next }, '사람', what));
+  const save = (next: QtySplitData, what: string) => persist(appendLog({ ...data, qtySplit: next }, '담당자', what));
   const diff = sim.check ? checkSummary(sim.check.rows, sim.check.saved, QTY_TOLERANCE) : null;
 
   /** 같은 다리 반대 노선 대상의 분개를 가져온다 — 몫은 나머지로 계산된다. */
@@ -40,9 +40,9 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
       const { records } = await listSetups(projectId);
       const from = records.find(x => x.data.qtySplit && x.name !== name && bridgeKey(x.name) === bridgeKey(name));
       if (!from) { setNote('같은 구조물의 다른 대상에 저장된 수량분개가 없습니다.'); return; }
-      await save(shareSplit(from.data.qtySplit!, from.name), `수량분개 — ${from.name} 것을 가져옴`);
-      setNote(`${from.name} 의 분개를 가져왔습니다. 함께 쓰는 항목은 나머지 몫으로 계산합니다.`);
-    } catch (e) { setNote(`가져오지 못했습니다: ${msg(e)}`); } finally { setBusy(''); }
+      await save(shareSplit(from.data.qtySplit!, from.name), `수량분개 — ${from.name} 분개 적용`);
+      setNote(`${from.name} 의 수량분개를 불러왔습니다. 공통 항목은 잔여 배분율로 산정합니다.`);
+    } catch (e) { setNote(`불러오지 못했습니다: ${msg(e)}`); } finally { setBusy(''); }
   };
 
   const refine = async () => {
@@ -57,7 +57,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
         setBusy('내역서 읽는 중…');
         try {
           const rows = await accBoqSheet(boq.accProjectId, boq.accItemId), lines = boqLines(rows, q.section);
-          if (lines.length) { const n = lines.length - q.lines.length; next = refreshBoq(next, lines, boqTotal(rows, q.section)); done.push(n > 0 ? `내역서에서 빠졌던 ${n}개 항목을 더함` : '내역서 항목 확인'); }
+          if (lines.length) { const n = lines.length - q.lines.length; next = refreshBoq(next, lines, boqTotal(rows, q.section)); done.push(n > 0 ? `내역서에서 누락된 ${n}개 항목을 추가함` : '내역서 항목 확인'); }
         } catch (e) { failed.push(`내역서(${msg(e)})`); }
       }
       for (const f of [...(data.files.qto ?? []), ...(data.files.qtoSummary ?? [])].filter(x => /\.pdf$/i.test(x.name))) {
@@ -80,7 +80,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
         } catch (e) { failed.push(`모델(${msg(e)})`); }
       }
       // 노선에 하나뿐인 거치·공동구 작업을 경간으로(산출서의 경간 길이가 내역의 거더 본수와 맞을 때만)
-      setBusy('경간 나누는 중…');
+      setBusy('경간별 배분 중…');
       const patch: Partial<SetupData> = {};
       const bare = await confirmedSchedule({ ...data, spans: undefined }), acts = bare ? splitActivities(bare, data.links?.[0]?.wbsRoot) : [];
       const plan = bare ? buildSpanPlan({ tables, file, need: girderNeed(next, name), activities: acts, objects: objects ?? undefined }) : null;
@@ -96,11 +96,11 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
         patch.qtyOpen = { at: new Date().toISOString(), off: left.off, todo: left.todo };
       }
       if (done.length) {
-        const saved = appendLog({ ...data, ...patch, qtySplit: next }, '사람', `수량분개 다시 나눔 — ${done.join(', ')}`);
+        const saved = appendLog({ ...data, ...patch, qtySplit: next }, '담당자', `수량분개 재배분 — ${done.join(', ')}`);
         await persist(saved);
         if (JSON.stringify(patch.spans ?? null) !== JSON.stringify(data.spans ?? null)) reopenP6(saved);
       }
-      setNote([done.length ? done.join(' · ') : '바뀐 것이 없습니다.', failed.length ? `읽지 못함: ${failed.join(', ')}` : ''].filter(Boolean).join(' — '));
+      setNote([done.length ? done.join(' · ') : '변경 사항이 없습니다.', failed.length ? `읽지 못함: ${failed.join(', ')}` : ''].filter(Boolean).join(' — '));
     } catch (e) { setNote(`저장하지 못했습니다: ${msg(e)}`); } finally { setBusy(''); }
   };
 
@@ -108,31 +108,31 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
   return (
     <section className="sim-step__block">
       <h4>수량분개(5D)</h4>
-      {!q ? <p className="muted">산출내역서의 항목마다 이 대상의 몫을 수량산출서로 정해 공정표 작업에 나눕니다 — 작업마다 공사비가 붙어 공정률·S-curve·기성에 쓰입니다.</p> : (
+      {!q ? <p className="muted">산출내역서의 항목마다 대상 구조물 해당 수량을 수량산출서로 산정해 공정표 작업에 배분합니다 — 작업별 공사비가 산정되어 공정률·S-curve·기성에 사용됩니다.</p> : (
         <>
           <p className="muted">{q.section} · {q.place?.source ?? q.sheet}</p>
-          {!r ? <p className="muted">공정표를 열면 작업별 공사비로 나눕니다.</p> : (
+          {!r ? <p className="muted">공정표를 열면 작업별 공사비로 배분합니다.</p> : (
             <>
               <dl className="sim-facts">
-                <div><dt>이 대상 공사비(직접비)</dt><dd>{eok(r.totals.target)}</dd></div>
-                <div><dt>작업에 나눔</dt><dd>{eok(r.totals.allocated)}{r.totals.noActivity > 0 && <small> · 맞는 작업 없음 {eok(r.totals.noActivity)}</small>}</dd></div>
-                <div><dt>내역서와 검산</dt><dd className={r.missing ? 'sim-error' : ''}>{r.missing == null ? '합계 모름' : r.missing === 0 ? '맞음' : `${eok(r.missing)} 차이`}</dd></div>
+                <div><dt>대상 구조물 공사비(직접공사비)</dt><dd>{eok(r.totals.target)}</dd></div>
+                <div><dt>작업별 배분</dt><dd>{eok(r.totals.allocated)}{r.totals.noActivity > 0 && <small> · 대응 작업 없음 {eok(r.totals.noActivity)}</small>}</dd></div>
+                <div><dt>내역서와 검산</dt><dd className={r.missing ? 'sim-error' : ''}>{r.missing == null ? '합계 미확인' : r.missing === 0 ? '일치' : `${eok(r.missing)} 차이`}</dd></div>
               </dl>
               <p className="muted">
                 {name} {eok(r.totals.target)}{other && <> + {other} {eok(r.totals.boq - r.totals.target - r.totals.unmatched)}</>}
-                {r.totals.unmatched !== 0 && <> + 짝을 못 찾은 항목 {eok(r.totals.unmatched)}</>} = 내역 {eok(r.totals.boq)}
-                {r.assumed > 0 && <> · 이 중 <span className="sim-error">몫을 가정한 금액 {eok(r.assumed)}</span></>}
+                {r.totals.unmatched !== 0 && <> + 미대응 항목 {eok(r.totals.unmatched)}</>} = 내역 {eok(r.totals.boq)}
+                {r.assumed > 0 && <> · 이 중 <span className="sim-error">배분율을 가정한 금액 {eok(r.assumed)}</span></>}
               </p>
               {diff && diff.total > 0 && (
                 <p className={diff.todo ? 'sim-check-line is-todo' : 'sim-check-line'}>
-                  {diff.off ? <>모델과 산출서 수량이 다른 곳 <b>{diff.off}</b>{diff.todo ? <> · 확인하지 않은 곳 <b>{diff.todo}</b></> : ' · 모두 확인함'}</> : <>모델과 산출서 수량이 {diff.total}곳 모두 맞음(±{QTY_TOLERANCE * 100}%)</>}
+                  {diff.off ? <>모델·산출서 수량 불일치 개소 <b>{diff.off}</b>{diff.todo ? <> · 미확인 개소 <b>{diff.todo}</b></> : ' · 모두 확인함'}</> : <>모델과 산출서 수량이 {diff.total}개소 모두 일치(±{QTY_TOLERANCE * 100}%)</>}
                   <button type="button" className="btn btn--sm" onClick={sim.askCheck}>{diff.todo ? '확인하기' : '보기'}</button>
                 </p>
               )}
               {works.length > 0 && (
                 <div className="sim-table-wrap">
                   <table className="sim-table" aria-label="작업 종류별 공사비">
-                    <thead><tr><th>작업</th><th className="num">수</th><th className="num">수량분개</th>{works[0].p6 != null && <th className="num">공정표에 적힌 금액</th>}<th className="num">한 작업</th></tr></thead>
+                    <thead><tr><th>작업</th><th className="num">수</th><th className="num">수량분개</th>{works[0].p6 != null && <th className="num">공정표에 기재된 금액</th>}<th className="num">한 작업</th></tr></thead>
                     <tbody>{works.map(w => (
                       <tr key={w.name}>
                         <td>{w.name}</td><td className="num">{w.count}</td><td className="num">{w.split ? eok(w.split) : '—'}</td>{w.p6 != null && <td className="num muted">{w.p6 ? eok(w.p6) : '—'}</td>}
@@ -143,30 +143,30 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
                 </div>
               )}
               <details className="sim-step__details">
-                <summary>무엇으로 나눴나 — 산출 수량 그대로 {share((r.how.place ?? 0) + (r.how.one ?? 0))}</summary>
+                <summary>배분 기준 — 산출 수량 {share((r.how.place ?? 0) + (r.how.one ?? 0))}</summary>
                 <ul className="sim-list">
                   {HOWS.filter(h => r.how[h]).map(h => <li key={h}>{HOW_LABEL[h]} — {eok(r.how[h]!)} ({share(r.how[h]!)})</li>)}
-                  {data.spans && <li className="muted">{Object.values(data.spans.acts).map(spanRange).filter((v, i, a) => a.indexOf(v) === i).join(' · ')} 경간별 작업 — {data.spans.source}. P6 파일은 그대로이고, 계획 날짜는 경간 번호 순으로 나눴습니다.</li>}
-                  {r.lines.some(l => l.alloc.some(a => a.group === 'girder')) && <li className="muted">거더는 제작·가설 값을 모두 거치 작업에 둡니다(거치할 때 기성).</li>}
+                  {data.spans && <li className="muted">{Object.values(data.spans.acts).map(spanRange).filter((v, i, a) => a.indexOf(v) === i).join(' · ')} 경간별 작업 — {data.spans.source}. P6 파일은 그대로이고, 계획 일자는 경간 번호순으로 배분했습니다.</li>}
+                  {r.lines.some(l => l.alloc.some(a => a.group === 'girder')) && <li className="muted">거더 제작·가설비는 거치 작업에 배분합니다(거치 시 기성 인정).</li>}
                 </ul>
               </details>
               <details className="sim-step__details">
-                <summary>함께 쓰는 항목의 몫과 근거</summary>
+                <summary>공통 항목의 배분율과 근거</summary>
                 <ul className="sim-list">
                   {Object.entries(r.shares).filter(([, v]) => (v.share > 0 && v.share < 1) || v.assumed).map(([col, v]) => (
                     <li key={col}>{col} {(v.share * 100).toFixed(1)}% — <span className={v.assumed ? 'sim-error' : 'muted'}>{v.source}</span></li>
                   ))}
-                  {q.overrides && <li className="muted">항목마다 따로 정한 몫 {Object.keys(q.overrides).length}개 — 근거는 8단계 「5D 내역」의 항목에 있습니다.</li>}
+                  {q.overrides && <li className="muted">항목별 개별 배분율 {Object.keys(q.overrides).length}개 — 근거는 8단계 「5D 내역」의 항목에 있습니다.</li>}
                 </ul>
               </details>
             </>
           )}
           {review.length > 0 && (
             <details className="sim-step__details">
-              <summary>확인할 항목 {review.length}개 — 내역서와 산출서의 품명이 다르거나 짝을 못 찾음</summary>
+              <summary>확인할 항목 {review.length}개 — 내역서와 산출서의 품명이 다르거나 대응 항목이 없음</summary>
               <ul className="sim-list">
                 {review.slice(0, 12).map(x => <li key={x.id}>{x.name} {x.spec} ({x.qty.toLocaleString()} {x.unit}, {eok(x.amount)}) — {x.detail}</li>)}
-                {review.length > 12 && <li className="muted">나머지 {review.length - 12}개는 8단계 「5D 내역」의 「검토 필요」로 봅니다.</li>}
+                {review.length > 12 && <li className="muted">나머지 {review.length - 12}건은 8단계 「5D 내역」의 「검토 필요」에서 확인합니다.</li>}
               </ul>
             </details>
           )}
@@ -174,7 +174,7 @@ export function SplitPanel({ projectId, canEdit, data, name, sim, persist, reope
       )}
       <div className="sim-step__actions">
         {!q && other && <button className="btn btn--sm btn--primary" disabled={!canEdit || !!busy} onClick={() => void borrow()}>{other} 분개 가져오기</button>}
-        {q && <button className="btn btn--sm btn--primary" disabled={!canEdit || !!busy || !(data.files.boq?.length || data.files.qto?.length)} onClick={() => void refine()}>산출서로 정확히 나누기</button>}
+        {q && <button className="btn btn--sm btn--primary" disabled={!canEdit || !!busy || !(data.files.boq?.length || data.files.qto?.length)} onClick={() => void refine()}>산출서 기준으로 배분</button>}
         <button className="btn btn--sm" disabled={!canEdit || !askAi || !!busy} onClick={() => askAi?.()}>AI 로 수량분개</button>
         {(busy || note) && <span className="muted" role="status">{busy || note}</span>}
       </div>

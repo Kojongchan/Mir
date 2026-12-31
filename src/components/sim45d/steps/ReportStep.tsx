@@ -98,7 +98,7 @@ export function ReportStep(props: StepProps) {
       setSheet({ rows, sections });
       const guess = guessBoqSection(sections, name);
       if (guess) pickSection(rows, guess);
-      else { setBoq(null); setNote(sections.length ? `'${name}' 이(가) 든 제목이 없습니다 — 아래 목록에서 구간을 고르세요.` : '내역서에서 번호 제목(예: 2-1. 연제교)을 찾지 못했습니다.'); }
+      else { setBoq(null); setNote(sections.length ? `'${name}' 이(가) 포함된 제목이 없습니다 — 아래 목록에서 구간을 선택하세요.` : '내역서에서 번호 제목(예: 2-1. 연제교)을 찾지 못했습니다.'); }
     } catch (e) {
       setNote(`내역서 읽기 실패: ${(e as Error).message}`);
     }
@@ -141,7 +141,7 @@ export function ReportStep(props: StepProps) {
             confirmed
               ? <button className="btn btn--sm" disabled={opening} onClick={openP6}>{opening ? '여는 중…' : `확정 공정표 열기 — ${confirmed.label}`}</button>
               : '확정 공정표 없음(4단계에서 안 채택)')}</li>
-          {check && <li>검토: 오류 {check.findings.filter(f => f.severity === 'error').length} · 경고 {check.findings.filter(f => f.severity === 'warn').length} (자세히는 5단계)</li>}
+          {check && <li>검토: 오류 {check.findings.filter(f => f.severity === 'error').length} · 경고 {check.findings.filter(f => f.severity === 'warn').length} (상세는 5단계)</li>}
           {sim.actualsInfo && <li>모델 실적(A5 실시) 반영: 작업 {sim.actualsInfo.filled.toLocaleString()}개 · 데이터 기준일 {s?.dataDate?.slice(0, 10)}</li>}
           {(data.codeMaps?.length ?? 0) > 0 && <li>모델의 실제 IPS 코드로 맞춘 작업: {Object.keys(codeMapOf(data)).length.toLocaleString()}개</li>}
           <li>BIM 연결 저장: {linkCount.toLocaleString()}개 객체</li>
@@ -159,13 +159,13 @@ export function ReportStep(props: StepProps) {
       <section className="sim-step__block">
         <h4>질의(AI 활용 8)</h4>
         <div className="sim-form sim-form--inline">
-          <input className="sim-form__grow" value={question} onChange={e => setQuestion(e.target.value)} placeholder="예) 기준일에 진행 중인 교각 작업은? 앞으로 한 달 안에 끝나야 하는 작업은?"
+          <input className="sim-form__grow" value={question} onChange={e => setQuestion(e.target.value)} placeholder="예) 기준일에 진행 중인 교각 작업은? 향후 1개월 이내 완료 예정 작업은?"
             onKeyDown={e => { if (e.key === 'Enter' && question.trim() && !ai.busy) void ask(); }} aria-label="질문" />
           <button className="btn btn--sm btn--primary" disabled={!canEdit || !s || !question.trim() || !!ai.busy} onClick={() => void ask()}>묻기</button>
         </div>
         <p className="muted">{s && sim.range
-          ? `답은 4D/5D 의 조회일(${ymd(sim.time)}) 기준으로 플랫폼이 계산한 값만 씁니다 — 조회일은 8단계 기준일 막대에서 바꿉니다.`
-          : '공정표를 열면 그 데이터 기준일(모델 실적을 넣었으면 가장 늦은 실적일)이 조회일이 됩니다. 답은 플랫폼이 계산한 값만 씁니다.'}</p>
+          ? `답은 4D/5D 의 조회일(${ymd(sim.time)}) 기준으로 플랫폼이 계산한 값만 사용합니다 — 조회일은 8단계 기준일 막대에서 변경합니다.`
+          : '공정표를 열면 그 데이터 기준일(모델 실적을 반영한 경우 최종 실적일)이 조회일이 됩니다. 답은 플랫폼이 계산한 값만 사용합니다.'}</p>
         {answer && <AiBox title={answer.cannotAnswer ? '이 정보로는 답할 수 없음' : '답'} usage={ai.usage}><p>{answer.answer}</p></AiBox>}
       </section>
 
@@ -173,10 +173,10 @@ export function ReportStep(props: StepProps) {
         <h4>작업일보 → 실적 제안(AI 활용 6)</h4>
         <div className="sim-step__actions">
           <button className="btn btn--sm" disabled={!canEdit || !s || !!ai.busy} onClick={() => void proposeActuals()}>최근 일보에서 실적 찾기</button>
-          <span className="muted">제안만 합니다 — P6 에 실적을 넣는 것은 사람이 확인한 뒤.</span>
+          <span className="muted">제안만 합니다 — P6 실적 입력은 담당자 확인 후 진행.</span>
         </div>
         {actuals && (
-          <AiBox title={`실적 제안 ${actuals.actuals.length}건 · 작업을 모르는 기록 ${actuals.unmatched.length}건`} usage={ai.usage}>
+          <AiBox title={`실적 제안 ${actuals.actuals.length}건 · 작업 미확인 기록 ${actuals.unmatched.length}건`} usage={ai.usage}>
             <div className="sim-table-wrap">
               <table className="sim-table">
                 <thead><tr><th>Activity ID</th><th>실적 시작</th><th>실적 완료</th><th>확신</th><th>일보 근거</th></tr></thead>
@@ -193,12 +193,12 @@ export function ReportStep(props: StepProps) {
           <button className="btn btn--sm" disabled={!data.files.boq?.length} onClick={() => void loadBoq()}>내역서 읽기</button>
           {sheet && (
             <select value={section} aria-label="내역서 구간" onChange={e => pickSection(sheet.rows, e.target.value)}>
-              {!section && <option value="">— 구간을 고르세요 —</option>}
+              {!section && <option value="">— 구간을 선택하세요 —</option>}
               {sheet.sections.map(x => <option key={x.title} value={x.title}>{x.title} ({x.lines})</option>)}
             </select>
           )}
           <button className="btn btn--sm" disabled={!canEdit || !boq?.length || !!ai.busy} onClick={() => void classify()}>AI 로 분류</button>
-          {boq && <span className="muted">항목 {boq.length} · 합계 {fmtWon(boq.reduce((n, l) => n + l.amount, 0))} ('식' 묶음 제외)</span>}
+          {boq && <span className="muted">항목 {boq.length} · 합계 {fmtWon(boq.reduce((n, l) => n + l.amount, 0))} ('식' 합계 항목 제외)</span>}
         </div>
         {classSummary && (
           <AiBox title={`분류 ${classes!.items.length}/${boq!.length}`} usage={ai.usage}>

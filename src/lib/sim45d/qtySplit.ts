@@ -50,8 +50,8 @@ export const GROUP_LABEL: Record<Group, string> = {
 /** 작업끼리 무엇으로 나눴나 — 앞의 것일수록 정확하다. */
 export type SplitHow = 'place' | 'like' | 'one' | 'count' | 'days' | 'span' | 'even';
 export const HOW_LABEL: Record<SplitHow, string> = {
-  place: '산출서의 개소별 수량(교각·경간)', like: '같은 개소의 철근·콘크리트 비례', one: '작업이 하나(나눌 것 없음)',
-  count: '말뚝 본수 비례(어림)', days: '작업 일수 비례(어림)', span: '경간 길이·수 비례(어림)', even: '똑같이 나눔(어림)',
+  place: '산출서의 개소별 수량(교각·경간)', like: '같은 개소의 철근·콘크리트 비례', one: '단일 작업(배분 불필요)',
+  count: '말뚝 본수 비례(개략)', days: '작업일수 비례(개략)', span: '경간 길이·수 비례(개략)', even: '균등 배분(개략)',
 };
 /** 어림이 아닌 것. */
 export const HOW_EXACT: ReadonlySet<SplitHow> = new Set(['place', 'one']);
@@ -159,7 +159,7 @@ export function columnShares(rows: SheetRow[], target: string, saved: Record<str
   for (const c of cols) {
     const m = LINE.exec(c);
     if (m) out[c] = { share: line ? (m[1] === line ? 1 : 0) : 1, source: `열 이름(${m[1]})` };
-    else if (saved[c]) out[c] = flip ? { ...saved[c], share: 1 - saved[c].share, source: `${base} 몫의 나머지 — ${saved[c].source}` } : saved[c];
+    else if (saved[c]) out[c] = flip ? { ...saved[c], share: 1 - saved[c].share, source: `${base} 배분율의 잔여분 — ${saved[c].source}` } : saved[c];
     else out[c] = { share: Math.round(ratio * 1000) / 1000, source: line ? `가정 — 교각공 콘크리트 ${line} 비율(${(ratio * 100).toFixed(1)}%)` : '대상 전체', assumed: !!line };
   }
   return out;
@@ -337,7 +337,7 @@ export function splitQuantities(data: QtySplitData, target: string, acts: SplitA
     totals.boq += l.amount;
     const cols = colsOf(l);
     const base = { ...l, unitPrice, row: cols ? { page: l.page, path: l.path, cols } : null };
-    if (!cols) { totals.unmatched += l.amount; return { ...base, targetQty: 0, targetAmount: 0, basis: '집계표에서 같은 항목을 못 찾음', groups: [], alloc: [], status: 'unmatched' as const }; }
+    if (!cols) { totals.unmatched += l.amount; return { ...base, targetQty: 0, targetAmount: 0, basis: '집계표에 동일 항목 없음', groups: [], alloc: [], status: 'unmatched' as const }; }
     const over = data.overrides?.[l.id];
     const parts = partsOf(cols, l.path ?? []);
     const sheetSum = parts.reduce((s, [, v]) => s + v, 0);
@@ -353,7 +353,7 @@ export function splitQuantities(data: QtySplitData, target: string, acts: SplitA
       if (q <= 0) continue;
       targetQty += q;
       if (fixed == null && shares[col]?.assumed) guess += q;
-      basis.push(`${col} ${v.toLocaleString('ko-KR')} × ${share === 1 ? '1' : share.toFixed(3)}${fixed != null ? '(고침)' : shares[col]?.assumed ? '(가정)' : ''}`);
+      basis.push(`${col} ${v.toLocaleString('ko-KR')} × ${share === 1 ? '1' : share.toFixed(3)}${fixed != null ? '(수정)' : shares[col]?.assumed ? '(가정)' : ''}`);
       const g = over?.group ?? groupOf(col, l.path ?? [], l.name, l.spec);
       if (!g) { missing += q; continue; }
       groups.add(g);
@@ -376,7 +376,7 @@ export function splitQuantities(data: QtySplitData, target: string, acts: SplitA
     for (const a of list) { byCode.set(a.code, (byCode.get(a.code) ?? 0) + a.amount); totals.allocated += a.amount; }
     const status = targetQty <= 0 ? 'not-target' : list.length ? 'allocated' : 'no-activity';
     const where = `${l.path?.slice(-1)[0] ?? ''} ${l.page ? `${l.page}쪽` : ''}`.trim();
-    const why = over && (over.share != null || over.cols) ? ` · 고침 근거: ${over.source}` : '';
+    const why = over && (over.share != null || over.cols) ? ` · 수정 근거: ${over.source}` : '';
     return { ...base, targetQty, targetAmount, basis: `${where}: ${basis.join(' + ') || '이 대상 열 없음'}${l.note ? ` · ${l.note}` : ''}${why}`, groups: [...groups], alloc: list, status };
   });
   return { lines, byCode, totals, shares, how: hows, assumed, missing: data.total == null ? null : Math.round(data.total - totals.boq) };
@@ -402,7 +402,7 @@ export interface ReviewItem { id: string; name: string; spec: string; unit: stri
 export function reviewItems(data: Pick<QtySplitData, 'lines'>): ReviewItem[] {
   return data.lines.filter(l => l.note || !colsOf(l)).map(l => ({
     id: l.id, name: l.name, spec: l.spec, unit: l.unit, qty: l.qty, amount: l.amount, reason: l.cols ? 'renamed' as const : 'unmatched' as const,
-    detail: l.cols ? l.note! : '집계표에서 못 찾음 — 이 대상 몫 0(집계표 밖 항목인지, 품명이 크게 다른지 확인)',
+    detail: l.cols ? l.note! : '집계표에 없음 — 대상 구조물 배분 0(집계표 외 항목 또는 품명 상이 여부 확인)',
   })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
 }
 

@@ -91,16 +91,16 @@ export function DesignStep({ projectId, canEdit, data, name, persist, setStatus 
   return (
     <div className="sim-step">
       <section className="sim-step__block">
-        <h4>개소 만들기</h4>
+        <h4>개소 생성</h4>
         <div className="sim-form">
-          <label>Activity ID 앞머리<input value={code} maxLength={12} onChange={e => setCode(e.target.value.replace(/[^A-Za-z0-9]/g, ''))} disabled={!canEdit} /></label>
+          <label>Activity ID 접두어<input value={code} maxLength={12} onChange={e => setCode(e.target.value.replace(/[^A-Za-z0-9]/g, ''))} disabled={!canEdit} /></label>
           <label className="sim-form__wide">개소(노선 순서)<input value={layout} onChange={e => setLayout(e.target.value)} placeholder="A1, P1~P46, A2" disabled={!canEdit} /></label>
-          <button className="btn btn--sm" onClick={make} disabled={!canEdit}>표 만들기</button>
+          <button className="btn btn--sm" onClick={make} disabled={!canEdit}>표 생성</button>
         </div>
         <div className="sim-form">
           <label className="sim-form__wide">수량산출서 쪽 범위(비우면 전체)<input value={pages} onChange={e => setPages(e.target.value)} placeholder="9-38, 1179-1210" disabled={!canEdit} /></label>
           <button className="btn btn--sm" disabled={!canEdit || !qto || !!ai.busy || !!progress} onClick={() => void extract()}
-            title={qto ? qto.name : '자료 준비에서 수량산출서를 먼저 고르세요'}>AI 로 채우기 — 수량산출서</button>
+            title={qto ? qto.name : '자료 준비에서 수량산출서를 먼저 선택하세요'}>AI 로 채우기 — 수량산출서</button>
         </div>
         {progress && <p className="muted" aria-live="polite">{progress}</p>}
         <AiStatus busy={ai.busy} error={ai.error} />
@@ -125,7 +125,7 @@ export function DesignStep({ projectId, canEdit, data, name, persist, setStatus 
                     <td>{s.kind === 'abutment' ? '교대' : '교각'}</td>
                     <td>
                       <select value={s.pileType} disabled={!canEdit} onChange={e => setSupport(i, { pileType: e.target.value as Support['pileType'] })}>
-                        <option value="cast">현장타설</option><option value="driven">기성(PHC·강관)</option>
+                        <option value="cast">현장타설</option><option value="driven">기성말뚝(PHC·강관)</option>
                       </select>
                     </td>
                     <td><input type="number" min={0} value={s.pileCount} disabled={!canEdit} onChange={e => setSupport(i, { pileCount: Math.max(0, Number(e.target.value)) })} /></td>
@@ -164,7 +164,7 @@ export function DesignStep({ projectId, canEdit, data, name, persist, setStatus 
           <div className="sim-step__actions">
             <button className="btn btn--sm btn--primary" disabled={!canEdit || !dirty} onClick={() => void persist({ ...data, site })}>설계현황 저장</button>
             {dirty && <span className="muted">저장하지 않은 변경이 있습니다.</span>}
-            <span className="muted">교각 높이를 모르면 1 LOT(3m)로 계산합니다. 범위 입력 예: {parseSupportList('P38~P46', site.supports.map(s => s.id)).length ? 'P38~P46' : 'P1~P3'}</span>
+            <span className="muted">교각 높이 미입력 시 1 LOT(3m)로 산정합니다. 범위 입력 예: {parseSupportList('P38~P46', site.supports.map(s => s.id)).length ? 'P38~P46' : 'P1~P3'}</span>
           </div>
         </section>
       )}

@@ -10,15 +10,15 @@ import { spanIdOf } from './spans.js';
 /** scope = 틀린 것이 아니라 세는 범위가 다름(산출서는 공동구만, 모델은 슬래브까지). */
 export type QtyVerdict = 'sheet' | 'model' | 'scope' | 'hold';
 export const VERDICTS: readonly QtyVerdict[] = ['sheet', 'model', 'scope', 'hold'];
-export const VERDICT_LABEL: Record<QtyVerdict, string> = { sheet: '산출서가 맞음', model: '모델이 맞음', scope: '세는 범위가 다름', hold: '확인 중' };
+export const VERDICT_LABEL: Record<QtyVerdict, string> = { sheet: '산출서 기준', model: '모델 기준', scope: '산출 범위 상이', hold: '확인 중' };
 /** 판정하면 할 일(목록·엑셀에 함께 적는다). */
-export const VERDICT_TODO: Record<QtyVerdict, string> = { sheet: '모델 고치기', model: '산출서·내역 확인(설계변경 검토)', scope: '고칠 것 없음', hold: '' };
+export const VERDICT_TODO: Record<QtyVerdict, string> = { sheet: '모델 수정', model: '산출서·내역 확인(설계변경 검토)', scope: '조치 불필요', hold: '' };
 
 /** 사람의 판정(SetupData.qtyChecks, 열쇠 = CheckRow.key). 그때 본 두 수량을 함께 남긴다 — 값이 바뀌면 다시 확인. */
 export interface QtyCheck { verdict: QtyVerdict; note: string; by: string; at: string; design: number; model: number | null }
 
 export type CheckState = 'same' | 'open' | 'checked' | 'hold' | 'stale' | 'nomodel';
-export const STATE_LABEL: Record<CheckState, string> = { same: '맞음', open: '확인 필요', checked: '확인함', hold: '확인 중', stale: '값이 바뀜 — 다시 확인', nomodel: '모델 수량 없음' };
+export const STATE_LABEL: Record<CheckState, string> = { same: '일치', open: '확인 필요', checked: '확인함', hold: '확인 중', stale: '값 변경 — 재확인 필요', nomodel: '모델 수량 없음' };
 
 export interface CheckRow {
   key: string;
@@ -104,13 +104,13 @@ export function checkRows(r: SplitResult, activities: readonly { code: string; n
     const model = x.objects === 0 ? (x.item === '구조 콘크리트' ? null : 0) : missing ? null : round(x.model!), design = round(x.design);
     const book = /길이 ([\d.]+)m/.exec(x.note), len = [...(lengths.get(x.key) ?? [])], off = book && len.some((v) => Math.abs(v - Number(book[1])) > 1);
     return { ...x, design, model, diff: model === null || !design ? null : (model - design) / design, codes: [...codeSet], sheetParts: parts(sheet), modelParts: parts(bim),
-      note: [x.note, off ? `모델 길이 ${len.join('·')}m — 다름` : '', !x.objects ? '이 작업에 연결된 부재 없음' : missing ? `체적을 모르는 부재 ${missing}/${x.objects}` : ''].filter(Boolean).join(' · ') };
+      note: [x.note, off ? `모델 길이 ${len.join('·')}m — 불일치` : '', !x.objects ? '이 작업에 연결된 부재 없음' : missing ? `체적 속성 없는 부재 ${missing}/${x.objects}` : ''].filter(Boolean).join(' · ') };
   }).sort((a, b) => order(a) - order(b) || a.part.localeCompare(b.part, 'ko') || a.item.localeCompare(b.item, 'ko'));
 }
 const order = (r: CheckRow) => ('APS'.indexOf(r.place[0]) + 1) * 1000 + Number(r.place.slice(1));
 
 /** 눈여겨볼 차이인가: 오차가 허용보다 크거나, 한쪽에만 있거나, 길이가 다름. */
-export const isOff = (r: CheckRow, tolerance: number) => r.model !== null && ((r.diff !== null && Math.abs(r.diff) > tolerance) || (!r.design && r.model > 0) || / — 다름/.test(r.note));
+export const isOff = (r: CheckRow, tolerance: number) => r.model !== null && ((r.diff !== null && Math.abs(r.diff) > tolerance) || (!r.design && r.model > 0) || / — 불일치/.test(r.note));
 const moved = (a: number | null, b: number | null) => (a === null || b === null ? a !== b : Math.abs(a - b) > Math.max(0.01, Math.abs(b) * 0.005));
 
 export function stateOf(r: CheckRow, c: QtyCheck | undefined, tolerance: number): CheckState {

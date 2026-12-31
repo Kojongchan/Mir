@@ -191,10 +191,10 @@ export function useBimLocate(d: Deps) {
       const res = resolveLocation(index, text, extra);
       if (!res || !(await apply(res))) {
         setMissed(true); setLocated(null);
-        setStatus('글에서 작업 위치를 찾지 못했습니다 — 부재를 직접 고르세요.');
+        setStatus('작업 내용에서 작업 위치를 찾지 못했습니다 — 부재를 직접 선택하세요.');
         return;
       }
-      setStatus(res.broad ? '구간이 글에 없어 구조물 전체를 보여 줍니다.' : `작업 위치: ${res.place}`);
+      setStatus(res.broad ? '구간이 특정되지 않아 구조물 전체를 표시합니다.' : `작업 위치: ${res.place}`);
     } catch (e) {
       setMissed(true);
       setStatus(`작업 위치를 찾지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);

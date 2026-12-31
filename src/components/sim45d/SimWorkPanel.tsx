@@ -55,19 +55,19 @@ export function SimWorkPanel({ sim, side, objectCount, onSelectActivity, onSelec
         <div className="sim-panel__tabs" role="tablist" aria-label="공정·공사비 보기">
           {TABS.map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={`sim-dock__tab${tab === k ? ' is-active' : ''}`} onClick={() => pick(k)}>
-              {label}{k === 'qty' && todo > 0 && <span className="sim-dock__count is-todo tabular" title="산출서와 모델이 다른데 아직 확인하지 않은 곳">{todo}</span>}
+              {label}{k === 'qty' && todo > 0 && <span className="sim-dock__count is-todo tabular" title="산출서와 모델 수량이 불일치하는 미확인 개소">{todo}</span>}
             </button>
           ))}
         </div>
         {tab === 'schedule' && s && (
           <>
-            <span className="sim-panel__chips" role="group" aria-label="볼 작업">
-              {chip('now', side ? '지금·늦음' : '지금·늦은 작업', '기준일에 하고 있는 작업, 끝 계획이 지난 작업, 기록이 없는 작업')}
-              {chip('soon', '다음 4주', '기준일부터 4주 안에 시작할 작업')}
+            <span className="sim-panel__chips" role="group" aria-label="표시할 작업">
+              {chip('now', side ? '진행·지연' : '진행·지연 작업', '기준일 현재 진행 중, 지연, 실적 미입력 작업')}
+              {chip('soon', '다음 4주', '기준일부터 4주 이내 착수 예정 작업')}
               {chip('all', '전체', '공정표 전체(WBS 순)')}
             </span>
             <details className="threed-test2__settings" ref={pop}>
-              <summary className="btn btn--sm" title="표에 보일 칸과 눈금">열</summary>
+              <summary className="btn btn--sm" title="표시 열·시간 눈금">열</summary>
               <div className="threed-test2__settings-pop sim-panel__pop">
                 {EXTRA_COLS.map((c) => (
                   <label key={c.key}><input type="checkbox" checked={cols.has(c.key)} onChange={(e) => { const next = new Set(cols); if (e.target.checked) next.add(c.key); else next.delete(c.key); setCols(next); keep(COLS_KEY, [...next].join(',')); }} /> {c.label}</label>
@@ -79,7 +79,7 @@ export function SimWorkPanel({ sim, side, objectCount, onSelectActivity, onSelec
             </details>
           </>
         )}
-        <button type="button" className="ic-only sim-panel__x" onClick={onClose} aria-label="공정표 닫기" title="닫고 3D 크게 보기"><UiIcon name="x" size={16} /></button>
+        <button type="button" className="ic-only sim-panel__x" onClick={onClose} aria-label="공정표 닫기" title="닫고 3D 확대"><UiIcon name="x" size={16} /></button>
       </header>
       <div className="sim-dock__body" role="tabpanel">
         {tab === 'qty' ? <QtyTab rows={sim.qty} source={qtySource} check={sim.check} ask={ask} onShow={onSelectCodes} />

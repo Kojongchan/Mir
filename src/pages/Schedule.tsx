@@ -134,8 +134,8 @@ export function Schedule() {
       </div>
 
       {ready && auto.load?.progress && <AutoProgress projectId={projectId} load={auto.load} monthly={monthly} canEdit={canEdit} onChanged={refreshMonthly} />}
-      {ready && auto.loading && <section className="card auto-prog__loading" aria-busy="true"><span className="skeleton" /><p className="muted">공정표와 실적을 모아 공정률을 계산하는 중…</p></section>}
-      {auto.error && <p className="auto-prog__warn">공정률 자동 계산을 하지 못했습니다: {auto.error}</p>}
+      {ready && auto.loading && <section className="card auto-prog__loading" aria-busy="true"><span className="skeleton" /><p className="muted">공정표와 실적을 집계해 공정률을 계산하는 중…</p></section>}
+      {auto.error && <p className="auto-prog__warn">공정률을 자동 계산하지 못했습니다: {auto.error}</p>}
 
       {/* ---- 마일스톤 타임라인 ---- */}
       <section className="card">
@@ -220,7 +220,7 @@ export function Schedule() {
           </div>
         ) : (
           <p className="muted" style={{ marginTop: 10 }}>
-            {canEdit ? '위에서 월·계획%·실적%를 입력하면 곡선이 그려집니다.' : '아직 입력된 월별 계획·실적이 없습니다.'}
+            {canEdit ? '위에서 월·계획%·실적%를 입력하면 곡선이 그려집니다.' : '입력된 월별 계획·실적이 없습니다.'}
           </p>
         )}
         {msg && <p className="muted dash-msg">{msg}</p>}

@@ -197,7 +197,7 @@ function ProjectsTab({
                     <button
                       onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
                       aria-expanded={menuFor === p.id}
-                      title="이 현장에서 보일 메뉴 고르기"
+                      title="이 현장에서 표시할 메뉴 선택"
                     >
                       메뉴
                     </button>
@@ -278,7 +278,7 @@ function ProjectMenuEditor({
   return (
     <div className="admin-menu-editor">
       <p className="muted">
-        이 현장 사용자에게 보일 메뉴입니다. 꺼진 메뉴로 들어오면 켜진 첫 메뉴로 이동합니다.
+        이 현장 사용자에게 표시할 메뉴입니다. 꺼진 메뉴로 들어오면 켜진 첫 메뉴로 이동합니다.
         구성원·권한은 켜 두어도 관리 권한이 있는 사람에게만 보입니다.
       </p>
       <div className="admin-menu-grid">

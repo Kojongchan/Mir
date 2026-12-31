@@ -120,10 +120,10 @@ export function applyClaudeTranslations(s: TbmBody, site: Map<string, Pick<SiteP
     if (!line) { skipped.push({ line: it.line, lang: it.lang, reason: '없는 줄' }); continue; }
     if (!s.languages.includes(lang)) { skipped.push({ line: it.line, lang: it.lang, reason: '이 TBM 의 언어가 아님' }); continue; }
     if (!text) { skipped.push({ line: it.line, lang: it.lang, reason: '빈 글' }); continue; }
-    if (text.length > MAX_CELL_TEXT) { skipped.push({ line: it.line, lang: it.lang, reason: `${MAX_CELL_TEXT}자 넘음` }); continue; }
+    if (text.length > MAX_CELL_TEXT) { skipped.push({ line: it.line, lang: it.lang, reason: `${MAX_CELL_TEXT}자 초과` }); continue; }
     const cur = effectiveCell(line, lang, tr, site);
     if (!claudeMayWrite(cur)) {
-      skipped.push({ line: it.line, lang: it.lang, reason: cur?.ok ? '검수된 칸' : cur?.src === 'manual' ? '사람이 고친 칸' : '표준 문장 칸' });
+      skipped.push({ line: it.line, lang: it.lang, reason: cur?.ok ? '검수된 칸' : cur?.src === 'manual' ? '직접 수정한 항목' : '표준 문장 칸' });
       continue;
     }
     tr[lang] = { ...(tr[lang] ?? {}), [line.id]: { text, src: 'claude', ok: false } };

@@ -146,7 +146,7 @@ export function autoLink(objects: LinkObject[], activities: LinkActivity[]): Lin
     }
     return hit.length
       ? none(`${LINK_PART_LABEL[part]}: 작업 후보 ${hit.length}개`, hit.map(a => a.code))
-      : none(`${LINK_PART_LABEL[part]}${place ? ` ${place}` : ''}: 맞는 작업 없음`);
+      : none(`${LINK_PART_LABEL[part]}${place ? ` ${place}` : ''}: 대응 작업 없음`);
   });
 }
 

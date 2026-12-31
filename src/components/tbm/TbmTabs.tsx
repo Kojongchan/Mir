@@ -53,7 +53,7 @@ export interface TbmCtl {
   onOpenIssue: (issueId: string) => void;
 }
 
-const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '오늘 작업', rule: '위험·수칙', note: '전달 사항' };
+const KIND_LABEL: Record<TbmLine['kind'], string> = { work: '금일 작업', rule: '위험·수칙', note: '전달 사항' };
 const SRC_LABEL: Record<TransCell['src'], string> = { phrase: '표준 문장', browser: '브라우저 번역', claude: 'Claude', manual: '직접' };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 const langKo = (c: string) => (c === 'ko' ? '한국어' : LANG_BY_CODE[c]?.ko ?? c);
@@ -139,34 +139,34 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
   const heat = heatLevel(cur.weather.feels);
   const lineRow = (l: TbmLine, extra?: React.ReactNode) => (
     <li key={l.id} className="tbm-line">
-      {l.act && <span className="tbm-line__src" title={`공정(4D) 작업 ${l.act.code} — 작업 위치를 연결 부재로 찾고, 일보 공정 실적으로 이어집니다`}>4D</span>}
+      {l.act && <span className="tbm-line__src" title={`공정(4D) 작업 ${l.act.code} — 연결 부재로 작업 위치를 표시하고, 공사일보 공정 실적과 연계됩니다`}>4D</span>}
       {l.equip && <span className="tbm-line__src" title="장비 운용 작업계획에서 불러옴">장비</span>}
       {l.post && <span className="tbm-line__src tbm-line__src--post" title="게시판 공지에서 불러옴">공지</span>}
       <span className="tbm-line__text">{l.ko}{extra}</span>
-      {canEdit && <button type="button" className="tbm-x" onClick={() => removeLine(l.id)} aria-label="빼기"><TbmIcon name="x" size={14} /></button>}
+      {canEdit && <button type="button" className="tbm-x" onClick={() => removeLine(l.id)} aria-label="삭제"><TbmIcon name="x" size={14} /></button>}
     </li>
   );
 
   return (
     <div className="tbm-content">
       <div className="tbm-content__main">
-        <Block icon="hardhat" title="오늘 작업" count={work.length} hint="작업을 적으면 관련 공종을 오른쪽에서 제안합니다">
+        <Block icon="hardhat" title="금일 작업" count={work.length} hint="작업을 입력하면 관련 공종을 오른쪽에서 제안합니다">
           {canEdit && ctl.plan && (() => {
             const fresh = ctl.plan.lines.filter((t) => !work.some((w) => w.ko.trim() === t));
             return fresh.length ? (
               <div className="tbm-plan">
                 <TbmIcon name="list" size={16} />
-                <span><b>{ctl.plan.date.slice(5).replace('-', '월 ')}일 공사일보</b>의 「내일 작업 예정」 {fresh.length}줄 <small>{fresh.slice(0, 2).join(' / ')}{fresh.length > 2 ? ' …' : ''}</small></span>
-                <button type="button" className="btn btn--sm" onClick={() => patch({ lines: [...cur.lines, ...fresh.map((t) => ({ id: newLineId(), kind: 'work' as const, ko: t }))] })}>오늘 작업으로 불러오기</button>
+                <span><b>{ctl.plan.date.slice(5).replace('-', '월 ')}일 공사일보</b>의 「명일 작업계획」 {fresh.length}건 <small>{fresh.slice(0, 2).join(' / ')}{fresh.length > 2 ? ' …' : ''}</small></span>
+                <button type="button" className="btn btn--sm" onClick={() => patch({ lines: [...cur.lines, ...fresh.map((t) => ({ id: newLineId(), kind: 'work' as const, ko: t }))] })}>금일 작업으로 불러오기</button>
               </div>
             ) : null;
           })()}
           {canEdit && freshActs.length > 0 && (
             <div className="tbm-plan tbm-plan--4d">
               <TbmIcon name="clock" size={16} />
-              <span><b>공정(4D)</b> {ctl.acts!.date.slice(5).replace('-', '월 ')}일 작업 {freshActs.length}건{freshActs.some((a) => a.late) ? <em> · 계획보다 늦은 작업 {freshActs.filter((a) => a.late).length}</em> : null} <small>{freshActs.slice(0, 2).map((a) => a.name).join(' / ')}{freshActs.length > 2 ? ' …' : ''}</small></span>
-              <button type="button" className="btn btn--sm" aria-expanded={actsOpen} onClick={() => setActsOpen((o) => !o)}>{actsOpen ? '닫기' : '골라서 불러오기'}</button>
-              <button type="button" className="btn btn--sm btn--primary" onClick={() => addActs(freshActs)}>모두 오늘 작업으로</button>
+              <span><b>공정(4D)</b> {ctl.acts!.date.slice(5).replace('-', '월 ')}일 작업 {freshActs.length}건{freshActs.some((a) => a.late) ? <em> · 계획 대비 지연 작업 {freshActs.filter((a) => a.late).length}</em> : null} <small>{freshActs.slice(0, 2).map((a) => a.name).join(' / ')}{freshActs.length > 2 ? ' …' : ''}</small></span>
+              <button type="button" className="btn btn--sm" aria-expanded={actsOpen} onClick={() => setActsOpen((o) => !o)}>{actsOpen ? '닫기' : '선택하여 불러오기'}</button>
+              <button type="button" className="btn btn--sm btn--primary" onClick={() => addActs(freshActs)}>모두 금일 작업에 추가</button>
             </div>
           )}
           {canEdit && ctl.equips.filter((r) => !cur.lines.some((l) => l.equip === r.id)).map((r) => (
@@ -177,24 +177,24 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
             </div>
           ))}
           {actsOpen && freshActs.length > 0 && (
-            <ul className="tbm-acts" aria-label="오늘 공정 작업">
+            <ul className="tbm-acts" aria-label="금일 공정 작업">
               {freshActs.map((a) => (
                 <li key={`${a.setup}|${a.code}`}>
                   <button type="button" onClick={() => addActs([a])}>
                     <TbmIcon name="plus" size={14} />
-                    <span><b>{a.where}</b> {a.name}<small>{a.code} · 계획 {a.plannedStart.slice(5)}~{a.plannedFinish.slice(5)}{a.late ? ' · 계획보다 늦음' : ''}{a.started ? ` · ${a.started.slice(5)} 시작(일보)` : ''} · {a.setupName}</small></span>
+                    <span><b>{a.where}</b> {a.name}<small>{a.code} · 계획 {a.plannedStart.slice(5)}~{a.plannedFinish.slice(5)}{a.late ? ' · 계획 대비 지연' : ''}{a.started ? ` · ${a.started.slice(5)} 시작(일보)` : ''} · {a.setupName}</small></span>
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {work.length === 0 && <p className="tbm-empty-line">아직 없습니다 — 오늘 이 작업반이 하는 일을 한 줄씩 적어 주세요.</p>}
+          {work.length === 0 && <p className="tbm-empty-line">등록된 작업이 없습니다 — 금일 작업 내용을 한 줄씩 입력하세요.</p>}
           <ul className="tbm-lines">{work.map((l) => lineRow(l))}</ul>
           {canEdit && <AddRow placeholder="예: P4 교각 코핑 거푸집 설치" onAdd={(t) => addLine('work', t)} />}
         </Block>
 
-        <Block icon="alert" title="위험요인·안전대책" count={rules.length} tone="warn" hint="공종을 고르면 표준 문장(11개 언어 번역 포함)이 들어옵니다">
-          {ruleGroups.length === 0 && <p className="tbm-empty-line">오른쪽 「위험 분류」에서 오늘 공종을 골라 주세요.</p>}
+        <Block icon="alert" title="위험요인·안전대책" count={rules.length} tone="warn" hint="공종을 선택하면 표준 문장(11개 언어 번역 포함)이 입력됩니다">
+          {ruleGroups.length === 0 && <p className="tbm-empty-line">오른쪽 「위험 분류」에서 금일 공종을 선택하세요.</p>}
           {ruleGroups.map((g) => (
             <div key={g.key} className="tbm-rgroup">
               <div className="tbm-rgroup__head"><TbmIcon name={g.key === 'site' ? 'pen' : catIcon(g.key)} size={16} />{g.label}<span>{g.lines.length}</span></div>
@@ -204,7 +204,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
           {canEdit && <AddRow placeholder="현장 수칙 직접 추가 (예: 개구부 덮개 고정 상태 확인 후 작업)" onAdd={(t) => addLine('rule', t)} />}
         </Block>
 
-        <Block icon="message" title="전달 사항" count={notes.length} hint="현장 은어는 번역할 때 표준어로 바꿉니다">
+        <Block icon="message" title="전달 사항" count={notes.length} hint="현장 은어는 번역할 때 표준어로 변경합니다">
           {canEdit && freshNotices.length > 0 && (
             <div className="tbm-plan tbm-plan--post">
               <TbmIcon name="message" size={16} />
@@ -221,9 +221,9 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
 
       <aside className="tbm-content__side">
         <BimViewCard title="작업 위치 (BIM)" purpose="작업 구역" view={cur.area_view} image={ctl.areaImage} canEdit={canEdit} ready={ctl.bimReady}
-          pickLabel="글에서 작업 위치 찾기"
+          pickLabel="작업 내용으로 위치 검색"
           icon={<TbmIcon name="cat-bridge" size={18} />} onPick={ctl.onPickArea} onShow={ctl.onShowArea} onClear={ctl.onClearArea}
-          hint={<>제목·작업 구역·작업 내용에 적힌 위치(<b>연제교 상선 P3~P5</b>, <b>41km600</b>, <b>환기구 #15</b> 등)를 모델 속성에서 찾아 <b>그 구간만</b> 보여 주고, 위험·수칙마다 <b>어디가 어떻게 위험한지</b> 번호로 표시합니다. 진행 모드·근로자 휴대폰·일지에 같은 화면이 나옵니다.</>} />
+          hint={<>제목·작업 구역·작업 내용에 기재된 위치(<b>연제교 상선 P3~P5</b>, <b>41km600</b>, <b>환기구 #15</b> 등)를 모델 속성에서 검색해 <b>해당 구간만</b> 표시하고, 위험요인·안전수칙별로 <b>위험 위치와 내용</b>을 번호로 표시합니다. 진행 모드·근로자 휴대폰·일지에 동일한 화면이 표시됩니다.</>} />
 
         <section className={`tbm-weather tbm-weather--${heat.level}`}>
           <header><TbmIcon name="thermo" size={18} /><h3>날씨·폭염</h3><span className="tbm-weather__src">{cur.weather.source === 'api' ? '기상청' : '직접 입력'}</span></header>
@@ -239,7 +239,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
               <label className="tbm-weather__rain"><input type="checkbox" checked={!!cur.weather.rain} disabled={!canEdit} onChange={(e) => patch({ weather: { ...cur.weather, rain: e.target.checked, source: 'manual' } })} />비</label>
             </div>
           </div>
-          {heat.level > 0 ? <p className="tbm-weather__alert">{heat.text}</p> : <p className="tbm-weather__note">기온·습도로 기상청 산식대로 계산합니다(키를 넣으면 예보 자동).</p>}
+          {heat.level > 0 ? <p className="tbm-weather__alert">{heat.text}</p> : <p className="tbm-weather__note">기온·습도로 기상청 산식대로 계산합니다(인증키 등록 시 예보 자동 반영).</p>}
         </section>
 
         <section className="tbm-lib">
@@ -276,7 +276,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
 
         <details className="tbm-gloss">
           <summary><TbmIcon name="translate" size={16} />현장 은어 사전 <span className="muted">{glossary.length + DEFAULT_GLOSSARY.length}개</span></summary>
-          <ul>{glossary.map((g) => <li key={g.id}><b>{g.term}</b> → {g.standard}{canEdit && <button type="button" className="tbm-x" onClick={() => void deleteGlossary(g.id).then(ctl.refresh)} aria-label="지우기"><TbmIcon name="x" size={12} /></button>}</li>)}</ul>
+          <ul>{glossary.map((g) => <li key={g.id}><b>{g.term}</b> → {g.standard}{canEdit && <button type="button" className="tbm-x" onClick={() => void deleteGlossary(g.id).then(ctl.refresh)} aria-label="삭제"><TbmIcon name="x" size={12} /></button>}</li>)}</ul>
           {canEdit && (
             <div className="tbm-gloss__add">
               <input value={gl.term} placeholder="은어 (예: 공구리)" onChange={(e) => setGl({ ...gl, term: e.target.value })} />
@@ -333,23 +333,23 @@ export function TranslateTab({ ctl, lang, setLang, avail, onBrowser, onClaude, o
             </button>
           );
         })}
-        {cur.languages.length === 0 && <p className="muted">① 내용 탭에서 근로자 언어를 골라 주세요.</p>}
+        {cur.languages.length === 0 && <p className="muted">① 내용 탭에서 근로자 언어를 선택하세요.</p>}
       </div>
 
       {cur.languages.length > 0 && (
         <>
           <div className="tbm-trans__tools">
-            <span className="tbm-trans__title"><b>{LANG_BY_CODE[lang].ko}</b> · 빈 칸 {st.total - st.filled} · 검수 {st.ok}/{st.total}</span>
+            <span className="tbm-trans__title"><b>{LANG_BY_CODE[lang].ko}</b> · 미번역 {st.total - st.filled} · 검수 {st.ok}/{st.total}</span>
             <span className="spacer" />
             {canEdit && browserTranslatorSupported() && avail[lang] !== 'unavailable' && (
-              <button type="button" className="btn btn--sm" disabled={busy} onClick={() => onBrowser(lang)}><TbmIcon name="translate" size={16} />빈 칸 브라우저 번역</button>
+              <button type="button" className="btn btn--sm" disabled={busy} onClick={() => onBrowser(lang)}><TbmIcon name="translate" size={16} />미번역 항목 브라우저 번역</button>
             )}
             {canEdit && <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={onClaude}><TbmIcon name="sparkle" size={16} />Claude로 번역</button>}
             {canEdit && <button type="button" className="btn btn--sm btn--ghost" onClick={onConnect}>연결 설정</button>}
           </div>
           {claudeOn && (
             <p className="tbm-ai__log" aria-live="polite">
-              <TbmIcon name="sparkle" size={14} /> Claude 진행: {claudeLog.length === 0 ? 'Claude 창에서 보내면 여기에 뜹니다…' : claudeLog.map((r) => `${r.ok ? '✓' : '✕'} ${TOOL_LABEL[r.tool] ?? r.tool} ${clock(r.created_at)}${r.result ? ` (${r.result})` : ''}`).join(' · ')}
+              <TbmIcon name="sparkle" size={14} /> Claude 진행: {claudeLog.length === 0 ? 'Claude 창에서 보내면 여기에 표시됩니다…' : claudeLog.map((r) => `${r.ok ? '✓' : '✕'} ${TOOL_LABEL[r.tool] ?? r.tool} ${clock(r.created_at)}${r.result ? ` (${r.result})` : ''}`).join(' · ')}
               {' '}<button type="button" className="btn btn--ghost btn--sm" onClick={onStopClaude}>그만 보기</button>
             </p>
           )}
@@ -378,7 +378,7 @@ export function TranslateTab({ ctl, lang, setLang, avail, onBrowser, onClaude, o
                       ) : (
                         <>
                           <button type="button" className="tbm-trow__text" disabled={!canEdit} onClick={() => setEdit({ line: line.id, text: c?.text ?? '' })}>
-                            {c?.text || <span className="tbm-trow__need"><TbmIcon name="pen" size={14} />번역 필요 — 눌러서 쓰기</span>}
+                            {c?.text || <span className="tbm-trow__need"><TbmIcon name="pen" size={14} />번역 필요 — 클릭하여 입력</span>}
                           </button>
                           {c?.text && (
                             <span className="tbm-trow__meta">
@@ -402,7 +402,7 @@ export function TranslateTab({ ctl, lang, setLang, avail, onBrowser, onClaude, o
               <p className="muted">근로자 휴대폰 화면 미리보기 · {LANG_BY_CODE[lang].native}</p>
             </aside>
           </div>
-          <p className="muted tbm-trans__foot">칸을 눌러 고치면 「직접」·검수됨이 됩니다. 표준 문장을 고치거나 검수하면 현장 사전에 남아 다음 TBM 에도 쓰입니다.</p>
+          <p className="muted tbm-trans__foot">셀을 클릭해 수정하면 「직접」·검수됨이 됩니다. 표준 문장을 수정하거나 검수하면 현장 사전에 저장되어 다음 TBM에도 사용됩니다.</p>
         </>
       )}
     </div>
@@ -434,19 +434,19 @@ export function RunTab({ ctl, qr, url, onPresent, onPublish, onDeviceSign, onPri
       <section className="tbm-run__hero">
         <div className="tbm-run__copy">
           <span className="tbm-run__kicker"><TbmIcon name="monitor" size={16} />조회장 큰 화면</span>
-          <h3>진행 모드로 TBM 하기</h3>
-          <p>태블릿·노트북·TV 에 띄우고 스피커를 연결하세요. 한 장에 한 문장씩 <b>한국어와 근로자 언어(최대 4개)</b>를 함께 보여 주고, 「읽기」를 누르면 한국어 → 각 언어 순서로 읽어 줍니다.</p>
+          <h3>진행 모드로 TBM 실시</h3>
+          <p>태블릿·노트북·TV 에 띄우고 스피커를 연결하세요. 한 장에 한 문장씩 <b>한국어와 근로자 언어(최대 4개)</b>를 함께 표시하고, 「읽기」를 클릭하면 한국어 → 각 언어 순서로 음성 안내합니다.</p>
           <ol className="tbm-run__steps">
             <li><b>1</b>표지의 QR 로 근로자 휴대폰을 연결</li>
-            <li><b>2</b>문장마다 읽기(자동 진행 가능) — ← → 키·스페이스로 조작</li>
+            <li><b>2</b>문장별 음성 안내(자동 진행 가능) — ← → 키·스페이스로 조작</li>
             <li><b>3</b>마지막 장에서 확인·서명 인원 확인</li>
           </ol>
           {canEdit && <button type="button" className="btn btn--primary btn--lg" onClick={onPresent}><TbmIcon name="play" size={20} />진행 모드 시작</button>}
         </div>
         <div className="tbm-run__voices">
-          <h4>이 기기에서 읽어 줄 수 있는 언어</h4>
-          <ul>{voice.map((v) => <li key={v.code} className={v.ok ? 'is-ok' : ''}><TbmIcon name={v.ok ? 'speaker' : 'x'} size={15} />{v.name}<em>{v.ok ? '음성 있음' : '글자로 안내'}</em></li>)}</ul>
-          <p className="muted">음성은 기기·브라우저마다 다릅니다(안드로이드 크롬은 대부분 됨). 없는 언어는 화면 글자로 보여 줍니다.</p>
+          <h4>이 기기의 음성 안내 지원 언어</h4>
+          <ul>{voice.map((v) => <li key={v.code} className={v.ok ? 'is-ok' : ''}><TbmIcon name={v.ok ? 'speaker' : 'x'} size={15} />{v.name}<em>{v.ok ? '음성 있음' : '문자로 안내'}</em></li>)}</ul>
+          <p className="muted">음성 지원 언어는 기기·브라우저에 따라 다릅니다(안드로이드 크롬은 대부분 지원). 미지원 언어는 화면 문자로 안내합니다.</p>
         </div>
       </section>
 
@@ -457,7 +457,7 @@ export function RunTab({ ctl, qr, url, onPresent, onPublish, onDeviceSign, onPri
             <div className="tbm-run__qr">
               {qr && <img src={qr} alt="근로자 화면 QR" />}
               <div>
-                <p>근로자가 카메라로 찍으면 <b>앱 설치·가입 없이</b> 자기 언어로 읽고 듣고, 확인·서명합니다. 작업일 기준 3일까지 열립니다.</p>
+                <p>근로자가 카메라로 QR 을 촬영하면 <b>앱 설치·가입 없이</b> 모국어로 내용을 확인하고 서명합니다. 작업일 기준 3일까지 열립니다.</p>
                 {url && <p className="tbm-run__url">{url.replace(/^https?:\/\//, '')}</p>}
                 <div className="tbm-run__btns">
                   {url && <button type="button" className="btn btn--sm" onClick={() => void navigator.clipboard?.writeText(url).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); })}><TbmIcon name="link" size={15} />{copied ? '복사됨' : '주소 복사'}</button>}
@@ -468,16 +468,16 @@ export function RunTab({ ctl, qr, url, onPresent, onPublish, onDeviceSign, onPri
             </div>
           ) : (
             <div className="tbm-run__pending">
-              <p>게시하면 QR 이 생깁니다. 번역 빈 칸은 근로자 화면에 한국어로 보입니다.</p>
-              {canEdit && <button type="button" className="btn btn--primary" onClick={onPublish}><TbmIcon name="qr" size={16} />게시하고 QR 만들기</button>}
+              <p>게시하면 QR 코드가 생성됩니다. 미번역 항목은 근로자 화면에 한국어로 표시됩니다.</p>
+              {canEdit && <button type="button" className="btn btn--primary" onClick={onPublish}><TbmIcon name="qr" size={16} />게시 및 QR 생성</button>}
             </div>
           )}
         </section>
         <section className="tbm-run__card">
           <h3><TbmIcon name="pen" size={18} />반장 기기로 서명 받기</h3>
-          <p>휴대폰이 없거나 QR 이 어려운 근로자는 이 기기에서 차례로 확인·서명합니다. 언어를 고르면 그 언어로 안내합니다.</p>
+          <p>휴대폰이 없거나 QR 사용이 어려운 근로자는 이 기기에서 차례로 확인·서명합니다. 언어를 선택하면 그 언어로 안내합니다.</p>
           {canEdit && <button type="button" className="btn" onClick={onDeviceSign} disabled={!published}><TbmIcon name="users" size={16} />서명 받기 시작</button>}
-          {!published && <p className="muted">게시한 뒤에 쓸 수 있습니다.</p>}
+          {!published && <p className="muted">게시 후 사용할 수 있습니다.</p>}
         </section>
       </div>
     </div>
@@ -520,7 +520,7 @@ export function RecordTab({ ctl, acks, onRefreshAcks, photoUrls, onAddPhotos, on
     <div className="tbm-rec">
       <div className="tbm-kpis">
         {kpi('참석·서명', acks.length, 'brand', 'users', byLang.length ? byLang.map(([k, n]) => `${langKo(k)} ${n}`).join(' · ') : '아직 없음')}
-        {kpi('몸 상태 나쁨', bad.length, bad.length ? 'danger' : 'muted', 'heart', bad.length ? bad.map((a) => a.worker_name).join(', ') : '없음')}
+        {kpi('건강 이상', bad.length, bad.length ? 'danger' : 'muted', 'heart', bad.length ? bad.map((a) => a.worker_name).join(', ') : '없음')}
         {kpi('보호구 미확인', noPpe.length, noPpe.length ? 'warn' : 'muted', 'hardhat', noPpe.length ? noPpe.map((a) => a.worker_name).join(', ') : '없음')}
         {kpi('질문·위험 제보', comments.length, comments.length ? 'info' : 'muted', 'message', comments.length ? '아래 명단에서 확인' : '없음')}
       </div>
@@ -532,10 +532,10 @@ export function RecordTab({ ctl, acks, onRefreshAcks, photoUrls, onAddPhotos, on
           <button type="button" className="btn btn--sm btn--ghost" onClick={onRefreshAcks}><TbmIcon name="refresh" size={15} />새로고침</button>
           <button type="button" className="btn btn--sm" onClick={onPrintLog}><TbmIcon name="printer" size={15} />TBM 일지 출력</button>
         </header>
-        {acks.length === 0 ? <p className="tbm-empty-line">아직 확인한 사람이 없습니다. ③ 진행 탭의 QR 이나 반장 기기 서명으로 받습니다.</p> : (
+        {acks.length === 0 ? <p className="tbm-empty-line">확인한 근로자가 없습니다. ③ 진행 탭의 QR 또는 반장 기기 서명으로 확인을 받으세요.</p> : (
           <div className="tbm-table-wrap">
             <table className="tbm-roster">
-              <thead><tr><th>이름</th><th>언어</th><th>몸 상태</th><th>보호구</th><th>이해</th><th>서명</th><th>질문·제보</th><th>시각</th>{canEdit && <th aria-label="지우기" />}</tr></thead>
+              <thead><tr><th>이름</th><th>언어</th><th>몸 상태</th><th>보호구</th><th>이해</th><th>서명</th><th>질문·제보</th><th>시각</th>{canEdit && <th aria-label="삭제" />}</tr></thead>
               <tbody>
                 {acks.map((a) => (
                   <tr key={a.id} className={a.health === 'bad' ? 'is-bad' : ''}>
@@ -552,12 +552,12 @@ export function RecordTab({ ctl, acks, onRefreshAcks, photoUrls, onAddPhotos, on
                           {tr[a.id] ? <span className="tbm-roster__tr">→ {tr[a.id]}</span> : a.lang !== 'ko' && <button type="button" className="btn btn--ghost btn--sm" onClick={() => void translate(a)}><TbmIcon name="translate" size={14} />한국어로</button>}
                           {ctl.reportIssues[a.id]
                             ? <button type="button" className="btn btn--sm tbm-roster__issue is-made" onClick={() => ctl.onOpenIssue(ctl.reportIssues[a.id])}><TbmIcon name="check" size={14} />이슈 보기</button>
-                            : canEdit && <button type="button" className="btn btn--sm tbm-roster__issue" title="안전 이슈로 등록 — 작업 위치(3D)가 함께 붙습니다" disabled={!!ctl.issueBusy} onClick={() => ctl.onMakeIssue(a)}><TbmIcon name="alert" size={14} />{ctl.issueBusy === a.id ? '만드는 중…' : '이슈로 만들기'}</button>}
+                            : canEdit && <button type="button" className="btn btn--sm tbm-roster__issue" title="안전 이슈로 등록 — 작업 위치(3D)가 함께 첨부됩니다" disabled={!!ctl.issueBusy} onClick={() => ctl.onMakeIssue(a)}><TbmIcon name="alert" size={14} />{ctl.issueBusy === a.id ? '만드는 중…' : '이슈로 만들기'}</button>}
                         </>
                       ) : <span className="muted">-</span>}
                     </td>
                     <td className="tabular">{clock(a.acked_at)}</td>
-                    {canEdit && <td><button type="button" className="tbm-x" aria-label={`${a.worker_name} 지우기`} onClick={() => { if (window.confirm(`${a.worker_name} 의 확인 기록을 지울까요?`)) void deleteAck(a.id).then(onRefreshAcks); }}><TbmIcon name="trash" size={14} /></button></td>}
+                    {canEdit && <td><button type="button" className="tbm-x" aria-label={`${a.worker_name} 삭제`} onClick={() => { if (window.confirm(`${a.worker_name} 의 확인 기록을 삭제할까요?`)) void deleteAck(a.id).then(onRefreshAcks); }}><TbmIcon name="trash" size={14} /></button></td>}
                   </tr>
                 ))}
               </tbody>
@@ -573,17 +573,17 @@ export function RecordTab({ ctl, acks, onRefreshAcks, photoUrls, onAddPhotos, on
           <span className="spacer" />
           {canEdit && (
             <label className={`btn btn--sm${uploading ? ' is-busy' : ''}`}>
-              <TbmIcon name="plus" size={15} />{uploading ? '올리는 중…' : '사진 추가'}
+              <TbmIcon name="plus" size={15} />{uploading ? '업로드 중…' : '사진 추가'}
               <input type="file" accept="image/*" capture="environment" multiple hidden disabled={uploading} onChange={(e) => { if (e.target.files?.length) onAddPhotos(e.target.files); e.target.value = ''; }} />
             </label>
           )}
         </header>
-        {cur.photos.length === 0 ? <p className="tbm-empty-line">TBM 하는 모습을 한두 장 찍어 두면 일지에 함께 나갑니다.</p> : (
+        {cur.photos.length === 0 ? <p className="tbm-empty-line">TBM 실시 사진을 등록하면 TBM 일지에 함께 출력됩니다.</p> : (
           <div className="tbm-photos">
             {cur.photos.map((p) => (
               <figure key={p.path}>
                 {photoUrls[p.path] ? <img src={photoUrls[p.path]} alt={p.name} /> : <span className="tbm-photos__ph" />}
-                <figcaption>{clock(p.at)}{canEdit && <button type="button" className="tbm-x" aria-label="사진 지우기" onClick={() => onRemovePhoto(p.path)}><TbmIcon name="trash" size={13} /></button>}</figcaption>
+                <figcaption>{clock(p.at)}{canEdit && <button type="button" className="tbm-x" aria-label="사진 삭제" onClick={() => onRemovePhoto(p.path)}><TbmIcon name="trash" size={13} /></button>}</figcaption>
               </figure>
             ))}
           </div>
@@ -613,7 +613,7 @@ export function DeviceSign({ cur, count, onSubmit, onClose }: { cur: TbmSession;
             <button key={l} type="button" className={`tbm-langchip${lang === l ? ' is-on' : ''}`} onClick={() => setLang(l)}>{l === 'ko' ? '한국어' : LANG_BY_CODE[l].native}</button>
           ))}
         </div>
-        {last && <p className="tbm-devsign__ok"><TbmIcon name="check-circle" size={18} />{last} 확인됨 — 다음 사람에게 기기를 넘겨 주세요.</p>}
+        {last && <p className="tbm-devsign__ok"><TbmIcon name="check-circle" size={18} />{last} 확인됨 — 다음 근로자에게 기기를 전달하세요.</p>}
         <AckForm lang={lang} resetKey={k} onSubmit={async (v) => { await onSubmit(v, lang); setLast(v.name); setK((n) => n + 1); }} />
       </div>
     </div>

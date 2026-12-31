@@ -88,20 +88,20 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
       <section className="sim-step__block">
         <p className="muted">
           확정 공정표: <strong>{confirmed?.label ?? '없음'}</strong>
-          {confirmed?.kind === 'draft' && ' — 플랫폼 안을 그대로 쓰면 올릴 것이 없습니다. 사람이 짠 공정표가 따로 있거나 P6 에서 고쳤을 때만 아래에 올립니다(올리면 그것이 확정).'}
-          {confirmed?.kind === 'p6' && ' — 올린 공정표를 AI·규칙으로 검토합니다. 지우면 4단계 채택안으로 돌아갑니다.'}
-          {!confirmed && ' — 사람이 이미 짠 공정표(P6 XER · 엑셀)가 있으면 아래에 올리고, 없으면 4단계에서 안을 채택하세요.'}
+          {confirmed?.kind === 'draft' && ' — 채택안을 그대로 사용하면 등록할 공정표가 없습니다. 별도로 작성한 공정표가 있거나 P6 에서 수정한 경우에만 아래에 등록합니다(등록 시 확정 공정표로 사용).'}
+          {confirmed?.kind === 'p6' && ' — 등록한 공정표를 AI·규칙으로 검토합니다. 삭제하면 4단계 채택안을 사용합니다.'}
+          {!confirmed && ' — 기작성 공정표(P6 XER · 엑셀)가 있으면 아래에 등록하고, 없으면 4단계에서 안을 채택하세요.'}
         </p>
         <div className="sim-setup__slots">{renderSlot('p6')}</div>
         <div className="sim-step__actions">
           <button className="btn btn--sm btn--primary" disabled={!confirmed || opening} onClick={openP6}>확정 공정표 열어서 검토</button>
-          {s && <span className="muted">지금 열린 공정표: {s.projectName} (작업 {s.activities.length.toLocaleString()}개)</span>}
+          {s && <span className="muted">현재 열린 공정표: {s.projectName} (작업 {s.activities.length.toLocaleString()}개)</span>}
         </div>
       </section>
 
       {uploaded && isSheet(uploaded.name) && (
         <section className="sim-step__block">
-          <h4>엑셀 열 맞춤</h4>
+          <h4>엑셀 열 지정</h4>
           <SheetMapPanel file={uploaded} data={data} canEdit={canEdit}
             onSave={map => { const next = { ...data, p6Sheet: map }; void persist(next).then(() => reopenP6(next)); }} />
         </section>
@@ -114,7 +114,7 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
 
       <section className="sim-step__block">
         <h4>공정표 검토(방식 3)</h4>
-        {!s ? <p className="muted">위 '확정 공정표 열어서 검토'(또는 도구 줄 '공정표 열기')로 열면 여기에 바로 검토 결과가 나옵니다. 연 공정표는 4D/5D 에도 쓰입니다.</p> : result && (
+        {!s ? <p className="muted">위 '확정 공정표 열어서 검토'(또는 도구모음 '공정표 열기')로 열면 검토 결과가 여기에 표시됩니다. 열린 공정표는 4D/5D 에도 사용됩니다.</p> : result && (
           <>
             <div className="sim-form sim-form--inline">
               <span><strong>{s.projectName}</strong> · 작업 {result.checked.activities.toLocaleString()} · 관계 {result.checked.relations.toLocaleString()}</span>
@@ -139,7 +139,7 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
                   )}
                 </li>
               ))}
-              {!rules.length && <li className="sim-ok">규칙에 걸린 항목이 없습니다.</li>}
+              {!rules.length && <li className="sim-ok">검토 규칙에 해당하는 항목이 없습니다.</li>}
             </ul>
             <div className="sim-step__actions">
               <button className="btn btn--sm" disabled={!canEdit || !rules.length || !!ai.busy} onClick={() => void askExplain()}>AI 로 우선 조치 정리</button>
@@ -162,7 +162,7 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
       <section className="sim-step__block">
         <h4>이전 버전과 비교</h4>
         <div className="sim-step__actions">
-          <button className="btn btn--sm" disabled={!s} onClick={() => setPicker(true)}>이전 공정표 고르기</button>
+          <button className="btn btn--sm" disabled={!s} onClick={() => setPicker(true)}>이전 공정표 선택</button>
           {prev && <span className="muted">{prev.name} → {sim.fileName}</span>}
         </div>
         {diff && (
@@ -170,7 +170,7 @@ export function P6Step({ projectId, canEdit, data, name, sim, setStatus, renderS
             <p>추가 {diff.added.length} · 삭제 {diff.removed.length} · 변경 {diff.changed.length}</p>
             <div className="sim-table-wrap">
               <table className="sim-table">
-                <thead><tr><th>Activity ID</th><th>작업</th><th>바뀐 칸</th><th>이전</th><th>새</th></tr></thead>
+                <thead><tr><th>Activity ID</th><th>작업</th><th>변경 항목</th><th>이전</th><th>새</th></tr></thead>
                 <tbody>
                   {diff.changed.slice(0, 100).map(c => (
                     <tr key={c.code}><td>{c.code}</td><td>{c.after.name}</td><td>{c.fields.join(', ')}</td>

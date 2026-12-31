@@ -46,7 +46,7 @@ export function BimViewCard({ title, purpose, view, image, canEdit, ready = true
           <div className="bim-card__btns">
             <button type="button" className="btn btn--sm" onClick={onShow}>3D에서 보기</button>
             {canEdit && <button type="button" className="btn btn--sm" onClick={onPick}>{pickLabel ? '다시 찾기' : '다시 지정'}</button>}
-            {canEdit && <button type="button" className="btn btn--sm btn--ghost" onClick={onClear}>지우기</button>}
+            {canEdit && <button type="button" className="btn btn--sm btn--ghost" onClick={onClear}>삭제</button>}
           </div>
         </>
       ) : ready ? (

@@ -859,7 +859,7 @@ function PinBoard({
         <div className="issue-block__b">
           {byDrawing.size === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              도면에 연결된 이슈 핀이 없습니다. 도면(2D)에서 핀을 찍고 이슈를 연결하세요.
+              도면에 연결된 이슈 핀이 없습니다. 도면(2D)에서 핀을 등록하고 이슈를 연결하세요.
             </p>
           )}
           {[...byDrawing.entries()].map(([dId, g]) => (
@@ -1340,7 +1340,7 @@ function IssueDetail({
                   onClick={() =>
                     navigate(`/project/${issue.project_id}/drawings`, { state: { openDrawingId: p.drawing_id } })
                   }
-                  title="이 이슈가 핀으로 찍힌 도면 열기"
+                  title="이 이슈의 핀이 등록된 도면 열기"
                   className="ic"
                 >
                   <UiIcon name="ruler" size={14} /> 도면에서 보기 — {p.drawing_name} (p.{p.page})
@@ -1785,7 +1785,7 @@ function CategoryManager({
             <div style={{ marginBottom: 10 }}>
               <p className="muted" style={{ margin: '0 0 6px' }}>아직 항목이 없습니다.</p>
               <button className="ic" disabled={busy} onClick={() => void run(async () => { await seedDefaultCategories(projectId); })}>
-                <UiIcon name="plus" size={14} /> 기본 세트 만들기 (보고서·토공·교량·터널·가시설·도면·기타 문서·시뮬레이션)
+                <UiIcon name="plus" size={14} /> 기본 세트 생성 (보고서·토공·교량·터널·가시설·도면·기타 문서·시뮬레이션)
               </button>
             </div>
           )}
@@ -1810,7 +1810,7 @@ function CategoryManager({
           </div>
           {cats.length > 0 && (
             <button className="ic" style={{ marginTop: 8 }} disabled={busy} onClick={() => void run(async () => { await seedDefaultCategories(projectId); })}>
-              <UiIcon name="plus" size={14} /> 기본 세트에서 빠진 항목 채우기
+              <UiIcon name="plus" size={14} /> 기본 세트에서 누락된 항목 채우기
             </button>
           )}
           {err && <p className="muted" style={{ color: 'var(--color-danger, #dc2626)' }}>{err}</p>}
@@ -1901,7 +1901,7 @@ function LinkedClashNote({ issueId, status }: { issueId: string; status: IssueSt
   }, [issueId, status]);
   if (!info) return null;
   return (
-    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 바꾸면 간섭 결과의 상태도 함께 바뀝니다(완료 = 해결, 종료 = 승인)">
+    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 변경하면 간섭 결과의 상태도 함께 변경됩니다(완료 = 해결, 종료 = 승인)">
       간섭 결과 「{info.testName}」 · 간섭 상태 <b>{CLASH_STATUS_LABEL[info.status]}</b>
     </span>
   );

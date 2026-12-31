@@ -89,7 +89,7 @@ function PrintBody({ mode, session, project, acks, qr, url, photoUrls, areaImage
               <td>{new Date(a.acked_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</td>
             </tr>
           ))}
-          {acks.length === 0 && <tr><td colSpan={9}>확인한 사람이 없습니다.</td></tr>}
+          {acks.length === 0 && <tr><td colSpan={9}>확인한 근로자가 없습니다.</td></tr>}
         </tbody>
       </table>
       {comments.length > 0 && (

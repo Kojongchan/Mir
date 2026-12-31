@@ -204,8 +204,8 @@ export const GROUP_BY_LABEL: Record<ClashGroupBy, string> = {
 
 export const SORT_BY_LABEL: Record<ClashSortBy, string> = {
   index: '검출 순서',
-  depthDesc: '관통깊이 ↓',
-  depthAsc: '관통깊이 ↑',
+  depthDesc: '간섭깊이 ↓',
+  depthAsc: '간섭깊이 ↑',
   status: '상태',
 };
 
@@ -322,7 +322,7 @@ export function clashesToCsv(rows: ClashRow[]): string {
     'X',
     'Y',
     'Z',
-    '관통깊이(m)',
+    '간섭깊이(m)',
     '상태',
   ];
   const lines = [header.join(',')];

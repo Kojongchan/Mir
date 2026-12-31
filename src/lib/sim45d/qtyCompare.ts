@@ -131,7 +131,7 @@ export function compareWithModel(r: SplitResult, objects: ModelQtyObject[], link
       rows.push({ key: `pile|${g}|${cast ? 'cast' : 'driven'}`, group: GROUP_LABEL[g], item: cast ? '현장타설말뚝 본수' : '기성말뚝 본수', unit: '본',
         sheetQty: round(d.qty), modelQty: objs.length || null, objects: [],
         note: !objs.length ? '같은 작업에 연결된 말뚝 객체 없음'
-          : basis || `종류 설계 ${dk.join('·') || '?'} / 모델 ${mk.join('·') || '?'}${same ? '' : ' — 표기 다름(확인)'}`,
+          : basis || `종류 설계 ${dk.join('·') || '?'} / 모델 ${mk.join('·') || '?'}${same ? '' : ' — 표기 불일치(확인 필요)'}`,
         designLines: designLines(d.lines), modelTypes: modelTypes(objs, () => 1) });
     }
   }

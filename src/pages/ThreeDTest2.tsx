@@ -199,7 +199,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const searchValuesKept = useCallback(async (query: string, onProgress: (done: number, total: number) => void) =>
     (await index.searchValues(query, onProgress)).filter(id => !tree?.isExcluded(id)), [index, tree]);
   useEffect(() => {
-    if (tree?.excludedFiles.length) setStatus(`중복으로 붙은 파일 ${tree.excludedFiles.length}개(${tree.excludedFiles.join(', ')})는 같은 이름의 .nwc 를 쓰고 화면·목록에서 뺐습니다.`);
+    if (tree?.excludedFiles.length) setStatus(`중복 연결된 파일 ${tree.excludedFiles.length}개(${tree.excludedFiles.join(', ')})는 동일 명칭의 .nwc를 사용하고 화면·목록에서 제외했습니다.`);
   }, [tree]);
   // 성능 진단(localStorage mir.viewer2.bench 가 있을 때만): 모델 트리를 window.__mirTree 로(객체 이름 확인용).
   useEffect(() => {
@@ -304,7 +304,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     const off: string[] = [];
     if (who !== 'measure' && measuringRef.current) { setMeasuring(false); setMeasurePts([]); off.push('측정'); }
     if (who !== 'zoom' && zoomBox) { setZoomBox(false); setZoomRect(null); off.push('영역 줌'); }
-    if (who !== 'walk' && placingRef.current) { setPlacing(false); off.push('보행 시작 위치 고르기'); }
+    if (who !== 'walk' && placingRef.current) { setPlacing(false); off.push('보행 시작 위치 선택'); }
     if (off.length) toast(`${off.join('·')}을(를) 끄고 ${who === 'measure' ? '측정' : who === 'zoom' ? '영역 줌' : '보행'}을 켰습니다.`, 'info');
   };
   // The view the designated model starts from (a linked viewpoint, else this browser's home view).
@@ -598,7 +598,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (buried ? onlyTarget : !onlyAuto.current) return;
     showOnly(buried);
     onlyAuto.current = buried;
-    if (buried) setStatus('땅속 부재라 지형과 다른 구조물을 잠깐 뺐습니다. 선택을 풀면 돌아옵니다.');
+    if (buried) setStatus('지중 부재이므로 지형과 다른 구조물을 일시적으로 숨겼습니다. 선택을 해제하면 다시 표시됩니다.');
   };
   const nothingPicked = !selection.length;
   useEffect(() => { if (nothingPicked && onlyAuto.current) { onlyAuto.current = false; setOnlyTarget(false); setTerrainOn(true); viewerRef.current?.setTerrainVisible(true); } }, [nothingPicked]);
@@ -607,7 +607,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     const ids = same ? [] : [...new Set(codes.flatMap(c => [...(simLinks.get(c) ?? [])]))];
     if (pick) { fromDock.current = true; simSetSelected(new Set(same ? [] : codes)); setSelection(ids); }
     if (ids.length) { buriedView(pick && codes.every(c => partOf(simActName(c)) === 'foundation')); void zoomTo(ids, true, pick); }
-    else if (!same) setStatus('이 작업에 이어진 부재가 이 모델에 없습니다. 「준비」의 BIM 연결에서 이을 수 있습니다.');
+    else if (!same) setStatus('이 작업에 연결된 부재가 모델에 없습니다. 「준비」의 BIM 연결 단계에서 연결하세요.');
   };
   // 다른 화면이 「산출서와 비교」를 열어 달라고 하면 공정표 창을 연다.
   const { checkAsk } = sim45, { mode: viewMode, setMode: setViewMode } = layout;
@@ -671,7 +671,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         return;
       }
       if (placingRef.current) {
-        if (!viewerRef.current?.startWalkAt(e.clientX - rect.left, e.clientY - rect.top)) setStatus('그곳에는 설 곳이 없습니다 — 모델 위를 클릭하세요.');
+        if (!viewerRef.current?.startWalkAt(e.clientX - rect.left, e.clientY - rect.top)) setStatus('해당 위치에 보행 가능한 바닥면이 없습니다 — 모델 위를 클릭하세요.');
         return;
       }
       if (equipClicks.current?.(e.clientX - rect.left, e.clientY - rect.top)) return;
@@ -810,7 +810,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         if (kept.fetchedAt && Date.now() - kept.fetchedAt < 5 * 60_000) return true;
         void fetchTiles(f, scope, true).catch(() => null).then(fresh => {
           if (!fresh || seq !== openSeq.current) return;
-          if (fresh.run !== kept.run) { show(fresh); setStatus(s => `${s} · 새로 생성된 타일로 바꿨습니다`); return; }
+          if (fresh.run !== kept.run) { show(fresh); setStatus(s => `${s} · 새로 생성된 타일로 변경했습니다`); return; }
           Object.assign(urlsRef.current ?? {}, fresh.urls);
           viewer.updateUrls(fresh.urls);
           renewAt.current = { urn: f.accUrn!, at: fresh.expiresAt - 15 * 60_000 };
@@ -1037,7 +1037,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const cardSub = [placeOf || cardWork?.where || '', ownName].filter(x => x && x !== cardTitle).join(' · ');
   const focusIssue = useCallback((issue: Issue) => {
     const ids = [issue.global_id, issue.global_id_b].map(x => (x ? anchors.get(x) : undefined)).filter((x): x is number => x !== undefined);
-    if (!ids.length) { setStatus('이 이슈의 객체를 지금 모델에서 찾지 못했습니다.'); return; }
+    if (!ids.length) { setStatus('이 이슈의 객체를 현재 모델에서 찾지 못했습니다.'); return; }
     setSelection(ids); setRevealDb(ids[ids.length - 1]);
     void zoomTo(ids);
   }, [anchors, zoomTo]);
@@ -1085,7 +1085,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       const saved = await saveViewFor(issueId, form.title);
       reloadIssues();
       setIssueFormOpen(false);
-      setStatus(saved ? `이슈를 만들었습니다: ${form.title} (현재 뷰 저장)` : `이슈를 만들었습니다: ${form.title}`);
+      setStatus(saved ? `이슈를 등록했습니다: ${form.title} (현재 뷰 저장)` : `이슈를 등록했습니다: ${form.title}`);
     } catch (e) { setStatus(`이슈 생성 실패: ${errMessage(e)}`); }
   }, [selection, index, projectId, authorName, loadBoxes, saveViewFor, reloadIssues]);
 
@@ -1140,7 +1140,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     }
     if (!fitted) viewer.sectionBox();
     setSection(v => ({ mode: 'box', axis: v?.axis ?? 2, gizmo: v?.gizmo && v.gizmo !== 'rotate' ? v.gizmo : 'scale' }));
-    const note = fitted ? '단면 상자: 선택한 객체 둘레(1 m 여유) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 지금 보는 곳 둘레 — 손잡이로 크기·위치·방향 조절';
+    const note = fitted ? '단면 상자: 선택한 객체 범위(여유 1 m) — 손잡이로 크기·위치·방향 조절' : '단면 상자: 현재 시야 중심 범위 — 손잡이로 크기·위치·방향 조절';
     setStatus(s => { if (!s.startsWith('단면 상자')) statusBeforeBox.current = s; return note; });
   }, [loadBoxes, selection, expand]);
   const openMarkup = useCallback(async () => {
@@ -1250,7 +1250,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       });
       const result = await readApiJson<{ requestedAt?: string; error?: string }>(r);
       if (!r.ok) throw new Error(result.error ?? '요청 실패');
-      setJob({ since: result.requestedAt ?? new Date().toISOString(), note: `${tilesName} 생성 중 · 모델 크기에 따라 수 분~수십 분 걸리며, 끝나면 자동으로 엽니다.` });
+      setJob({ since: result.requestedAt ?? new Date().toISOString(), note: `${tilesName} 생성 중 · 모델 크기에 따라 수 분~수십 분 걸리며, 완료되면 자동으로 엽니다.` });
     } catch (e) { setJob(null); setStatus(`타일 생성 요청 실패: ${errMessage(e)}`); }
   }, [job, missing, projectId, variant, tilesName]);
   useEffect(() => {
@@ -1338,7 +1338,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!strips.length) throw new Error('부재의 위치를 읽지 못했습니다.');
     // 구간 제목: 그 토막에 든 교각·교대 번호(모델 속성에서). 속성을 아직 못 읽었으면 순번만.
     const place = (ids: number[]) => compactCodes(ids.flatMap((id) => codesIn(struct.structure?.place(id) ?? '').filter((c) => /^[AP]/.test(c))));
-    return stripPicture(viewer, strips, (s, n) => `${strips.length > 1 ? `구간 ${n + 1}/${strips.length}  ` : ''}${place(s.ids)}`.trim() || '전체', (n, all) => onStep(`찍는 중 ${n}/${all}…`));
+    return stripPicture(viewer, strips, (s, n) => `${strips.length > 1 ? `구간 ${n + 1}/${strips.length}  ` : ''}${place(s.ids)}`.trim() || '전체', (n, all) => onStep(`캡처 중 ${n}/${all}…`));
   };
   const isolateSelection = useCallback(() => {
     if (tree && selection.length) changeHidden(() => new Set(tree.hideAllBut(selection)));
@@ -1368,19 +1368,19 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     `캐시 ${stats.cacheMB}MB (화면 ${stats.usedMB}MB)${stats.cacheHits ? ` · 저장본 ${stats.cacheHits}` : ''}${stats.prefetched ? ` · 미리 받음 ${stats.prefetched} (${stats.prefetchedMB}MB)` : ''}${stats.heapMB !== null ? ` · 힙 ${stats.heapMB}MB` : ''}`,
     stats.firstFrameMs !== null ? `첫 화면 ${(stats.firstFrameMs / 1000).toFixed(1)}s${stats.settledMs !== null ? ` · 안정 ${(stats.settledMs / 1000).toFixed(1)}s` : ''}` : '',
     // 다른 기기의 사진 한 장으로 원인을 가르려고: 그래픽 칩, 그리는 크기(실제 화소), 가장자리 다듬기(MSAA).
-    `${stats.gpu || '그래픽 칩 모름'} · ${stats.drawWidth}×${stats.drawHeight}${stats.msaa ? ' · MSAA' : ''}`,
+    `${stats.gpu || '그래픽 장치 미확인'} · ${stats.drawWidth}×${stats.drawHeight}${stats.msaa ? ' · MSAA' : ''}`,
   ].filter(Boolean).join(' · ');
   const statsShort = stats && `${PROFILES[stats.tier].label} · ${stats.errorTarget}px · ${stats.fps}fps · 삼각형 ${stats.triangles.toLocaleString()}`;
 
   // 도구 단추 — 예전 배치(여러 줄)와 새 배치(한 줄 + 더보기)가 같은 것을 쓴다.
   const tXer = (
     <button className="btn btn--sm" onClick={() => sim45.downloadXer(sim45.sourceEncoding ?? 'cp949')}
-      title={`P6 에서 고칠 수 있게 XER 로 내려받기 (${sim45.sourceEncoding === 'utf-8' ? 'UTF-8' : 'CP949'} — 연 파일과 같은 인코딩)`}>
+      title={`P6 에서 수정할 수 있게 XER 로 내려받기 (${sim45.sourceEncoding === 'utf-8' ? 'UTF-8' : 'CP949'} — 연 파일과 같은 인코딩)`}>
       <UiIcon name="download" size={14} /> XER{slim && ' 내려받기'}
     </button>
   );
   const tModel = (
-    <label className="threed-test2__tier" title="2단계 자료에서 고른 모델(4D 화면 모델·BIM 모델) 중에서 바꾸기">
+    <label className="threed-test2__tier" title="2단계 자료에서 선택한 모델(4D 화면 모델·BIM 모델) 중에서 변경">
       모델
       <select value={simModel?.accItemId ?? ''} disabled={busy || !!initError} onChange={e => setSimModelId(e.target.value)}>
         {targetModels.map(m => <option key={m.accItemId} value={m.accItemId}>{m.name}</option>)}
@@ -1401,12 +1401,12 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   );
   const tWalk = (
     <button className={`btn btn--sm${walk || placing ? ' btn--primary' : ''}`} aria-pressed={!!walk || placing} disabled={!modelName}
-      title="보행 모드: 시작할 곳을 클릭한 뒤 사람 눈높이로 걷기 — W·A·S·D(방향키) 이동, Shift 달리기, Space 점프, 드래그로 둘러보기, 휠로 속도. 중력·충돌(보이는 객체에 막힘, 숨긴 객체는 통과)"
+      title="보행 모드: 시작 위치를 클릭한 뒤 눈높이로 보행 — W·A·S·D(방향키) 이동, Shift 달리기, Space 점프, 드래그로 둘러보기, 휠로 속도. 중력·충돌(보이는 객체에 막힘, 숨긴 객체는 통과)"
       onClick={() => { if (walk) viewerRef.current?.setWalk(false); else { if (!placing) takeClicks('walk'); setPlacing(p => !p); } }}>보행</button>
   );
   const tCapture = (
     <button className="btn btn--sm" disabled={!modelName || capturing} onClick={() => void capture()} aria-label="고화질 캡처"
-      title="지금 화면을 2배 해상도로, 멀리 있는 부분까지 세밀한 단계를 불러온 뒤 PNG 로 저장">{capturing ? '캡처 중…' : slim ? '캡처' : '고화질 캡처'}</button>
+      title="현재 화면을 2배 해상도로, 멀리 있는 부분까지 세밀한 단계를 불러온 뒤 PNG 로 저장">{capturing ? '캡처 중…' : slim ? '캡처' : '고화질 캡처'}</button>
   );
   const tSettings = (
     <>
@@ -1425,7 +1425,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           <option value="mobile">{PROFILES.mobile.label}</option>
         </select>
       </label>
-      <label className="threed-test2__tier" title="화질: 높을수록 멀리 있는 부분도 세밀한 단계로 그리고 메모리를 더 씁니다">
+      <label className="threed-test2__tier" title="화질: 높을수록 멀리 있는 부분도 세밀한 단계로 그리고 메모리를 더 사용합니다">
         화질
         <select value={quality} onChange={e => {
           const value = e.target.value as Quality;
@@ -1437,9 +1437,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         </select>
       </label>
       <button className={`btn btn--sm${outlines ? ' btn--primary' : ''}`} aria-pressed={outlines}
-        title="객체 사이 경계선: 붙어 있거나 겹친 같은 색 구조물을 구분합니다"
+        title="객체 간 경계선: 인접하거나 겹친 동일 색상 구조물을 구분합니다"
         onClick={() => { const next = !outlines; setOutlines(next); viewerRef.current?.setOutlines(next); remember(OUTLINE_KEY, next ? '1' : '0'); }}>외곽선</button>
-      <label className="threed-test2__tier" title="색 구분: 파일별 또는 분류(Revit 범주·도면층)별로 칠합니다">
+      <label className="threed-test2__tier" title="색 구분: 파일별 또는 분류(Revit 범주·도면층)별로 색상을 적용합니다">
         색
         <select value={colorMode} onChange={e => { const m = e.target.value as ColorMode; setColorMode(m); remember(COLOR_KEY, m); }}>
           {(Object.keys(COLOR_MODES) as ColorMode[]).map(m => <option key={m} value={m}>{COLOR_MODES[m]}</option>)}
@@ -1450,18 +1450,18 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         성능 표시
       </label>
       {benchOn && (
-        <button className="btn btn--sm" disabled={!modelName || !settled} title="정해진 길을 20초 날아다니며 이 PC 가 1초에 몇 장을 그리는지 재고 기록합니다 — 3D 시험(신엔진)에도 같은 단추가 있어 견줄 수 있습니다"
-          onClick={() => { setBenchOpen(true); for (const d of [settingsRef.current, toolsRef.current]) if (d) d.open = false; }}>성능 재기</button>
+        <button className="btn btn--sm" disabled={!modelName || !settled} title="지정 경로를 20초간 이동하며 이 PC 의 화면 표시 속도(fps)를 측정·기록합니다 — 3D 시험(신엔진)에서도 같은 경로로 측정하여 비교할 수 있습니다"
+          onClick={() => { setBenchOpen(true); for (const d of [settingsRef.current, toolsRef.current]) if (d) d.open = false; }}>성능 측정</button>
       )}
     </>
   );
   const tViews = (
     <button className={`btn btn--sm${vpOpen ? ' btn--primary' : ''}`} aria-pressed={vpOpen} disabled={!modelName} onClick={() => setVpOpen(v => !v)}
-      title="홈뷰(처음 보이는 시점)와 관측점(이름 붙인 시점) 저장·이동">시점</button>
+      title="홈뷰(초기 시점)·관측점(저장 시점) 저장·이동">시점</button>
   );
   const tMeasure = (
     <button className={`btn btn--sm${measuring ? ' btn--primary' : ''}`} aria-pressed={measuring} disabled={!modelName}
-      onClick={() => { if (!measuring) takeClicks('measure'); setMeasuring(v => !v); setMeasurePts([]); }} title="측정: 거리(두 점)·각도(세 점)·면적(여러 점) — 모델 위를 클릭 (Esc 로 끝)">측정</button>
+      onClick={() => { if (!measuring) takeClicks('measure'); setMeasuring(v => !v); setMeasurePts([]); }} title="측정: 거리(두 점)·각도(세 점)·면적(여러 점) — 모델을 클릭 (Esc로 종료)">측정</button>
   );
   const tSection = (
     <button className={`btn btn--sm${section ? ' btn--primary' : ''}`} aria-pressed={!!section} disabled={!modelName}
@@ -1469,25 +1469,25 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       title="단면: 평면이나 상자로 잘라 안쪽 보기 — 손잡이로 이동·회전·크기 조절">단면</button>
   );
   const tMarkup = (
-    <button className="btn btn--sm" disabled={!modelName} onClick={() => void openMarkup()} title="마크업: 지금 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
+    <button className="btn btn--sm" disabled={!modelName} onClick={() => void openMarkup()} title="마크업: 현재 화면에 화살표·글자를 그려 PNG 로 저장">마크업</button>
   );
   const tMore = (
     <>
       <button type="button" className={`btn btn--sm${zoomBox ? ' btn--primary' : ''}`}
-        onClick={() => { if (!zoomBox) takeClicks('zoom'); setZoomBox(v => !v); if (toolsRef.current) toolsRef.current.open = false; }} title="끌어서 그린 사각형 부분으로 확대">영역 줌</button>
+        onClick={() => { if (!zoomBox) takeClicks('zoom'); setZoomBox(v => !v); if (toolsRef.current) toolsRef.current.open = false; }} title="드래그한 사각형 영역으로 확대">영역 줌</button>
       <button type="button" className={`btn btn--sm${explode !== null ? ' btn--primary' : ''}`}
-        onClick={() => { setExplode(v => (v === null ? 30 : null)); if (toolsRef.current) toolsRef.current.open = false; }} title="지금 회전 중심에서 객체를 벌려 보기">분해</button>
+        onClick={() => { setExplode(v => (v === null ? 30 : null)); if (toolsRef.current) toolsRef.current.open = false; }} title="현재 회전 중심을 기준으로 객체를 분해해 표시">분해</button>
       <button type="button" className={`btn btn--sm${levelsOpen ? ' btn--primary' : ''}`}
-        onClick={() => { setLevelsOpen(v => !v); if (toolsRef.current) toolsRef.current.open = false; }} title="층(레벨) 속성별로 그 층만 보기">층 필터</button>
+        onClick={() => { setLevelsOpen(v => !v); if (toolsRef.current) toolsRef.current.open = false; }} title="층(레벨) 속성별로 해당 층만 표시">층 필터</button>
       <button type="button" className={`btn btn--sm${minimap ? ' btn--primary' : ''}`}
-        onClick={() => { if (minimap) setMinimap(null); else void openMinimap(); if (toolsRef.current) toolsRef.current.open = false; }} title="평면 배치와 카메라 위치(누르면 그곳으로)">미니맵</button>
+        onClick={() => { if (minimap) setMinimap(null); else void openMinimap(); if (toolsRef.current) toolsRef.current.open = false; }} title="평면 배치와 카메라 위치(클릭하면 이동)">미니맵</button>
     </>
   );
   /** 마크업은 찍어 둔 화면 위에 그리는 중이라, 그동안 다른 도구는 막고 알린다(닫으면 다시 쓸 수 있음). */
   const guardMarkup = (e: React.MouseEvent) => {
     if (!markupImage || !(e.target as HTMLElement).closest('button, summary')) return;
     e.preventDefault(); e.stopPropagation();
-    toast('마크업 사용 중입니다. 「PNG 저장」 또는 「닫기」로 마크업을 끝낸 뒤 다른 도구를 쓰세요.', 'warning');
+    toast('마크업 사용 중입니다. 「PNG 저장」 또는 「닫기」로 마크업을 완료한 뒤 다른 도구에서 입력하세요.', 'warning');
   };
   // 새 배치의 한 줄 막대: 배치 단추 · 자주 쓰는 도구 · 더보기.
   const slimTools = slim && (
@@ -1502,9 +1502,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       <div className="spacer" />
       {sim ? (
         <>
-          <button className="btn btn--sm" disabled={!modelName || !simLinks.size} title="이 대상이 한 화면에 들게 — 첫 교대 쪽에서 다리를 따라 봅니다" onClick={() => void frameTarget()}>대상 맞춤</button>
+          <button className="btn btn--sm" disabled={!modelName || !simLinks.size} title="대상 구조물 전체를 한 화면에 맞춥니다 — A1 교대 측에서 종단 방향으로 표시" onClick={() => void frameTarget()}>대상 구조물 맞춤</button>
           <button className={`btn btn--sm${onlyTarget ? ' btn--primary' : ''}`} aria-pressed={onlyTarget} disabled={!modelName || !simLinks.size}
-            title="다른 구조물과 지형을 빼고 이 대상만 — 기초·말뚝까지 보입니다" onClick={() => showOnly(!onlyTarget)}>대상만</button>
+            title="다른 구조물과 지형을 숨기고 대상 구조물만 표시합니다 — 기초·말뚝 포함" onClick={() => showOnly(!onlyTarget)}>대상 구조물만</button>
         </>
       ) : tFit}
       {tSection}{tMeasure}{sameModel && tViews}{variant === 'svf' && tWalk}{tCapture}
@@ -1514,9 +1514,9 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           <section aria-label="도구"><h4>도구</h4><div className="view-more__row">{sim && tFit}{tMarkup}{modelName && tMore}{tTerrain}</div></section>
           {sim && (
             <section aria-label="4D"><h4>4D</h4>
-              <label className="threed-test2__tier" title="3D 객체를 기준일의 시공 상태로 칠합니다(연결된 객체만)"><input type="checkbox" checked={simFourD} onChange={e => sim45.setFourD(e.target.checked)} /> 상태 색 보이기</label>
-              <label className="threed-test2__tier" title="아직 시작하지 않은 작업의 객체: 숨김 또는 회색"><input type="checkbox" checked={simHideFuture} disabled={!simFourD} onChange={e => sim45.setHideFuture(e.target.checked)} /> 미시공 숨김</label>
-              {strip && <label className="threed-test2__tier" title="다리 전체를 옆에서 본 한 줄 그림 — 색은 3D 와 같고, 누르면 그 부재로 갑니다"><input type="checkbox" checked={stripOn} onChange={e => showStrip(e.target.checked)} /> 다리 띠</label>}
+              <label className="threed-test2__tier" title="3D 객체를 기준일 시공 상태별 색상으로 표시합니다(연결된 객체만)"><input type="checkbox" checked={simFourD} onChange={e => sim45.setFourD(e.target.checked)} /> 시공 상태 색상 표시</label>
+              <label className="threed-test2__tier" title="미착수 작업의 객체: 숨김 또는 회색"><input type="checkbox" checked={simHideFuture} disabled={!simFourD} onChange={e => sim45.setHideFuture(e.target.checked)} /> 미시공 숨김</label>
+              {strip && <label className="threed-test2__tier" title="교량 전체의 시공 상태를 측면으로 표시한 현황도 — 색상은 3D와 같으며, 클릭하면 해당 부재로 이동합니다"><input type="checkbox" checked={stripOn} onChange={e => showStrip(e.target.checked)} /> 교량 시공현황도</label>}
             </section>
           )}
           <section aria-label="보기"><h4>보기</h4>{tSettings}</section>
@@ -1595,7 +1595,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 title="이슈 핀 표시/숨김 (객체에 묶인 이슈 — 빨강 미해결·초록 해결)">이슈 핀</button>
               {canEdit && (
                 <button className="btn btn--sm" disabled={selection.length !== 1} onClick={() => setIssueFormOpen(true)}
-                  title={selection.length === 1 ? '선택한 객체 위치에 이슈 만들기 (지금 화면이 뷰포인트로 저장됨)' : '객체 하나를 선택하면 그 위치에 이슈를 만들 수 있습니다'}>＋ 이슈</button>
+                  title={selection.length === 1 ? '선택한 객체 위치에 이슈 등록 (현재 화면이 뷰포인트로 저장됨)' : '객체를 하나 선택하면 해당 위치에 이슈를 등록할 수 있습니다'}>＋ 이슈</button>
               )}
             </>
           )}
@@ -1632,22 +1632,22 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <>
                   <p><strong>{missing.file.name}</strong> 은(는) {tilesName}이 아직 없습니다.</p>
                   {variant && sim ? <>
-                  <p className="threed-test__empty-sub">2단계에서 고른 모델로 화면용 타일을 한 번 만들면 이후에는 바로 열립니다(모델 크기에 따라 수 분~수십 분).</p>
+                  <p className="threed-test__empty-sub">2단계에서 선택한 모델로 화면용 타일을 한 번 만들면 이후에는 바로 열립니다(모델 크기에 따라 수 분~수십 분).</p>
                   {job ? <p className="threed-test__empty-sub">{job.note}</p>
-                    : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>3D 타일 만들기</button>
-                      : <p className="threed-test__empty-sub">프로젝트 관리자가 이 화면에서 만들 수 있습니다.</p>}
+                    : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>3D 타일 생성</button>
+                      : <p className="threed-test__empty-sub">프로젝트 관리자가 이 화면에서 생성할 수 있습니다.</p>}
                   </> : variant ? <p className="threed-test__empty-sub">{project ? '자체 엔진용 타일은 관리자가 모델 변환 작업(GitHub Actions)으로 만듭니다.' : '3차 화면은 시험판이라 시험 타일을 만든 모델만 열립니다(GitHub Actions에서 생성).'}</p> : <>
                   <p className="threed-test__empty-sub">2차 화면은 시제품이라 타일을 만든 모델만 열립니다. 변환된 모델로부터 만들며 보통 10~20분 걸립니다.</p>
                   {job ? <p className="threed-test__empty-sub">{job.note}</p>
-                    : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>2차 타일 만들기</button>
-                      : <p className="threed-test__empty-sub">프로젝트 관리자가 이 화면에서 만들 수 있습니다.</p>}
+                    : canManage ? <button className="btn btn--primary btn--sm" onClick={() => void buildTiles()}>2차 타일 생성</button>
+                      : <p className="threed-test__empty-sub">프로젝트 관리자가 이 화면에서 생성할 수 있습니다.</p>}
                   </>}
                 </>
               ) : (
                 <>
                   <p><strong>{missing.file.name}</strong> 은(는) 아직 3D 화면용으로 준비되지 않은 모델입니다.</p>
                   {sim
-                    ? <p className="threed-test__empty-sub">준비(변환 → 속성 색인 → 화면용 타일)는 프로젝트 관리자가 요청합니다. 그 전에는 2단계 「자료」의 BIM 모델 칸에 3D 화면이 준비된 모델(예: 현장 통합 모델)을 함께 고르면 여기서 그 모델로 볼 수 있습니다.</p>
+                    ? <p className="threed-test__empty-sub">준비(변환 → 속성 색인 → 화면용 타일)는 프로젝트 관리자가 요청합니다. 그 전에는 2단계 「자료」의 BIM 모델 항목에 3D 화면이 준비된 모델(예: 현장 통합 모델)을 함께 선택하면 여기서 그 모델로 볼 수 있습니다.</p>
                     : <p className="threed-test__empty-sub">먼저 「3D뷰 (신규 테스트)」에서 이 모델을 열어 변환한 뒤, 여기서 2차 타일을 만들 수 있습니다.</p>}
                 </>
               )}
@@ -1664,8 +1664,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               <UiIcon name="cube" size={40} />
               {sim ? (
                 <>
-                  <p>{targetModels.length ? '대상 모델을 여는 중…' : '2단계 「자료」의 BIM 모델 칸에서 모델을 고르면 여기서 그 모델이 열립니다.'}</p>
-                  <p className="threed-test__empty-sub">4D 는 그 모델을 확정 공정표의 작업 상태로 칠합니다 — 6단계 연결과 모델의 IPS 코드로 객체를 찾습니다.</p>
+                  <p>{targetModels.length ? '대상 모델을 여는 중…' : '2단계 「자료」의 BIM 모델 항목에서 모델을 선택하면 여기서 그 모델이 열립니다.'}</p>
+                  <p className="threed-test__empty-sub">4D 는 확정 공정표의 작업 상태에 따라 모델에 색상을 표시합니다 — 객체는 6단계 연결과 모델의 IPS 코드로 검색합니다.</p>
                 </>
               ) : project
                 ? <p>{busy ? '통합모델을 여는 중…' : <>상단 <em>ACC에서 열기</em>로 모델을 여세요. (자체 엔진용 타일이 만들어진 모델만 열립니다)</>}</p>
@@ -1688,28 +1688,28 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               ) : (
                 <IssueListPanel issues={issues} anchors={anchors} pinsOn={pinsOn} onPins={setPinsOn} onPick={it => { focusIssue(it); setPopIssue(it); }}
                   onNew={canEdit && selection.length === 1 ? () => setIssueFormOpen(true) : undefined}
-                  newHint={!canEdit ? '보기 권한만 있어 이슈를 만들 수 없습니다' : selection.length === 1 ? '고른 부재 자리에 이슈 만들기(지금 화면이 함께 저장됨)' : '부재를 하나 고르면 그 자리에 이슈를 만들 수 있습니다'} />
+                  newHint={!canEdit ? '보기 권한만 있어 이슈를 등록할 수 없습니다' : selection.length === 1 ? '선택한 부재 위치에 이슈 등록(현재 화면이 함께 저장됨)' : '부재를 하나 선택하면 해당 위치에 이슈를 등록할 수 있습니다'} />
               )}
             </aside>
           )}
           {tree && treeOpen && (
             <aside className="threed-test__panel threed-test__panel--left" aria-label="모델 트리">
               <div className="threed-test__panel-h">
-                <strong>{slim && treeMode === 'sets' ? '저장 묶음' : '모델 트리'}</strong>
+                <strong>{slim && treeMode === 'sets' ? '선택세트' : '모델 트리'}</strong>
                 {!(slim && treeMode === 'sets') && <span className="muted">{(tree.n - 1).toLocaleString()}개 객체</span>}
                 <div className="spacer" />
                 {hiddenNodes.size > 0 && (
-                  <button type="button" className="btn btn--sm" onClick={showAll} title={`숨긴 ${hidden.length.toLocaleString()}개를 모두 다시 보이기 (Shift+H)`}>
-                    모두 보이기
+                  <button type="button" className="btn btn--sm" onClick={showAll} title={`숨긴 ${hidden.length.toLocaleString()}개 모두 표시 (Shift+H)`}>
+                    전체 표시
                   </button>
                 )}
                 <button type="button" className="ic-only" onClick={() => setTreeOpen(false)} aria-label="모델 트리 닫기">✕</button>
               </div>
               {(structOn || setsOn) && !(slim && treeMode === 'sets') && (
-                <div className="model-tree__mode" role="group" aria-label="트리 순서">
-                  {structOn && <button type="button" aria-pressed={treeMode === 'structure'} onClick={() => { setTreeMode('structure'); remember(TREE_KEY, 'structure'); }}>구조물 순</button>}
-                  <button type="button" aria-pressed={treeMode === 'file' || (!structOn && treeMode === 'structure')} onClick={() => { setTreeMode('file'); if (structOn) remember(TREE_KEY, 'file'); }}>파일 순</button>
-                  {setsOn && !slim && <button type="button" aria-pressed={treeMode === 'sets'} onClick={() => setTreeMode('sets')}>저장 묶음</button>}
+                <div className="model-tree__mode" role="group" aria-label="트리 분류">
+                  {structOn && <button type="button" aria-pressed={treeMode === 'structure'} onClick={() => { setTreeMode('structure'); remember(TREE_KEY, 'structure'); }}>구조물별</button>}
+                  <button type="button" aria-pressed={treeMode === 'file' || (!structOn && treeMode === 'structure')} onClick={() => { setTreeMode('file'); if (structOn) remember(TREE_KEY, 'file'); }}>파일별</button>
+                  {setsOn && !slim && <button type="button" aria-pressed={treeMode === 'sets'} onClick={() => setTreeMode('sets')}>선택세트</button>}
                 </div>
               )}
               {setsOn && treeMode === 'sets' ? (
@@ -1721,10 +1721,10 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                   stateOf={id => (structure.isGroup(id) ? structure.stateOf(id, structHidden) : hiddenNodes.size && tree.path(id).some(x => hiddenNodes.has(x)) ? 'hidden' : 'shown')}
                   onToggle={toggleStructure} onSelect={selectStructure} />
               ) : structOn && treeMode === 'structure' && !struct.none && !struct.error ? (
-                <div className="model-tree__wait" aria-busy="true"><progress value={struct.progress} max={1} /><p className="muted">구조물 정보를 읽는 중… 기다리지 않으려면 「파일 순」을 누르세요.</p></div>
+                <div className="model-tree__wait" aria-busy="true"><progress value={struct.progress} max={1} /><p className="muted">구조물 정보를 읽는 중… 기다리지 않으려면 「파일별」을 클릭하세요.</p></div>
               ) : (
                 <>
-                  {structOn && treeMode === 'structure' && <p className="muted model-tree__note">{struct.none ? '이 모델에는 구조물 속성(A3_Level5)이 없어 파일 순으로 보여 줍니다.' : `구조물 정보를 읽지 못해 파일 순으로 보여 줍니다: ${struct.error}`}</p>}
+                  {structOn && treeMode === 'structure' && <p className="muted model-tree__note">{struct.none ? '이 모델에는 구조물 속성(A3_Level5)이 없어 파일별로 표시합니다.' : `구조물 정보를 읽지 못해 파일별로 표시합니다: ${struct.error}`}</p>}
                   <ModelTreePanel key="file" tree={tree} hiddenNodes={hiddenNodes} selected={primary} selection={chosen} reveal={revealDb}
                     onToggle={toggleNode} onSelect={(id, additive) => { setRevealDb(null); selectNode(id, false, additive); }} />
                 </>
@@ -1735,11 +1735,11 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             <MemberPanel title={cardTitle} sub={cardSub} count={selection.length} tab={memberTab} onTab={setMemberTab} tabs={cardOn}
               folded={folded} onFold={v => { setFolded(v); remember(FOLD_KEY, v ? '1' : '0'); }} onClear={() => setSelection([])}
               actions={[
-                { label: '확대', title: '고른 부재로 확대', run: () => void zoomTo([...selection]) },
-                { label: '숨기기', title: '고른 부재 숨기기 (H)', run: hideSelection },
-                { label: selection.length > 1 ? '이것만' : '이 부재만', title: '고른 부재만 보고 나머지는 숨기기 (I)', run: isolateSelection },
-                ...(setsOn && canEdit ? [{ label: '묶음 저장', title: '고른 부재를 이름 붙여 저장 — 간섭검토·물량·TBM 에서 다시 씁니다', run: () => { setLeftExtra(null); setTreeOpen(true); setTreeMode('sets'); setNaming(true); } }] : []),
-                ...(canEdit && sameModel ? [{ label: '이슈', title: selection.length === 1 ? '이 부재에 이슈 만들기(지금 화면이 함께 저장됨)' : '부재를 하나만 고르면 이슈를 만들 수 있습니다', run: selection.length === 1 ? () => setIssueFormOpen(true) : undefined }] : []),
+                { label: '확대', title: '선택 부재로 확대', run: () => void zoomTo([...selection]) },
+                { label: '숨기기', title: '선택 부재 숨기기 (H)', run: hideSelection },
+                { label: selection.length > 1 ? '이 부재만 표시' : '이 부재만', title: '선택한 부재만 표시하고 나머지는 숨김 (I)', run: isolateSelection },
+                ...(setsOn && canEdit ? [{ label: '세트 저장', title: '선택한 부재를 세트로 저장 — 간섭검토·물량·TBM 에서 다시 사용합니다', run: () => { setLeftExtra(null); setTreeOpen(true); setTreeMode('sets'); setNaming(true); } }] : []),
+                ...(canEdit && sameModel ? [{ label: '이슈', title: selection.length === 1 ? '이 부재에 이슈 등록(현재 화면이 함께 저장됨)' : '부재를 하나만 선택하면 이슈를 등록할 수 있습니다', run: selection.length === 1 ? () => setIssueFormOpen(true) : undefined }] : []),
               ]}>
               {cardOn && memberTab !== 'props' ? (
                 <MemberCard info={member} tree={tree!} selection={cardSelection} count={selection.length} place={placeOf} projectId={projectId} today={today} part={memberTab}
@@ -1795,14 +1795,14 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             <MirViewpointPanel viewer={viewerRef.current} projectId={projectId} scope={scope} canEdit={canEdit} canSetHome={canEdit && project} authorName={authorName} onClose={() => setVpOpen(false)} onStatus={setStatus} />
           )}
           {zoomBox && (
-            <div className="mir-zoombox" aria-label="영역 줌: 확대할 부분을 끌어서 그리세요"
+            <div className="mir-zoombox" aria-label="영역 줌: 확대할 영역을 드래그하세요"
               onPointerDown={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); setZoomRect({ x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top }); }}
               onPointerMove={e => { if (!zoomRect) return; const r = e.currentTarget.getBoundingClientRect(); setZoomRect({ ...zoomRect, x1: e.clientX - r.left, y1: e.clientY - r.top }); }}
               onPointerUp={() => {
                 const z = zoomRect; setZoomRect(null);
                 if (z && Math.abs(z.x1 - z.x0) > 6 && Math.abs(z.y1 - z.y0) > 6) { viewerRef.current?.zoomToRect(z.x0, z.y0, z.x1, z.y1); setZoomBox(false); }
               }}>
-              <span className="mir-zoombox__hint">확대할 부분을 끌어서 그리세요 · <button type="button" className="btn btn--sm" onPointerDown={e => e.stopPropagation()} onClick={() => setZoomBox(false)}>취소</button></span>
+              <span className="mir-zoombox__hint">확대할 영역을 드래그하세요 · <button type="button" className="btn btn--sm" onPointerDown={e => e.stopPropagation()} onClick={() => setZoomBox(false)}>취소</button></span>
               {zoomRect && <div className="mir-zoombox__rect" style={{ left: Math.min(zoomRect.x0, zoomRect.x1), top: Math.min(zoomRect.y0, zoomRect.y1), width: Math.abs(zoomRect.x1 - zoomRect.x0), height: Math.abs(zoomRect.y1 - zoomRect.y0) }} />}
             </div>
           )}
@@ -1840,18 +1840,18 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                   ))}
                 </span>
                 <button type="button" className={`btn btn--sm${snapOn ? ' btn--primary' : ''}`} onClick={() => setSnapOn(v => !v)}
-                  title="스냅: 가까운 꼭짓점(□)·모서리 선(◇)에 붙습니다. 끄면 누른 면 위의 점 그대로">스냅 {snapOn ? '켬' : '끔'}</button>
+                  title="스냅: 인접 꼭짓점(□)·모서리(◇)에 맞춥니다. 해제 시 클릭한 지점을 그대로 사용">스냅 {snapOn ? '켬' : '끔'}</button>
                 {measureKind === 'distance' && <span className="mir-seg">{(['free', 'h', 'v'] as const).map(a => (
                   <button key={a} type="button" className={`btn btn--sm${measureAxis === a ? ' btn--primary' : ''}`} onClick={() => { setMeasureAxis(a); setMeasurePts([]); }}
-                    title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 누른 쪽으로 수평으로 나아가 처음 닿는 객체까지(닿지 않으면 누른 점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 닿는 객체·지형까지(닿지 않으면 누른 점까지의 높이차)'}>
+                    title={a === 'free' ? '두 점 사이 거리' : a === 'h' ? '수평 거리: 첫 점에서 클릭한 방향으로 처음 만나는 객체까지(없으면 클릭 지점까지의 수평 거리)' : '수직 거리: 첫 점에서 위(또는 아래)로 처음 만나는 객체·지형까지(없으면 클릭 지점까지의 고저차)'}>
                     {a === 'free' ? '자유' : a === 'h' ? '수평' : '수직'}</button>
                 ))}</span>}
                 <span className="muted">{measureKind === 'distance' ? (measurePts.length ? '끝점을 클릭' : '시작점을 클릭')
                   : measureKind === 'angle' ? ['첫 점을 클릭', '꼭짓점을 클릭', '끝점을 클릭'][measurePts.length] ?? ''
-                    : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 누르거나 「닫기」'} · 측정 {measures.length}개</span>
+                    : measurePts.length < 3 ? `점을 차례로 클릭 (${measurePts.length}점)` : '첫 점을 다시 클릭하거나 「닫기」'} · 측정 {measures.length}개</span>
                 {measureKind === 'area' && measurePts.length >= 3 && <button type="button" className="btn btn--sm btn--primary" onClick={closeArea}>닫기</button>}
-                {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>모두 지우기</button>}
-                <button type="button" className="btn btn--sm" onClick={() => { setMeasuring(false); setMeasurePts([]); }}>끝내기</button>
+                {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>모두 삭제</button>}
+                <button type="button" className="btn btn--sm" onClick={() => { setMeasuring(false); setMeasurePts([]); }}>종료</button>
               </div>
             )}
             {explode !== null && (
@@ -1868,27 +1868,27 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                 <span className="mir-seg">
                 <button type="button" className={`btn btn--sm${section.mode === 'plane' ? ' btn--primary' : ''}`}
                   onClick={() => { viewerRef.current?.sectionPlane(section.axis); setSection({ ...section, mode: 'plane', gizmo: section.gizmo === 'scale' ? 'translate' : section.gizmo }); }}
-                  title="평면 하나로 자르기">평면</button>
+                  title="단일 평면으로 절단">평면</button>
                 <button type="button" className={`btn btn--sm${section.mode === 'box' ? ' btn--primary' : ''}`} onClick={() => void sectionBoxFit()}
-                  title={selection.length ? '선택한 객체 둘레(1 m 여유)만 남기는 상자' : '지금 화면 가운데 보는 곳 둘레의 상자 — 손잡이로 크기·위치 조절'}>
-                  {selection.length ? '상자(선택)' : '상자(보는 곳)'}</button>
+                  title={selection.length ? '선택한 객체 범위(여유 1 m)만 표시하는 상자' : '현재 화면 중심 주변 범위의 상자 — 손잡이로 크기·위치 조절'}>
+                  {selection.length ? '상자(선택)' : '상자(화면 중심)'}</button>
                 </span>
                 {section.mode === 'plane' && (
                   <>
                     <span className="mir-seg">
                       {(['X축', 'Y축', '높이'] as const).map((label, a) => (
                         <button key={label} type="button" className={`btn btn--sm${section.axis === a ? ' btn--primary' : ''}`}
-                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향으로 자르기(지금 위치에서)`}>{label}</button>
+                          onClick={() => setSection({ ...section, axis: a as 0 | 1 | 2 })} title={`${label} 방향 절단(현재 위치)`}>{label}</button>
                       ))}
                     </span>
-                    <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.sectionFlip()} title="잘라 내는 쪽 바꾸기">뒤집기</button>
+                    <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.sectionFlip()} title="절단 방향 반전">뒤집기</button>
                   </>
                 )}
                 <span className="mir-seg" title="손잡이 종류">
                 {([['translate', '이동'], ['rotate', '회전'], ...(section.mode === 'box' ? [['scale', '크기']] : [])] as ['translate' | 'rotate' | 'scale', string][]).map(([g, label]) => (
                   <button key={g} type="button" className={`btn btn--sm${section.gizmo === g ? ' btn--primary' : ''}`}
                     onClick={() => setSection({ ...section, gizmo: section.gizmo === g ? null : g })}
-                    title={`손잡이: ${label} (화살표·고리·상자를 끌기, 다시 누르면 손잡이 숨김)`}>{label}</button>
+                    title={`손잡이: ${label} (화살표·고리·상자를 드래그, 다시 클릭하면 손잡이 숨김)`}>{label}</button>
                 ))}
                 </span>
                 <button type="button" className="btn btn--sm" onClick={() => setSection(null)}>끄기</button>
@@ -1897,25 +1897,25 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             {placing && !walk && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="보행 시작 위치">
                 <strong>보행</strong>
-                <span className="muted">시작할 곳을 클릭하세요 (바닥·벽 앞·천장 아래) · 드래그·휠로 찾기 · Esc 취소</span>
-                <button type="button" className="btn btn--sm" title="지금 카메라 아래 바닥에서 시작"
-                  onClick={() => { setPlacing(false); viewerRef.current?.setWalk(true); }}>지금 위치에서</button>
+                <span className="muted">보행 시작 위치를 클릭하세요 (바닥·벽 앞·천장 아래) · 드래그·휠로 찾기 · Esc 취소</span>
+                <button type="button" className="btn btn--sm" title="현재 카메라 하부 바닥에서 시작"
+                  onClick={() => { setPlacing(false); viewerRef.current?.setWalk(true); }}>현재 위치에서</button>
                 <button type="button" className="btn btn--sm" onClick={() => setPlacing(false)}>취소</button>
               </div>
             )}
             {walk && (
               <div className="threed-test2__selbar" role="toolbar" aria-label="보행 모드">
                 <strong>보행</strong>
-                <span className="muted">W·A·S·D 이동 · Shift 달리기 · {walk.gravity ? 'Space 점프' : 'Q/E 아래·위'} · 드래그 둘러보기 · 휠 속도</span>
-                <span title="걷는 속도 (휠로 바꿈, Shift 를 누르면 3배)">{walk.speed < 10 ? walk.speed.toFixed(1) : Math.round(walk.speed)} m/s</span>
+                <span className="muted">W·A·S·D 이동 · Shift 달리기 · {walk.gravity ? 'Space 점프' : 'Q/E 하강·상승'} · 드래그 둘러보기 · 휠 속도</span>
+                <span title="보행 속도 (휠로 변경, Shift 를 누르면 3배)">{walk.speed < 10 ? walk.speed.toFixed(1) : Math.round(walk.speed)} m/s</span>
                 <button type="button" className={`btn btn--sm${walk.gravity ? ' btn--primary' : ''}`} aria-pressed={walk.gravity}
-                  title="중력: 바닥을 따라 걷고 45cm 이하 턱은 오르며, 더 높은 곳에서는 떨어집니다. 끄면 Q/E 로 아래·위"
+                  title="중력: 바닥면을 따라 보행하며 45cm 이하 단차는 오르고, 그보다 높은 곳에서는 낙하합니다. 해제하면 Q/E 로 하강·상승"
                   onClick={() => viewerRef.current?.setWalkOptions({ gravity: !walk.gravity })}>중력</button>
                 <button type="button" className={`btn btn--sm${walk.collide ? ' btn--primary' : ''}`} aria-pressed={walk.collide}
-                  title="충돌: 보이는 객체에 막혀 벽을 따라 미끄러집니다 (숨긴 객체는 통과)"
+                  title="충돌: 표시된 객체는 통과할 수 없습니다(숨긴 객체는 통과)"
                   onClick={() => viewerRef.current?.setWalkOptions({ collide: !walk.collide })}>충돌</button>
                 <button type="button" className={`btn btn--sm${walk.figure ? ' btn--primary' : ''}`} aria-pressed={walk.figure}
-                  title="캐릭터: 건설 작업자를 뒤에서 따라가며 봅니다(3인칭). 끄면 사람 눈높이에서 봅니다(1인칭)"
+                  title="캐릭터: 작업자 모형을 후방에서 표시합니다(3인칭). 해제 시 눈높이 시점(1인칭)"
                   onClick={() => viewerRef.current?.setWalkOptions({ figure: !walk.figure })}>캐릭터</button>
                 <label className="threed-test2__height" title="키 (140~200cm, 기본 172.5cm: 대한민국 성인 남성 평균) — 눈높이는 키의 93.6%">
                   키
@@ -1940,39 +1940,39 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
                     }} />
                   cm
                 </label>
-                <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.setWalk(false)} title="보행 끝내기 (일반 조작으로)">끝내기</button>
+                <button type="button" className="btn btn--sm" onClick={() => viewerRef.current?.setWalk(false)} title="보행 종료 (일반 조작으로)">종료</button>
               </div>
             )}
             {/* 선택이나 숨긴 객체가 있을 때만(다 다시 보이면 닫힘 — 되돌리기 기록만 남아 버튼이 떠 있던 것; Ctrl+Z 는 그대로). */}
             {tree && ((selection.length > 0 && !cardShown) || hiddenNodes.size > 0) && (
-              <div className="threed-test2__selbar" role="toolbar" aria-label={cardShown ? '숨긴 부재' : '선택과 보이기'}>
+              <div className="threed-test2__selbar" role="toolbar" aria-label={cardShown ? '숨긴 부재' : '선택·표시'}>
                 {selection.length > 0 && !cardShown && (
                   <>
                     <strong>선택 {selection.length.toLocaleString()}개</strong>
                     <button type="button" className="btn btn--sm" onClick={() => void zoomTo([...selection])} title="선택한 객체로 확대">확대</button>
                     <button type="button" className="btn btn--sm" onClick={hideSelection} title="선택한 객체 숨기기 (H)">숨기기</button>
                     <button type="button" className="btn btn--sm" onClick={isolateSelection} title="선택한 객체만 보기 — 나머지는 숨김 (I)">선택만 보기</button>
-                    {setsOn && canEdit && !bimPick && <button type="button" className="btn btn--sm" onClick={() => { setTreeOpen(true); if (narrowScreen()) setPropsOpen(false); setTreeMode('sets'); setNaming(true); }} title="선택한 객체를 이름 붙여 저장 — 간섭검토·물량·TBM 에서 다시 씁니다">묶음 저장</button>}
+                    {setsOn && canEdit && !bimPick && <button type="button" className="btn btn--sm" onClick={() => { setTreeOpen(true); if (narrowScreen()) setPropsOpen(false); setTreeMode('sets'); setNaming(true); }} title="선택한 객체를 세트로 저장 — 간섭검토·물량·TBM 에서 다시 사용합니다">세트 저장</button>}
                     <button type="button" className="btn btn--sm" onClick={() => setSelection([])} title="선택 해제 (Esc)">해제</button>
                   </>
                 )}
                 {hiddenNodes.size > 0 && (
                   <>
                     <span className="muted">숨김 {(hidden.length - (fourD?.hidden.length ?? 0)).toLocaleString()}개</span>
-                    <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체를 모두 다시 보이기 (Shift+H)">모두 보이기</button>
+                    <button type="button" className="btn btn--sm" onClick={showAll} title="숨긴 객체 모두 표시 (Shift+H)">전체 표시</button>
                   </>
                 )}
                 {visibility.past.length > 0 && hiddenNodes.size > 0 && (
-                  <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨기기·보이기를 한 단계 되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+                  <button type="button" className="btn btn--sm" onClick={undoVisibility} title="숨김·표시 한 단계 실행 취소 (Ctrl+Z)">↶ 실행 취소</button>
                 )}
               </div>
             )}
             {groupPaint && (
-              <div className="threed-test2__legend" aria-label="부재 묶음 색">
+              <div className="threed-test2__legend" aria-label="부재 색상 범례">
                 {groupPaint.legend.map((g) => (
                   <span key={g.name} className="threed-test2__legend-item" title={`${g.name} · 부재 ${g.count.toLocaleString()}개`}><i style={{ background: `rgb(${g.rgb.join(',')})` }} />{g.name} {g.count.toLocaleString()}</span>
                 ))}
-                {!bimPick && <button type="button" className="btn btn--sm" onClick={() => setGroupsOff(true)}>색 지우기</button>}
+                {!bimPick && <button type="button" className="btn btn--sm" onClick={() => setGroupsOff(true)}>색상 초기화</button>}
               </div>
             )}
             {painted && !groupPaint && (
@@ -1988,7 +1988,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
           </div>
           {statsText && statsShown && (
             <button type="button" className={`threed-test2__stats${statsOpen ? ' is-open' : ''}`} onClick={() => setStatsOpen(o => !o)}
-              aria-expanded={statsOpen} title="성능 표시 (좁은 화면에서는 눌러서 펼침)">
+              aria-expanded={statsOpen} title="성능 표시 (좁은 화면에서는 클릭해 펼침)">
               <span className="threed-test2__stats-full">{statsText}</span>
               <span className="threed-test2__stats-short">{statsShort}</span>
             </button>

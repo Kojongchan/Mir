@@ -45,7 +45,7 @@ test('개소마다: 콘크리트 · 말뚝 본수 · 경간 거더(길이가 다
   assert.deepEqual([by('P1|found|기성말뚝 본수').design, by('P1|found|기성말뚝 본수').model], [8, 0]);
   assert.deepEqual([by('P2|found|기성말뚝 본수').design, by('P2|found|기성말뚝 본수').model], [0, 8]);
   assert.deepEqual([by('S1|girder|거더 본수').diff, K.isOff(by('S1|girder|거더 본수'), 0.03)], [0, false]);
-  assert.match(by('S2|girder|거더 본수').note, /모델 길이 35m — 다름/); assert.equal(K.isOff(by('S2|girder|거더 본수'), 0.03), true);
+  assert.match(by('S2|girder|거더 본수').note, /모델 길이 35m — 불일치/); assert.equal(K.isOff(by('S2|girder|거더 본수'), 0.03), true);
   assert.deepEqual(rows.map(r => r.place).filter((p, i, a) => a.indexOf(p) === i), ['P1', 'P2', 'S1', 'S2']);
 });
 

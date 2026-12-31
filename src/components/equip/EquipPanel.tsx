@@ -175,7 +175,7 @@ function CraneStep({ eq }: { eq: Equip }) {
           <h4>크레인 위치 {stands.length > 1 && <span className="mir-seg">{stands.map((_, i) => <button key={i} type="button" className={`btn btn--sm${active === i ? ' btn--primary' : ''}`} aria-pressed={active === i} onClick={() => eq.setActive(i)}>{i + 1}호기</button>)}</span>}</h4>
           <div className="equip-row">
             <button type="button" className={`btn btn--sm${eq.picking === 'stand' ? ' btn--primary' : ''}`} aria-pressed={eq.picking === 'stand'} onClick={() => eq.setPicking(eq.picking === 'stand' ? null : 'stand')}><UiIcon name="pin" size={14} /> {eq.picking === 'stand' ? '지반을 클릭하세요' : '3D에서 지정'}</button>
-            {eq.moved && <button type="button" className="btn btn--sm" title="부하율·지장물·지반 고저차를 검토해 추천한 위치로 되돌립니다" onClick={eq.backToBest}>추천 위치로(부하율 {pct(bestUse(eq.shown!))})</button>}
+            {eq.moved && <button type="button" className="btn btn--sm" title="부하율·지장물·지반 고저차를 검토한 추천 위치로 변경합니다" onClick={eq.backToBest}>추천 위치로(부하율 {pct(bestUse(eq.shown!))})</button>}
           </div>
           <div className="equip-place">
             <label className="equip-num"><span>붐 길이</span>
@@ -203,7 +203,7 @@ function OwnChartBox({ eq }: { eq: Equip }) {
   return (
     <details className="equip-more">
       <summary>{chart ? `입력한 하중표로 검토 중 — ${chart.name}` : '실제 투입 장비의 하중표로 검토'}</summary>
-      {chart ? <><p className="muted">붐 길이 {chart.columns.map((c) => c.length).join(' · ')} m</p><button type="button" className="btn btn--sm" onClick={() => eq.set.chart(null)}>기본 하중표로 되돌리기</button></> : (
+      {chart ? <><p className="muted">붐 길이 {chart.columns.map((c) => c.length).join(' · ')} m</p><button type="button" className="btn btn--sm" onClick={() => eq.set.chart(null)}>기본 하중표 적용</button></> : (
         <>
           <p className="muted">엑셀의 정격총하중표를 복사해 붙여넣으세요. 첫 행은 붐 길이(m), 첫 열은 작업반경(m), 값은 정격총하중(t)입니다. 제원이 가장 비슷한 크레인을 선택한 뒤 입력하세요.</p>
           <input type="text" placeholder="장비명(예: 하이드로 크레인 200 t)" aria-label="장비명" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
@@ -239,7 +239,7 @@ function CheckStep({ eq, onLook }: { eq: Equip; onLook: (c: Check) => void }) {
       <details className="equip-more" open={eq.lines.length > 0 || eq.picking === 'line'}><summary>인접 가공전선 {eq.lines.length ? `${eq.lines.length}개소` : '없음'}</summary>
         {eq.lines.map((l, i) => <p key={i} className="equip-line"><span className="tabular">{l.kv} kV · {m1(Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]))}</span><button type="button" className="ic-only" aria-label="가공전선 삭제" onClick={() => eq.set.dropLine(i)}><UiIcon name="x" size={14} /></button></p>)}
         <div className="equip-pairfields"><Num label="전압" value={eq.lineKv} unit="kV" onChange={eq.setLineKv} /><Num label="지상고" value={eq.lineHigh} unit="m" onChange={eq.setLineHigh} /></div>
-        <button type="button" className={`btn btn--sm${eq.picking === 'line' ? ' btn--primary' : ''}`} aria-pressed={eq.picking === 'line'} onClick={() => eq.setPicking(eq.picking === 'line' ? null : 'line')}><UiIcon name="plus" size={14} /> {eq.picking === 'line' ? '전선 양 끝 하부 지반을 차례로 클릭하세요' : '가공전선 추가'}</button>
+        <button type="button" className={`btn btn--sm${eq.picking === 'line' ? ' btn--primary' : ''}`} aria-pressed={eq.picking === 'line'} onClick={() => eq.setPicking(eq.picking === 'line' ? null : 'line')}><UiIcon name="plus" size={14} /> {eq.picking === 'line' ? '가공전선 양 끝의 하부 지반을 차례로 클릭하세요' : '가공전선 추가'}</button>
         <p className="muted equip-hint">이격거리 기준: 3 m 이상, 50 kV 초과 시 10 kV마다 10 cm 추가(산업안전보건기준에 관한 규칙 제322조).</p>
       </details>
       <label className="equip-memo">특기사항<textarea rows={2} value={eq.memo} maxLength={1000} placeholder="작업지휘자·신호수 배치, 지반 보강 등 — 작업계획서에 표기됩니다" onChange={(e) => eq.set.memo(e.target.value)} /></label>

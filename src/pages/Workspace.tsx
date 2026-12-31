@@ -992,8 +992,8 @@ export function Workspace({ mode = 'integrated' }: { mode?: ViewerMode } = {}) {
                   완료
                 </button>
               )}
-              <button onClick={() => viewer?.clearMeasurements()} title="측정 지우기">
-                측정 지우기
+              <button onClick={() => viewer?.clearMeasurements()} title="측정 삭제">
+                측정 삭제
               </button>
               <span className="snap-menu">
                 <button
@@ -1067,8 +1067,8 @@ export function Workspace({ mode = 'integrated' }: { mode?: ViewerMode } = {}) {
                   선택 삭제
                 </button>
               )}
-              <button onClick={() => replaceMarkup([])} disabled={markupShapes.length === 0} title="마크업 전체 지우기">
-                지우기
+              <button onClick={() => replaceMarkup([])} disabled={markupShapes.length === 0} title="마크업 전체 삭제">
+                전체 삭제
               </button>
             </span>
           )}

@@ -70,31 +70,30 @@ export function ModelQty({ src }: { src: ModelQtySource }) {
     const cols: GridColumn<QtyRow>[] = [
       { key: 'item', label: by === 'site' ? '개소' : by === 'material' || by === 'level' ? '범주' : by === 'category' ? '패밀리' : '부재', width: 200, value: r => r.item },
       { key: 'count', label: '개수', width: 70, kind: 'int', sum: true, value: r => r.count },
-      { key: 'vol', label: '체적(m³)', width: 104, kind: 'num', sum: true, value: r => r.vol, title: '모델 속성 「체적」의 합(체적 없는 객체는 빠짐)' },
+      { key: 'vol', label: '체적(m³)', width: 104, kind: 'num', sum: true, value: r => r.vol, title: '모델 속성 「체적」의 합(체적 없는 객체는 제외)' },
       { key: 'noVol', label: '체적 없음', width: 78, kind: 'int', sum: true, value: r => r.noVol || null,
-        render: r => (r.noVol ? <span className="sim-bad" title="모델에 체적 속성이 없는 객체(예: 기초·교각·코핑) — 합계에 빠짐">{r.noVol}</span> : ''), title: '체적 속성이 없는 객체 수' },
+        render: r => (r.noVol ? <span className="sim-bad" title="모델에 체적 속성이 없는 객체(예: 기초·교각·코핑) — 합계에 제외">{r.noVol}</span> : ''), title: '체적 속성이 없는 객체 수' },
       { key: 'area', label: '면적(m²)', width: 96, kind: 'num', sum: true, value: r => r.area || null },
       { key: 'len', label: '길이(m)', width: 90, kind: 'num', sum: true, value: r => r.len || null },
     ];
     if (fourD) cols.push(
-      { key: 'done', label: '완료(m³)', width: 96, kind: 'num', sum: true, value: r => (r.linked ? r.done : null), title: `기준일(${src.dayLabel ?? ''})까지 끝난 작업의 체적` },
+      { key: 'done', label: '완료(m³)', width: 96, kind: 'num', sum: true, value: r => (r.linked ? r.done : null), title: `기준일(${src.dayLabel ?? ''})까지 완료된 작업의 체적` },
       { key: 'active', label: '진행(m³)', width: 96, kind: 'num', sum: true, value: r => (r.linked ? r.active : null), title: '기준일에 진행 중인 작업의 체적' },
-      { key: 'future', label: '남음(m³)', width: 96, kind: 'num', sum: true, value: r => (r.linked ? r.future : null), title: '기준일에 아직 시작 전인 작업의 체적' },
-      { key: 'month', label: `${src.monthLabel ?? '이번 달'} 시공(m³)`, width: 116, kind: 'num', sum: true, value: r => (r.linked ? r.month : null), title: '기준일이 속한 달에 끝나는 작업의 체적(그 달 시공량)' },
+      { key: 'future', label: '잔여(m³)', width: 96, kind: 'num', sum: true, value: r => (r.linked ? r.future : null), title: '기준일 현재 미착수 작업의 체적' },
+      { key: 'month', label: `${src.monthLabel ?? '당월'} 시공(m³)`, width: 116, kind: 'num', sum: true, value: r => (r.linked ? r.month : null), title: '기준월에 완료되는 작업의 체적(당월 시공량)' },
       { key: 'linked', label: '4D 연결', width: 74, kind: 'int', sum: true, value: r => r.linked || null, title: '공정표 작업에 연결된 객체 수' },
     );
     return cols;
   }, [by, fourD, src.dayLabel, src.monthLabel]);
 
-  if (!src.modelKey) return <EmptyState compact icon={<UiIcon name="ruler" size={28} />} title="모델이 열려 있지 않습니다" desc="3D 모델이 열리면 그 모델 속성의 체적·면적·길이를 구조물·공종별로 묶어 보여 줍니다." />;
-  if (state === 'loading') return <p className="muted sim-qty__wait">모델 속성에서 물량을 모으는 중… {progress}</p>;
+  if (!src.modelKey) return <EmptyState compact icon={<UiIcon name="ruler" size={28} />} title="모델이 열려 있지 않습니다" desc="3D 모델이 열리면 그 모델 속성의 체적·면적·길이를 구조물·공종별로 구분해 표시합니다." />;
+  if (state === 'loading') return <p className="muted sim-qty__wait">모델 속성에서 물량을 집계하는 중… {progress}</p>;
   if (state === 'error' || !q) return <p className="muted sim-qty__wait">모델 속성을 읽지 못했습니다(속성 색인이 없는 모델일 수 있습니다).</p>;
 
   return (
     <div className="sim-qty">
       <div className="sim-qty__bar">
-        <label>묶음
-          <select value={by} onChange={e => setBy(e.target.value as QtyGroupBy)}>
+        <label>구분<select value={by} onChange={e => setBy(e.target.value as QtyGroupBy)}>
             {(Object.keys(QTY_GROUP_LABEL) as QtyGroupBy[]).map(k => <option key={k} value={k}>{QTY_GROUP_LABEL[k]}</option>)}
           </select>
         </label>
@@ -109,13 +108,13 @@ export function ModelQty({ src }: { src: ModelQtySource }) {
         </span>
         <div className="spacer" />
         <button type="button" className="btn btn--sm" disabled={!rows.length}
-          onClick={() => void exportGridXlsx('모델_물량.xlsx', '모델 물량', [{ key: 'group', label: '묶음', width: 0, value: (r: QtyRow) => r.group }, ...columns], rows)}>
+          onClick={() => void exportGridXlsx('모델_물량.xlsx', '모델 물량', [{ key: 'group', label: '구분', width: 0, value: (r: QtyRow) => r.group }, ...columns], rows)}>
           <UiIcon name="download" size={14} /> 엑셀
         </button>
       </div>
       {selSum && (
         <div className="sim-qty__sel" role="status">
-          3D 선택 {selSum.count.toLocaleString()}개 — 체적 <b>{m3(selSum.vol)} m³</b>{selSum.noVol ? ` (체적 없는 객체 ${selSum.noVol}개 빠짐)` : ''}
+          3D 선택 {selSum.count.toLocaleString()}개 — 체적 <b>{m3(selSum.vol)} m³</b>{selSum.noVol ? ` (체적 없는 객체 ${selSum.noVol}개 제외)` : ''}
           {selSum.area ? ` · 면적 ${m3(selSum.area)} m²` : ''}{selSum.len ? ` · 길이 ${m3(selSum.len)} m` : ''}
         </div>
       )}
@@ -123,9 +122,9 @@ export function ModelQty({ src }: { src: ModelQtySource }) {
         selected={picked ? new Set([picked]) : undefined}
         onRowClick={r => { setPicked(r.key); src.onSelect(r.ids); }}
         empty={<EmptyState compact icon={<UiIcon name="ruler" size={28} />} title="물량이 없습니다"
-          desc={scope === 'selection' ? '3D 에서 고른 객체에 요소 속성(체적 등)이 없습니다.' : '이 모델 속성에서 요소 객체를 찾지 못했습니다.'} />} />
+          desc={scope === 'selection' ? '3D 에서 선택한 객체에 요소 속성(체적 등)이 없습니다.' : '이 모델 속성에서 요소 객체를 찾지 못했습니다.'} />} />
       <p className="muted sim-qty__note">
-        행을 누르면 그 객체들을 3D 에서 고릅니다. 체적은 모델 속성 「체적」 기준 — 체적 속성이 없는 객체(빨간 숫자)는 합계에서 빠지니, 형상 체적은 「산출서 대사」의 BIM 체적을 참고하세요.
+        행을 클릭하면 그 객체들을 3D 에서 선택합니다. 체적은 모델 속성 「체적」 기준 — 체적 속성이 없는 객체(적색 숫자)는 합계에서 제외되므로, 형상 체적은 「산출서 대사」의 BIM 체적을 참고하세요.
       </p>
     </div>
   );

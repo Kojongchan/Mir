@@ -26,8 +26,8 @@ export function DayProgressRows({ rows, date, acts, spans, onCloseSpan, lastPct,
           return (
             <li key={`${p.setup}|${p.code}`} className="daily-prog__row">
               <span className="daily-prog__name">{p.name}
-                <small>{[last === null ? '처음 적는 작업' : `지난번 ${last}%`, plan === null ? '' : `계획대로면 ${plan}%`].filter(Boolean).join(' · ')}</small>
-                {lower && <small className="daily-prog__lower">지난번보다 작습니다. 잘못 적은 값을 고치는 것이면 그대로 저장하세요.</small>}
+                <small>{[last === null ? '최초 입력 작업' : `전회 ${last}%`, plan === null ? '' : `계획 ${plan}%`].filter(Boolean).join(' · ')}</small>
+                {lower && <small className="daily-prog__lower">전회 값보다 작습니다. 오입력을 정정하는 경우 그대로 저장하세요.</small>}
               </span>
               <input type="range" className="daily-prog__range" min={0} max={100} step={5} value={p.pct ?? last ?? 0} aria-label={`${p.name} 진도율 막대`}
                 onChange={(e) => set(i, withPct(p, Number(e.target.value)))} />
@@ -37,12 +37,12 @@ export function DayProgressRows({ rows, date, acts, spans, onCloseSpan, lastPct,
               </span>
               <button type="button" className={`btn btn--sm daily-prog__done${p.state === 'done' ? ' is-on' : ''}`} aria-pressed={p.state === 'done'}
                 onClick={() => { if (p.state === 'done') { const next: DayProgress = { ...p, state: 'work' }; if (last === null || last >= 100) delete next.pct; else next.pct = last; set(i, next); } else set(i, withPct(p, 100)); }}>완료</button>
-              <button type="button" className="ic-only" aria-label={`${p.name} 빼기`} onClick={() => onChange(rows.filter((_, k) => k !== i))}>✕</button>
+              <button type="button" className="ic-only" aria-label={`${p.name} 제외`} onClick={() => onChange(rows.filter((_, k) => k !== i))}>✕</button>
             </li>
           );
         })}
       </ul>
-      {blank > 0 && <p className="muted daily-prog__blank">진도율을 비워 둔 작업 {blank}개는 지난번 값 그대로(처음이면 0%) 계산됩니다.</p>}
+      {blank > 0 && <p className="muted daily-prog__blank">진도율 미입력 작업 {blank}개는 전회 값(최초 입력이면 0%)으로 산정됩니다.</p>}
     </>
   );
 }

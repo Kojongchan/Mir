@@ -15,7 +15,7 @@ import { baseCode, spanIdOf, spansTitle } from './spans';
 const DAY = 86_400_000;
 
 export type WorkStatus = 'done' | 'active' | 'late' | 'silent' | 'future';
-export const WORK_STATUS_LABEL: Record<WorkStatus, string> = { done: '완료', active: '진행', late: '늦음', silent: '기록 없음', future: '예정' };
+export const WORK_STATUS_LABEL: Record<WorkStatus, string> = { done: '완료', active: '진행', late: '지연', silent: '실적 미입력', future: '예정' };
 /** 급한 순서. 한 부재에 여러 작업이 걸리면 앞의 것이 이긴다(예정이 남은 부재는 완료가 아니다). */
 export const WORK_STATUS_ORDER: readonly WorkStatus[] = ['late', 'active', 'silent', 'future', 'done'];
 /** 공정과 이어지지 않은 부재(다른 구조물·주변): 옅은 회색 — 모델이 원래 초록·빨강으로 칠한 것이 상태 색과 헷갈리지 않게. */

@@ -31,7 +31,7 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
   const log = logs.find((l) => l.log_date === date) ?? null;
   // 오늘 일보에 「완료」로 적은 공정(4D) 작업
   const doneToday = new Set((log?.progress ?? []).filter((p) => p.state === 'done').map((p) => `${p.setup}|${p.code}`));
-  if (!day) return <section className="today-site card is-loading" aria-busy="true"><span className="muted">오늘 현장을 불러오는 중…</span></section>;
+  if (!day) return <section className="today-site card is-loading" aria-busy="true"><span className="muted">금일 현장 현황을 불러오는 중…</span></section>;
 
   const bad = day.acks.filter((a) => a.health === 'bad');
   const reports = day.acks.filter((a) => (a.comment ?? '').trim());
@@ -46,20 +46,20 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
   if (heat.level >= 2) alerts.push({ tone: 'danger', text: heat.text, to: () => navigate(`/project/${projectId}/tbm`) });
   for (const a of bad) {
     const s = tbmOf(a.session_id);
-    alerts.push({ tone: 'danger', text: `몸 상태 나쁨 — ${a.worker_name}${a.team ? `(${a.team})` : ''}${s ? ` · ${s.title}` : ''}`, to: () => navigate(`/project/${projectId}/tbm?open=${a.session_id}`) });
+    alerts.push({ tone: 'danger', text: `건강 이상 — ${a.worker_name}${a.team ? `(${a.team})` : ''}${s ? ` · ${s.title}` : ''}`, to: () => navigate(`/project/${projectId}/tbm?open=${a.session_id}`) });
   }
   for (const a of reports) {
     const s = tbmOf(a.session_id);
     alerts.push({ tone: 'warn', text: `근로자 제보 — ${a.worker_name}: ${(a.comment ?? '').slice(0, 40)}`, to: () => (s?.area_view ? openBimView(navigate, projectId, s.area_view) : navigate(`/project/${projectId}/tbm?open=${a.session_id}`)) });
   }
-  if (late.length) alerts.push({ tone: 'warn', text: `계획보다 늦은 공정 ${late.length}건 — ${late.slice(0, 2).map((a) => a.name).join(', ')}${late.length > 2 ? ' …' : ''}`, to: () => navigate(`/project/${projectId}/4d5d`) });
-  if (day.acts.length && !day.tbm.length) alerts.push({ tone: 'info', text: `오늘 공정 ${day.acts.length}건이 있는데 TBM 이 아직 없습니다`, to: () => navigate(`/project/${projectId}/tbm`) });
+  if (late.length) alerts.push({ tone: 'warn', text: `계획 대비 지연 공정 ${late.length}건 — ${late.slice(0, 2).map((a) => a.name).join(', ')}${late.length > 2 ? ' …' : ''}`, to: () => navigate(`/project/${projectId}/4d5d`) });
+  if (day.acts.length && !day.tbm.length) alerts.push({ tone: 'info', text: `금일 공정 ${day.acts.length}건 — TBM 미작성`, to: () => navigate(`/project/${projectId}/tbm`) });
 
   const signed = day.acks.length;
   return (
-    <section className="today-site card" aria-label="오늘 현장">
+    <section className="today-site card" aria-label="금일 현장 현황">
       <header className="today-site__head">
-        <h2>오늘 현장</h2>
+        <h2>금일 현장 현황</h2>
         <span className="muted">{date} · 공정(4D) → TBM → 공사일보</span>
       </header>
       {alerts.length > 0 && (
@@ -77,13 +77,13 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
             <ul>{day.acts.slice(0, 4).map((a) => {
               const done = doneToday.has(`${a.setup}|${a.code}`);
               const today = log?.progress?.find((p) => p.setup === a.setup && p.code === a.code);
-              return <li key={`${a.setup}|${a.code}`} className={done ? 'is-done' : a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{done ? ' · 오늘 완료' : `${today?.pct !== undefined ? ` · 오늘 ${progressText(today)}` : ''}${a.late ? ' · 늦음' : ''}`}</li>;
+              return <li key={`${a.setup}|${a.code}`} className={done ? 'is-done' : a.late ? 'is-late' : ''}>{a.where.split(' ').slice(-1)[0]} {a.name}{done ? ' · 금일 완료' : `${today?.pct !== undefined ? ` · 금일 ${progressText(today)}` : ''}${a.late ? ' · 지연' : ''}`}</li>;
             })}</ul>
-          ) : <p className="muted">오늘 계획된 공정 작업이 없습니다.</p>}
-          {noTbm.length > 0 && day.tbm.length > 0 && <p className="today-site__note">TBM 에 안 걸린 공정 {noTbm.length}건</p>}
+          ) : <p className="muted">금일 계획된 공정 작업이 없습니다.</p>}
+          {noTbm.length > 0 && day.tbm.length > 0 && <p className="today-site__note">TBM 미등록 공정 {noTbm.length}건</p>}
         </div>
         <div className="today-site__col">
-          <h3><Link to={`/project/${projectId}/tbm`}>아침 TBM</Link></h3>
+          <h3><Link to={`/project/${projectId}/tbm`}>TBM</Link></h3>
           <b className="tabular">{day.tbm.length}<small>건</small> · {signed}<small>명 서명</small></b>
           {day.tbm.length ? (
             <ul>{day.tbm.slice(0, 4).map((s) => (
@@ -93,7 +93,7 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
                 {s.area_view && <button type="button" className="today-site__bim" title="통합모델에서 작업 위치 보기" onClick={() => openBimView(navigate, projectId, s.area_view!)}>3D</button>}
               </li>
             ))}</ul>
-          ) : <p className="muted">오늘 TBM 이 없습니다.</p>}
+          ) : <p className="muted">금일 작성된 TBM 이 없습니다.</p>}
         </div>
         <div className="today-site__col">
           <h3><Link to={`/project/${projectId}/logs`}>공사일보</Link></h3>
@@ -105,7 +105,7 @@ export function TodaySite({ projectId, date, logs }: { projectId: string; date: 
           ) : (
             <>
               <b className="tabular is-muted">미작성</b>
-              <p className="muted">{day.tbm.length ? '「TBM에서 불러오기」로 날씨·작업·인원·공정 실적을 채울 수 있습니다.' : '오늘 일보가 아직 없습니다.'}</p>
+              <p className="muted">{day.tbm.length ? '「TBM에서 불러오기」로 날씨·작업·인원·공정 실적을 불러올 수 있습니다.' : '금일 공사일보가 작성되지 않았습니다.'}</p>
             </>
           )}
         </div>

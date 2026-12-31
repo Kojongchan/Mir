@@ -141,14 +141,14 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
             <div className="sgantt__grid-head" style={{ width: GRID_W }}>
               {cols.map(c => <div key={c.key} className={`sgantt__th${c.num ? ' is-num' : ''}`} style={{ width: c.width }}>{c.label}</div>)}
             </div>
-            <div className="sgantt__scale" style={{ width: ganttW }} onClick={e => pickTime(e.clientX, e.currentTarget)} title="눌러서 기준일 옮기기">
+            <div className="sgantt__scale" style={{ width: ganttW }} onClick={e => pickTime(e.clientX, e.currentTarget)} title="클릭해 기준일 옮기기">
               {ticks.major.map(t => <span key={`M${t.t}`} className="sgantt__major" style={{ left: xOf(t.t) }}>{t.label}</span>)}
               {ticks.minor.map(t => <span key={`m${t.t}`} className="sgantt__minor" style={{ left: xOf(t.t) }}>{t.label}</span>)}
               <i className="sgantt__now-head" style={{ left: xOf(time) }} />
             </div>
           </div>
           <div className="sgantt__body" style={{ height: Math.max(rows.length * ROW_H, view ? ROW_H * 2 : 0) }}>
-            {picked && !rows.length && <p className="muted sgantt__none" style={{ width: Math.max(GRID_W, 320) }}>{filter === 'soon' ? '4주 안에 시작할 작업이 없습니다.' : '이 날 하고 있거나 밀린 작업이 없습니다.'} 「전체」에서 모두 볼 수 있습니다.</p>}
+            {picked && !rows.length && <p className="muted sgantt__none" style={{ width: Math.max(GRID_W, 320) }}>{filter === 'soon' ? '4주 이내 착수 예정 작업이 없습니다.' : '기준일에 진행 중이거나 지연된 작업이 없습니다.'} 「전체」에서 모두 볼 수 있습니다.</p>}
             {rows.slice(first, last).map((r, k) => {
               const top = (first + k) * ROW_H;
               if (r.type === 'wbs') {
@@ -176,7 +176,7 @@ export function ScheduleGantt({ schedule, acts, range, time, onTime, selected, o
               const cell: Record<string, { text: React.ReactNode; title?: string }> = {
                 code: { text: r.code, title: r.code }, name: { text: r.name, title: r.name }, dur: { text: r.dur }, start: { text: r.start }, finish: { text: r.finish },
                 links: { text: linkCount?.get(r.code) ?? '' }, cost: { text: cost?.has(r.code) ? won(cost.get(r.code)!) : '', title: cost?.has(r.code) ? formatCell(cost.get(r.code)!, 'won') : undefined },
-                done: { text: known && !a?.milestone && !a?.summary ? doneText(r.src, time, !!view) : '', title: mark ? (mark.from === 'p6' ? 'P6 진척률' : '공사일보에 적은 진도율') : r.src.actualStart && !r.src.actualFinish ? '시작 기록만 있고 진도율이 없어 0 %로 셈' : undefined },
+                done: { text: known && !a?.milestone && !a?.summary ? doneText(r.src, time, !!view) : '', title: mark ? (mark.from === 'p6' ? 'P6 진척률' : '공사일보에 입력한 진도율') : r.src.actualStart && !r.src.actualFinish ? '착수 실적만 있고 진도율이 없어 0 %로 산정' : undefined },
               };
               return (
                 <div key={r.code} className={`sgantt__row${isSel ? ' is-selected' : ''}`} style={{ top, height: ROW_H }}
@@ -232,7 +232,7 @@ function WorkLine({ r, top, rowH, cols, gridW, xOf, time, book, selected, linkCo
     code: { text: r.key.split('|')[0], title: r.codes.join(', ').slice(0, 200) },
     dur: { text: Math.max(1, Math.round((r.planEnd - r.planStart) / DAY)) }, start: { text: fmtDay(r.planStart) }, finish: { text: fmtDay(r.planEnd) },
     links: { text: links || '' }, cost: { text: money ? won(money) : '', title: money ? formatCell(money, 'won') : undefined },
-    done: r.parts ? { text: `${r.parts.done}/${r.parts.total}`, title: `나눈 작업 ${r.parts.total}개 중 ${r.parts.done}개 끝남` } : { text: pct === null ? '' : `${pct}%`, title: pct === null ? '시작했다는 기록이 없습니다' : undefined },
+    done: r.parts ? { text: `${r.parts.done}/${r.parts.total}`, title: `분할 작업 ${r.parts.total}개 중 ${r.parts.done}개 완료` } : { text: pct === null ? '' : `${pct}%`, title: pct === null ? '착수 실적이 없습니다' : undefined },
   };
   return (
     <div className={`sgantt__row${isSel ? ' is-selected' : ''}`} style={{ top, height: rowH }} onClick={e => onPick(e.ctrlKey || e.metaKey || e.shiftKey)} aria-selected={isSel || undefined}>

@@ -136,7 +136,7 @@ test('내역에서 빠진 항목은 받은 금액을 이어 가고, 이어지지
   assert.deepEqual([gone.item, gone.amt, gone.pa, gone.ca], ['10', 0, 66566, 66566]);
   const checks = B.roundChecks(two, { contract: 11_000_000, today: '2026-12-31', logs: 0, waiting: [], modelFailed: ['가람교'], form: form(), unmatched: { count: 2, amount: 3e8 } });
   assert.equal(checks[0].level, 'stop');
-  for (const re of [/모델 속성의 실적을 읽지 못했/, /이어지지 않은 내역 1개/, /짝을 찾지 못한 내역 2개\(3억원\)/, /금회 기성이 0원/, /공사일보가 없습니다/]) assert.ok(checks.some(c => re.test(c.text)), String(re));
+  for (const re of [/모델 속성의 실적을 읽지 못했/, /공정 미연결 내역 1개/, /산출서 미대응 내역 2개\(3억원\)/, /금회 기성이 0원/, /공사일보가 없습니다/]) assert.ok(checks.some(c => re.test(c.text)), String(re));
 });
 
 test('도급사 분담과 선금 정산: 합계는 금회 기성, 선금은 남은 만큼만', () => {

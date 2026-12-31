@@ -45,7 +45,7 @@ export function useAi(projectId: string) {
   function toClaude(task: AiTaskName, extra?: string): boolean {
     if (off !== true || !connect) return false;
     connect.askClaude(task, extra);
-    setError(`${AI_OFF}${task}|Claude 창(오른쪽 팝업)에서 진행합니다. 지시문이 자동으로 안 들어가 있으면 붙여넣기(Ctrl+V) — 복사해 두었습니다. 저장되면 이 화면이 저절로 바뀝니다.`);
+    setError(`${AI_OFF}${task}|Claude 창(오른쪽 팝업)에서 진행합니다. 지시문이 자동 입력되지 않은 경우 붙여넣기(Ctrl+V) — 복사해 두었습니다. 저장되면 이 화면이 자동 갱신됩니다.`);
     return true;
   }
   async function call<T>(task: AiTaskName, input: unknown, label: string): Promise<T | null> {
@@ -57,7 +57,7 @@ export function useAi(projectId: string) {
       return r.result;
     } catch (e) {
       setError(e instanceof AiError && e.code === 'not-configured'
-        ? `${AI_OFF}${task}|이 버튼(플랫폼 서버 AI)은 쓸 때마다 사용료가 들어 꺼 두었습니다. 같은 일을 내 Claude 창에서 합니다(커넥터 프롬프트 '${MCP_PROMPT_FOR[task]}').`
+        ? `${AI_OFF}${task}|이 버튼(플랫폼 서버 AI)은 사용 시마다 비용이 발생해 비활성화했습니다. 동일 작업을 내 Claude 창에서 진행합니다(커넥터 프롬프트 '${MCP_PROMPT_FOR[task]}').`
         : (e as Error).message);
       return null;
     } finally {

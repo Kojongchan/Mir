@@ -71,7 +71,7 @@ export function Board() {
     try {
       if (formOpen && formOpen !== 'new') await updatePost(formOpen, { title: form.title.trim(), body: form.body, pinned: form.pinned });
       else await createPost(projectId, { title: form.title.trim(), body: form.body, pinned: form.pinned }, authorName);
-      setMsg(formOpen === 'new' ? '게시글을 등록했습니다.' : '게시글을 고쳤습니다.');
+      setMsg(formOpen === 'new' ? '게시글을 등록했습니다.' : '게시글을 수정했습니다.');
       setForm(EMPTY); setFormOpen(null);
       await refresh();
     } catch (e) {
@@ -86,7 +86,7 @@ export function Board() {
   };
 
   const onDelete = async (p: Post) => {
-    if (!window.confirm(`「${p.title}」을 삭제할까요? 댓글·첨부도 함께 지워집니다.`)) return;
+    if (!window.confirm(`「${p.title}」을 삭제할까요? 댓글·첨부도 함께 삭제됩니다.`)) return;
     try { await deletePost(p.id); if (open === p.id) setOpen(null); await refresh(); }
     catch (e) { setMsg(`삭제 실패: ${errMessage(e)}`); }
   };
@@ -102,7 +102,7 @@ export function Board() {
     } catch (e) { setMsg(`댓글 실패: ${errMessage(e)}`); }
   };
   const onDeleteComment = async (c: PostComment) => {
-    if (!window.confirm('이 댓글을 지울까요?')) return;
+    if (!window.confirm('이 댓글을 삭제할까요?')) return;
     try {
       await deletePostComment(c.id);
       setComments((l) => l.filter((x) => x.id !== c.id));

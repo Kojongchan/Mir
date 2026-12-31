@@ -170,7 +170,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     const def = slotDef(slot);
     const ok = files.filter(f => acceptsFile(slot, f.name));
     const wrong = files.filter(f => !acceptsFile(slot, f.name));
-    if (!ok.length) { setStatus(`${def.label} 칸에 넣을 수 없는 형식입니다: ${wrong.map(f => f.name).join(', ')}`); return; }
+    if (!ok.length) { setStatus(`${def.label} 항목에 사용할 수 없는 형식입니다: ${wrong.map(f => f.name).join(', ')}`); return; }
     const take = def.multiple ? ok : ok.slice(-1);
     const pickedAt = new Date().toISOString();
     void persist(take.reduce((d, f) => addFile(d, slot, {
@@ -179,8 +179,8 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     }), data));
     setStatus([
       `${def.label}: ${take.map(f => f.name).join(', ')}`,
-      ok.length > take.length ? `한 개만 넣는 칸이라 마지막 파일만 넣음(나머지는 자료관리에 있음)` : '',
-      wrong.length ? `형식이 안 맞는 ${wrong.length}개는 자료관리에만 올라감` : '',
+      ok.length > take.length ? `1개 파일만 등록하는 항목이므로 마지막 파일만 등록함(나머지는 자료관리에 보관)` : '',
+      wrong.length ? `형식이 맞지 않는 ${wrong.length}개는 자료관리에만 등록됨` : '',
     ].filter(Boolean).join(' · '));
   };
 
@@ -202,7 +202,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
   };
 
   const remove = async (r: SetupRecord) => {
-    if (!window.confirm(`'${r.name}' 진행 상태를 지울까요? (자료관리의 파일은 그대로 둡니다)`)) return;
+    if (!window.confirm(`'${r.name}' 진행 상태를 삭제할까요? (자료관리의 파일은 그대로 둡니다)`)) return;
     try {
       await deleteSetup(projectId, r.id, where);
       setRecords(rs => rs.filter(x => x.id !== r.id));
@@ -242,8 +242,8 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     const at = new Date().toISOString(), by = profile?.full_name ?? profile?.username ?? '';
     const qtyChecks = v ? { ...rest, [key]: { ...v, by, at, design: row.design, model: row.model } } : rest;
     const left = checkSummary(checks!, qtyChecks, QTY_TOLERANCE);
-    const ok = await persist(appendLog({ ...data, qtyChecks, qtyOpen: { at, off: left.off, todo: left.todo } }, by || '사람', `수량 차이 ${row.place} ${row.part} ${row.item} — ${v ? VERDICT_LABEL[v.verdict] : '판정 지움'}`));
-    if (!ok) throw new Error('서버에 닿지 않았거나 권한이 없습니다.');
+    const ok = await persist(appendLog({ ...data, qtyChecks, qtyOpen: { at, off: left.off, todo: left.todo } }, by || '담당자', `수량 차이 ${row.place} ${row.part} ${row.item} — ${v ? VERDICT_LABEL[v.verdict] : '판정 삭제'}`));
+    if (!ok) throw new Error('서버에 연결되지 않았거나 권한이 없습니다.');
   };
   const { setCheck, checkAsk } = sim, savedChecks = data.qtyChecks, mayEdit = canEdit && !!rec;
   useEffect(() => { setCheck(checks ? { target: name, rows: checks, saved: savedChecks ?? {}, canEdit: mayEdit, save: (k, v) => saveCheck.current(k, v) } : null); }, [checks, savedChecks, mayEdit, name, setCheck]);
@@ -302,10 +302,10 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
         if (!r || !d.plan?.adopted) { sim.close(); setStatus(NO_CONFIRMED); return; }
         const xer = planXerBytes(r);
         await sim.openXer(new File([xer as BlobPart], planXerName(d.site?.code, d.plan.adopted.title)), d.spans);
-        setStatus(`열었습니다: 채택한 개략 IPS(${d.plan.adopted.title}) — 아래 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
+        setStatus(`확정 공정표를 열었습니다: 채택한 개략 IPS(${d.plan.adopted.title}) — 아래 결과를 확인하세요. 3D 모델은 8단계 「4D/5D」에서 확인합니다.`);
         await frameAround(() => loadActuals(d, expandSpans(readSchedule(buildXer(r.draft)), d.spans)));
       } catch (e) {
-        setStatus(`공정표 만들기 실패: ${errMessage(e)}`);
+        setStatus(`공정표 작성 실패: ${errMessage(e)}`);
       }
       return;
     }
@@ -315,7 +315,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
       const read = (await uploadedSchedule(d))!; // 엑셀은 열 맞춤대로 읽어 XER 로 바꾼 것
       await sim.openXer(new File([read.xer as BlobPart], f.name), d.spans);
       // 시트를 접지 않는다 — 바로 아래에 검토 결과가 나온다(3D 는 '4D/5D' 단계에서).
-      setStatus(`열었습니다: ${f.name}${read.sheet ? ` (엑셀 — 작업 ${read.schedule.activities.length.toLocaleString()}개)` : ''} — 아래 검토 결과를 확인하세요. 3D 는 8 '4D/5D'.`);
+      setStatus(`공정표를 열었습니다: ${f.name}${read.sheet ? ` (엑셀 — 작업 ${read.schedule.activities.length.toLocaleString()}개)` : ''} — 아래 검토 결과를 확인하세요. 3D 모델은 8단계 「4D/5D」에서 확인합니다.`);
       await frameAround(() => loadActuals(d, read.schedule));
     } catch (e) {
       setStatus(`공정표 열기 실패: ${errMessage(e)}`);
@@ -337,8 +337,8 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
   const choosePath = (existing: boolean) => {
     void persist(setSkipped(data, ['design', 'draft'], existing));
     setStatus(existing
-      ? '이미 짠 공정표로 진행 — 자료(모델 등)를 고른 뒤 5단계 「공정표 검토」에서 공정표(XER · 엑셀)를 올리면 AI 가 검토합니다. 3·4단계는 언제든 다시 할 수 있습니다.'
-      : '새로 만들기 — 자료 → 설계현황 → 개략 IPS(안 채택 = 확정 공정표) 순서로 진행합니다.');
+      ? '기작성 공정표로 진행 — 자료(모델 등)를 선택한 뒤 5단계 「공정표 검토」에서 공정표(XER · 엑셀)를 등록하면 AI 가 검토합니다. 3·4단계는 이후에도 진행할 수 있습니다.'
+      : '신규 작성 — 자료 → 설계현황 → 개략 IPS(안 채택 = 확정 공정표) 순서로 진행합니다.');
     go('files');
   };
   const needRecord = !rec && ui.step !== 'target' && ui.step !== 'sim';
@@ -364,7 +364,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
                   <span className="muted sim-setup__fpath" title={f.folderNames.join(' / ')}>{f.folderNames.join(' / ')}{f.size != null ? ` · ${fmtSize(f.size)}` : ''}</span>
                 </span>
                 {editable && (
-                  <button type="button" className="sim-setup__x" aria-label={`${f.name} 빼기`} title="이 칸에서 빼기(자료관리 파일은 그대로)"
+                  <button type="button" className="sim-setup__x" aria-label={`${f.name} 제외`} title="이 항목에서 제외(자료관리 파일은 유지)"
                     onClick={() => void persist(removeFile(data, def.key, f.accItemId))}>✕</button>
                 )}
               </li>
@@ -372,15 +372,15 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
           </ul>
         )}
         <div className="sim-setup__slot-actions">
-          <button className="btn btn--sm" disabled={!editable} title={editable ? '자료관리에 있는 파일 고르기' : '실무자 이상만 바꿀 수 있습니다'}
+          <button className="btn btn--sm" disabled={!editable} title={editable ? '자료관리에 있는 파일 선택' : '실무자 이상만 변경할 수 있습니다'}
             onClick={() => setPicker({ slot: def.key, upload: false })}>
             <UiIcon name="folder" size={14} /> 자료관리에서 선택
           </button>
-          <button className="btn btn--sm" disabled={!editable} title={editable ? '폴더를 고르거나 새로 만들어 지금 올리기' : '실무자 이상만 올릴 수 있습니다'}
+          <button className="btn btn--sm" disabled={!editable} title={editable ? '폴더를 선택하거나 새로 만들어 업로드' : '실무자 이상만 업로드할 수 있습니다'}
             onClick={() => setPicker({ slot: def.key, upload: true })}>
             ⬆ 지금 업로드
           </button>
-          {!def.multiple && files.length > 0 && <span className="muted">다시 고르면 바뀝니다</span>}
+          {!def.multiple && files.length > 0 && <span className="muted">다시 선택하면 변경됩니다</span>}
         </div>
       </div>
     );
@@ -397,7 +397,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
             const c = confirmedSource(data);
             return (
               <li key={k} className={c ? 'is-ok' : 'is-missing'}>
-                <span aria-hidden>{c ? '✓' : '○'}</span> 확정 공정표 <span className="muted">({c ? c.label : '4단계에서 안 채택 또는 5단계에서 공정표 올리기'})</span>
+                <span aria-hidden>{c ? '✓' : '○'}</span> 확정 공정표 <span className="muted">({c ? c.label : '4단계에서 안 채택 또는 5단계에서 공정표 등록'})</span>
               </li>
             );
           }
@@ -430,7 +430,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     if (needRecord) {
       return (
         <div className="sim-setup__empty">
-          <p>먼저 대상(구조물)을 고르거나 추가하세요.</p>
+          <p>먼저 대상(구조물)을 선택하거나 추가하세요.</p>
           <button className="btn btn--sm btn--primary" onClick={() => go('target')}>대상 선택으로</button>
         </div>
       );
@@ -448,7 +448,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
                       <strong>{r.name}</strong>
                       <span className="muted">{STRUCTURE_KIND_LABEL[r.data.kind]} · 자료 {Object.values(r.data.files).reduce((n, l) => n + (l?.length ?? 0), 0)}개</span>
                     </label>
-                    {canEdit && <button type="button" className="sim-setup__x" aria-label={`${r.name} 지우기`} title="진행 상태 지우기" onClick={() => void remove(r)}>✕</button>}
+                    {canEdit && <button type="button" className="sim-setup__x" aria-label={`${r.name} 삭제`} title="진행 상태 삭제" onClick={() => void remove(r)}>✕</button>}
                   </li>
                 ))}
               </ul>
@@ -464,21 +464,21 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
                 <button type="submit" className="btn btn--sm btn--primary" disabled={!newName.trim() || busy}>＋ 대상 추가</button>
               </form>
             ) : (
-              records.length === 0 && <p className="muted">아직 대상이 없습니다. 실무자 이상이 추가할 수 있습니다.</p>
+              records.length === 0 && <p className="muted">등록된 대상이 없습니다. 실무자 이상이 추가할 수 있습니다.</p>
             )}
             {rec && (
               <section className="sim-setup__paths" aria-label="진행 방식">
                 <h4>진행 방식 — {rec.name}</h4>
                 <div className="sim-cards" role="radiogroup" aria-label="진행 방식">
                   <button type="button" role="radio" aria-checked={!existingPath} className={`sim-card${!existingPath ? ' is-chosen' : ''}`} disabled={!canEdit} onClick={() => choosePath(false)}>
-                    <strong>공정표 새로 만들기</strong>
+                    <strong>공정표 신규 작성</strong>
                     <span className="muted">자료 → 설계현황 → 개략 IPS(안 채택 = 확정) → 공정표 검토 → BIM 연결</span>
-                    <span className="muted">아직 공정표가 없을 때. 채택안을 P6 에서 고쳤을 때만 5단계에 올립니다.</span>
+                    <span className="muted">공정표가 없는 경우. 채택안을 P6 에서 수정한 경우에만 5단계에 등록합니다.</span>
                   </button>
                   <button type="button" role="radio" aria-checked={existingPath} className={`sim-card${existingPath ? ' is-chosen' : ''}`} disabled={!canEdit} onClick={() => choosePath(true)}>
-                    <strong>이미 짠 공정표로</strong>
-                    <span className="muted">자료 → 공정표(P6 · 엑셀) 올리기·AI 검토 → BIM 연결 (설계현황·개략 IPS 건너뜀)</span>
-                    <span className="muted">사람이 짠 P6(XER)가 있을 때. 3·4단계는 나중에 언제든 할 수 있습니다.</span>
+                    <strong>기작성 공정표 사용</strong>
+                    <span className="muted">자료 → 공정표(P6 · 엑셀) 등록·AI 검토 → BIM 연결 (설계현황·개략 IPS 생략)</span>
+                    <span className="muted">별도로 작성한 P6(XER)가 있는 경우. 3·4단계는 이후에도 진행할 수 있습니다.</span>
                   </button>
                 </div>
               </section>
@@ -506,11 +506,11 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
         const st = statuses.get(ui.step)!;
         return (
           <div className="sim-setup__planned">
-            <p className="sim-setup__soon">이 단계 기능은 준비 중입니다. 지금은 필요한 자료가 갖춰졌는지만 확인합니다.</p>
+            <p className="sim-setup__soon">이 단계 기능은 준비 중입니다. 현재는 필요 자료의 구비 여부만 확인합니다.</p>
             {needsList(ui.step)}
             {st.missing.length > 0 && (
               <button className="btn btn--sm" onClick={() => go(st.missing.some(m => m.step === 'p6') && !st.missing.some(m => m.step === 'files') ? 'p6' : 'files')}>
-                빠진 자료 채우러 가기
+                누락 자료 등록하기
               </button>
             )}
           </div>
@@ -525,7 +525,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     <>
       <nav className="sim-setup__bar" aria-label="공정·공사비 진행 단계">
         {sheetOpen ? (
-          <button type="button" className="sim-setup__target-chip" onClick={() => go('target')} title="대상 바꾸기">
+          <button type="button" className="sim-setup__target-chip" onClick={() => go('target')} title="대상 변경">
             {name || '대상 없음'} <UiIcon name="chevron-down" size={12} />
           </button>
         ) : (
@@ -544,7 +544,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
         )}
         {!sheetOpen && loaded && (!tools || !confirmedSource(data)) && (
           <span className="muted sim-setup__viewnote" aria-live="polite">
-            {!rec ? '아직 준비된 대상이 없습니다.' : confirmedSource(data)?.label ?? '확정 공정표가 아직 없습니다 — 「준비」에서 만듭니다.'}
+            {!rec ? '준비된 대상이 없습니다.' : confirmedSource(data)?.label ?? '확정 공정표가 없습니다 — 「준비」에서 작성합니다.'}
           </span>
         )}
         {sheetOpen && <ol className="sim-setup__steps">
@@ -575,13 +575,13 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
               <p className="muted">{step.desc}</p>
               <p className="sim-setup__guide">
                 {step.guide}
-                {step.skippable && <span className="muted"> · 건너뛰어도 되는 경우: {step.skippable}.</span>}
+                {step.skippable && <span className="muted"> · 생략 가능한 경우: {step.skippable}.</span>}
               </p>
             </div>
             <span className="spacer" />
             {canEdit && (
               <button className={`btn btn--sm${assistOpen ? ' is-on' : ''}`} aria-pressed={assistOpen} onClick={() => setAssistOpen(o => !o)}
-                title="내 Claude(각자 로그인·구독)로 이 단계 일을 시키고 진행을 봅니다">AI 도우미</button>
+                title="내 Claude(각자 로그인·구독)로 이 단계 작업을 요청하고 진행 상황을 확인합니다">AI 도우미</button>
             )}
             <button className="btn btn--sm" onClick={() => go('sim')} title="시트를 접고 3D 보기"><UiIcon name="cube" size={14} /> 3D 보기</button>
           </header>
@@ -604,7 +604,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
             <span className="muted sim-setup__status" aria-live="polite">{status}</span>
             {canEdit && rec && step.skippable && cur?.state !== 'done' && (cur?.state === 'skipped'
               ? <button className="btn btn--sm" onClick={() => skip([ui.step], false)} title="이 단계를 다시 진행할 단계로">건너뛰기 취소</button>
-              : <button className="btn btn--sm" onClick={() => { skip([ui.step], true); if (nextStep) go(nextStep.key); }} title={`건너뛰어도 되는 경우: ${step.skippable}`}>건너뛰기 ›</button>)}
+              : <button className="btn btn--sm" onClick={() => { skip([ui.step], true); if (nextStep) go(nextStep.key); }} title={`생략 가능한 경우: ${step.skippable}`}>건너뛰기 ›</button>)}
             <button className="btn btn--sm btn--primary" disabled={!nextStep} onClick={() => nextStep && go(nextStep.key)}>
               {nextStep ? `다음 · ${nextStep.short} ›` : '마지막 단계'}
             </button>
@@ -622,14 +622,14 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
         <AccFilePicker
           projectId={projectId}
           canEdit={canEdit}
-          title={picker.upload ? `올릴 폴더 선택 — ${pickerSlot.label}` : `자료관리에서 선택 — ${pickerSlot.label}`}
-          actionLabel="이 칸에 넣기"
+          title={picker.upload ? `업로드 폴더 선택 — ${pickerSlot.label}` : `자료관리에서 선택 — ${pickerSlot.label}`}
+          actionLabel="이 항목에 등록"
           accept={n => acceptsFile(pickerSlot.key, n)}
           pickUploaded
           allowNewFolder
           hint={picker.upload
-            ? `폴더를 열거나 '＋ 새 폴더' 로 만든 뒤 '⬆ 이 폴더에 업로드'(여러 개 선택 가능) 또는 파일을 이 창에 끌어놓기 — 올린 파일이 바로 이 칸에 들어갑니다. 형식: ${pickerSlot.accept.join(', ')}`
-            : `형식: ${pickerSlot.accept.join(', ')} · 없으면 이 창에서 바로 올릴 수 있습니다(여러 개·끌어놓기).`}
+            ? `폴더를 열거나 '＋ 새 폴더' 로 만든 뒤 '⬆ 이 폴더에 업로드'(여러 개 선택 가능) 또는 파일을 이 창으로 드래그 — 업로드한 파일이 이 항목에 바로 등록됩니다. 형식: ${pickerSlot.accept.join(', ')}`
+            : `형식: ${pickerSlot.accept.join(', ')} · 없으면 이 창에서 바로 업로드할 수 있습니다(다중 선택·드래그).`}
           onPick={f => onPick(pickerSlot.key, [f])}
           onPickMany={fs => onPick(pickerSlot.key, fs)}
           onClose={() => setPicker(null)}

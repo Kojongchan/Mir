@@ -203,7 +203,7 @@ export function Drawings() {
           onClose={() => setAccOpen(false)}
           onPick={(f) => {
             setAccOpen(false);
-            if (!f.accUrn) { setMsg(`${f.name}: ACC 변환이 아직 끝나지 않았습니다. 잠시 뒤 다시 여세요.`); return; }
+            if (!f.accUrn) { setMsg(`${f.name}: ACC 변환이 완료되지 않았습니다. 잠시 뒤 다시 여세요.`); return; }
             navigate(`/project/${projectId}/model?urn=${encodeURIComponent(f.accUrn)}`);
           }} />
       )}

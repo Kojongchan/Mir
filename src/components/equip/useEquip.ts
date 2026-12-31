@@ -183,7 +183,7 @@ export function useEquip(host: EquipHost) {
         peel: hideAbove ? { area: [cx - hx, cy - hy, cx + hx, cy + hy], find: (look) => { const own = shapes(member.all); return own ? stackOn(own.points, member.all, look, shapes) : []; } } : undefined,
       });
       if (stop.signal.aborted) return;
-      if (d) { setMap(d.map); setOver(d.peeled); } else setError('주변 지형·구조물을 검토하지 못했습니다. 「주변 지형·구조물 다시 검토」를 눌러 주세요.');
+      if (d) { setMap(d.map); setOver(d.peeled); } else setError('주변 지형·구조물을 검토하지 못했습니다. 「주변 지형·구조물 다시 검토」를 클릭하세요.');
     })().catch((e) => { if (!stop.signal.aborted) setError(errMessage(e)); }).finally(() => { if (!stop.signal.aborted) setReading(false); });
     return () => stop.abort();
     // area 는 값이 같으면 다시 읽지 않는다(areaKey).

@@ -37,7 +37,7 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
   if (!selection.length) {
     return (
       <div className="member-card member-card--empty">
-        <p>3D 에서 부재를 고르면 그 부재의 공정·공사비·일보·TBM·이슈가 여기에 모입니다.</p>
+        <p>3D에서 부재를 선택하면 해당 부재의 공정·공사비·공사일보·TBM·이슈를 한곳에 표시합니다.</p>
       </div>
     );
   }
@@ -52,10 +52,10 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
       {part !== 'log' && <section aria-label="공정">
         {!part && <h4>공정 · 공사비</h4>}
         {info.error ? <p className="member-card__none">공정 자료를 읽지 못했습니다: {info.error}</p>
-          : info.loading ? <div className="member-card__wait" aria-busy="true"><span className="skeleton" /><span className="skeleton" /><span className="muted">공정·일보·TBM 을 모으는 중…</span></div>
+          : info.loading ? <div className="member-card__wait" aria-busy="true"><span className="skeleton" /><span className="skeleton" /><span className="muted">공정·공사일보·TBM 조회 중…</span></div>
             : !acts.length ? (
               <p className="member-card__none">
-                {!info.setups.length ? '확정된 공정표가 아직 없습니다. 공정·공사비(4D/5D)에서 만들면 여기에 보입니다.'
+                {!info.setups.length ? '확정 공정표가 없습니다. 공정·공사비(4D/5D)에서 작성하면 표시됩니다.'
                   : info.linked ? '이 부재에 연결된 작업이 없습니다.' : '이 모델에 연결된 공정이 없습니다(다른 모델로 연결한 공정표).'}
               </p>
             ) : (
@@ -63,7 +63,7 @@ export function MemberCard({ info, tree, selection, count, place, projectId, mod
                 <ul className="member-card__acts">
                   {(open.acts ? acts : acts.slice(0, FIRST)).map((a) => <ActRow key={a.key} a={a} today={today} projectId={projectId} />)}
                 </ul>
-                {info.modelFailed && <p className="member-card__none">모델 속성의 실적 날짜를 읽지 못해 그 기록 없이 보입니다.</p>}
+                {info.modelFailed && <p className="member-card__none">모델 속성의 실적 일자를 읽지 못해 해당 실적은 제외하고 표시합니다.</p>}
                 {!open.acts && acts.length > FIRST && <button type="button" className="btn btn--sm" onClick={() => setAll({ ...open, acts: true })}>작업 {acts.length - FIRST}개 더 보기</button>}
               </>
             )}

@@ -71,7 +71,7 @@ export function BillingRounds({ projectId, canEdit, bimReady }: { projectId: str
           <div><span>도급액</span><b className="tabular">{contract ? formatAmount(contract) : '—'}{contract ? <small>원</small> : null}</b></div>
           <div><span>누적 기성(마감)</span><b className="tabular">{formatAmount(billed)}<small>원</small></b></div>
           <div><span>기성률</span><b className="tabular">{contract && last ? p2(billed / contract) : '—'}</b></div>
-          <div><span>남은 금액</span><b className="tabular">{contract ? formatAmount(Math.max(0, contract - billed)) : '—'}{contract ? <small>원</small> : null}</b></div>
+          <div><span>잔여 금액</span><b className="tabular">{contract ? formatAmount(Math.max(0, contract - billed)) : '—'}{contract ? <small>원</small> : null}</b></div>
         </section>
         {rounds.length > 0 && (
           <section className="card" aria-label="회차 목록">
@@ -94,7 +94,7 @@ export function BillingRounds({ projectId, canEdit, bimReady }: { projectId: str
 
       {row ? <RoundEditor key={row.id} projectId={projectId} row={row} prevRow={rounds.filter((r) => r.seq < row.seq).at(-1) ?? null} form={form} contract={contract} canEdit={canEdit} bimReady={bimReady} isLast={rounds.at(-1)?.id === row.id}
         onForm={() => { setSetup(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }} onDocs={(kind, keys) => void storeDocs(kind, keys)} onChanged={async (gone) => { await reload(); if (gone) go(null); }} />
-        : !making && <section className="card"><EmptyState icon="🧾" title="아직 기성 회차가 없습니다" desc="공사일보와 공정표의 실적으로 이번에 청구할 금액을 계산하고, 제출 서류까지 만듭니다. 「새 회차」로 시작하세요." /></section>}
+        : !making && <section className="card"><EmptyState icon="🧾" title="등록된 기성 회차가 없습니다" desc="공사일보와 공정표의 실적으로 금회 청구금액을 산정하고 제출 서류를 작성합니다. 「새 회차」로 시작하세요." /></section>}
     </div>
   );
 }
@@ -111,15 +111,15 @@ function NewRound({ form, rounds, onMake, onClose }: { form: BillingForm; rounds
   };
   return (
     <section className="card bill-new" aria-label="새 회차">
-      <header className="auto-prog__head"><h3>새 회차</h3>{last && <span className="muted">앞 회차 기준일 {last.basis_date}</span>}</header>
+      <header className="auto-prog__head"><h3>새 회차</h3>{last && <span className="muted">전회 기준일 {last.basis_date}</span>}</header>
       <div className="bill-new__row">
         {multi && <label>차수<select value={phase} onChange={(e) => { const p = Number(e.target.value); setPhase(p); setNo(nextNo(p)); }}>{form.phases.map((p) => <option key={p.no} value={p.no}>제{p.no}차</option>)}</select></label>}
-        <label>구분<select value={kind} onChange={(e) => setKind(e.target.value as RoundKind)}><option value="simple">약식</option><option value="formal">정식</option>{!last && <option value="opening">이월(이미 받은 기성)</option>}</select></label>
-        <label>{kind === 'opening' ? '몇 회까지 받았나요' : '회차'}<NumInput value={no} label="회차 번호" onCommit={(v) => setNo(Math.min(999, Math.max(1, Math.round(v ?? 1))))} /></label>
+        <label>구분<select value={kind} onChange={(e) => setKind(e.target.value as RoundKind)}><option value="simple">약식</option><option value="formal">정식</option>{!last && <option value="opening">이월(기수령 기성)</option>}</select></label>
+        <label>{kind === 'opening' ? '기성 수령 회차' : '회차'}<NumInput value={no} label="회차 번호" onCommit={(v) => setNo(Math.min(999, Math.max(1, Math.round(v ?? 1))))} /></label>
         <label>기준일<input type="date" value={basis} max={today} min={last?.basis_date} onChange={(e) => setBasis(e.target.value)} /></label>
-        <button type="button" className="btn btn--primary" disabled={busy || !basis} onClick={() => void make()}>{busy ? '만드는 중…' : '만들기'}</button><button type="button" className="btn" onClick={onClose}>취소</button>
+        <button type="button" className="btn btn--primary" disabled={busy || !basis} onClick={() => void make()}>{busy ? '생성 중…' : '회차 생성'}</button><button type="button" className="btn" onClick={onClose}>취소</button>
       </div>
-      <p className="muted bill-note">{kind === 'opening' ? '공사 중간에 MIR 을 쓰기 시작한 현장용입니다. 그 날짜까지 받은 기성을 맞춰 마감하면 다음 회차의 「전회」가 됩니다.' : '기준일까지 기록된 실적으로 계산합니다. 만든 뒤에도 마감 전까지는 날짜와 구분을 바꿀 수 있습니다.'}</p>
+      <p className="muted bill-note">{kind === 'opening' ? '공사 중에 MIR 을 도입한 현장에서 사용합니다. 기준일까지 수령한 기성을 입력하고 마감하면 다음 회차의 「전회」가 됩니다.' : '기준일까지의 실적으로 산정합니다. 마감 전까지 기준일과 구분을 변경할 수 있습니다.'}</p>
       {err && <p className="bill-err" role="alert">{err}</p>}
     </section>
   );

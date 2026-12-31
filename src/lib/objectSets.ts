@@ -35,8 +35,8 @@ export function cleanParts(raw: unknown): SetPart[] {
 
 /** 무엇으로 묶었나(목록에 보일 한 줄). */
 export function partsText(parts: readonly SetPart[]): string {
-  const out = parts.slice(0, 3).map((p) => (p.t === 'find' ? `검색 「${p.q}」` : p.t === 'ids' ? `고른 부재 ${p.ids.length.toLocaleString()}개` : p.path.slice(-2).join(' › ')));
-  return out.join(', ') + (parts.length > 3 ? ` 외 ${parts.length - 3}곳` : '');
+  const out = parts.slice(0, 3).map((p) => (p.t === 'find' ? `검색 「${p.q}」` : p.t === 'ids' ? `선택한 부재 ${p.ids.length.toLocaleString()}개` : p.path.slice(-2).join(' › ')));
+  return out.join(', ') + (parts.length > 3 ? ` 외 ${parts.length - 3}건` : '');
 }
 
 export interface ResolveCtx {
@@ -59,7 +59,7 @@ export async function resolveParts(parts: readonly SetPart[], ctx: ResolveCtx): 
       const found = await ctx.findExternal(p.ids);
       ids = [...found.values()];
       const lost = p.ids.length - found.size;
-      if (ids.length && lost > 0) missed.push(`고른 부재 ${lost.toLocaleString()}개`);
+      if (ids.length && lost > 0) missed.push(`선택한 부재 ${lost.toLocaleString()}개`);
     }
     ids = ids.filter((id) => !ctx.tree.isExcluded(id));
     if (!ids.length) missed.push(partsText([p]));
@@ -80,15 +80,15 @@ export async function partsOfSelection(selection: readonly number[], source: Sel
     const path = tree.childCount(id) > 1 && parts.length < MAX_PARTS ? tree.path(id).map((x) => tree.name(x)) : null;
     if (path && tree.find(path).length === 1) parts.push({ t: 'node', path }); else leaves.push(id);
   }
-  if (leaves.length > MAX_PICKED) throw new Error(`손으로 고른 부재는 ${MAX_PICKED.toLocaleString()}개까지 저장됩니다(지금 ${leaves.length.toLocaleString()}개) — 「구조물 순」 트리의 묶음이나 「속성」 검색으로 골라 주세요.`);
+  if (leaves.length > MAX_PICKED) throw new Error(`직접 선택한 부재는 ${MAX_PICKED.toLocaleString()}개까지 저장됩니다(현재 ${leaves.length.toLocaleString()}개) — 「구조물별」 트리의 항목이나 「속성」 검색으로 선택하세요.`);
   const ids: string[] = [];
   for (let i = 0; i < leaves.length; i += 200) ids.push(...(await Promise.all(leaves.slice(i, i + 200).map(externalOf))).filter((x): x is string => !!x));
-  if (leaves.length && !ids.length && !parts.length) throw new Error('고른 부재의 고유번호(GlobalId)를 읽지 못했습니다.');
+  if (leaves.length && !ids.length && !parts.length) throw new Error('선택한 부재의 고유 ID(GlobalId)를 읽지 못했습니다.');
   if (ids.length) parts.push({ t: 'ids', ids });
   return checkSize(parts);
 }
 function checkSize(parts: SetPart[]): SetPart[] {
-  if (parts.length > MAX_PARTS) throw new Error(`한 묶음에 ${MAX_PARTS}곳까지 저장됩니다 — 더 큰 묶음(위 단계)으로 골라 주세요.`);
+  if (parts.length > MAX_PARTS) throw new Error(`한 세트에 ${MAX_PARTS}개 항목까지 저장됩니다 — 상위 단계 항목으로 선택하세요.`);
   return parts;
 }
 
@@ -96,7 +96,7 @@ function checkSize(parts: SetPart[]): SetPart[] {
 
 const COLS = 'id, name, note, parts, count, author, updated_at';
 const toSet = (r: Record<string, unknown>): ObjectSet => ({ ...(r as unknown as ObjectSet), parts: cleanParts(r.parts) });
-const say = (e: { code?: string; message: string }) => (e.code === '23505' ? new Error('같은 이름의 묶음이 이미 있습니다.') : new Error(e.message));
+const say = (e: { code?: string; message: string }) => (e.code === '23505' ? new Error('같은 이름의 선택세트가 이미 있습니다.') : new Error(e.message));
 
 export async function listObjectSets(projectId: string): Promise<ObjectSet[]> {
   const { data, error } = await supabase.from('object_sets').select(COLS).eq('project_id', projectId).order('name');
@@ -111,11 +111,11 @@ export async function createObjectSet(projectId: string, s: Pick<ObjectSet, 'nam
 export async function updateObjectSet(id: string, patch: Partial<Pick<ObjectSet, 'name' | 'note' | 'parts' | 'count'>>): Promise<ObjectSet> {
   const { data, error } = await supabase.from('object_sets').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select(COLS).maybeSingle();
   if (error) throw say(error);
-  if (!data) throw new Error('이 묶음을 고칠 권한이 없거나 이미 지워졌습니다.');
+  if (!data) throw new Error('이 선택세트를 수정할 권한이 없거나 이미 삭제되었습니다.');
   return toSet(data);
 }
 export async function deleteObjectSet(id: string): Promise<void> {
   const { data, error } = await supabase.from('object_sets').delete().eq('id', id).select('id');
   if (error) throw say(error);
-  if (!data?.length) throw new Error('이 묶음을 지울 권한이 없거나 이미 지워졌습니다.');
+  if (!data?.length) throw new Error('이 선택세트를 삭제할 권한이 없거나 이미 삭제되었습니다.');
 }

@@ -57,32 +57,32 @@ export function SheetMapPanel({ file, data, canEdit, onSave }: { file: SetupFile
               {grids.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}
             </select>
           </label>
-          <label>제목 줄
+          <label>제목 행
             <span className="sheet-map__line">
-              <input type="number" min={1} value={map.header + 1} disabled={!canEdit} onChange={e => pickHeader(Number(e.target.value) - 1, map.headerRows)} aria-label="제목이 적힌 엑셀 줄 번호" />
-              <select value={map.headerRows} disabled={!canEdit} onChange={e => pickHeader(map.header, e.target.value === '2' ? 2 : 1)} aria-label="제목 줄 수">
-                <option value={1}>한 줄</option><option value={2}>두 줄</option>
+              <input type="number" min={1} value={map.header + 1} disabled={!canEdit} onChange={e => pickHeader(Number(e.target.value) - 1, map.headerRows)} aria-label="제목이 기재된 엑셀 행 번호" />
+              <select value={map.headerRows} disabled={!canEdit} onChange={e => pickHeader(map.header, e.target.value === '2' ? 2 : 1)} aria-label="제목 행 수">
+                <option value={1}>1행</option><option value={2}>2행</option>
               </select>
             </span>
           </label>
           <label>진도율 기준일
-            <input type="date" value={map.dataDate ?? ''} disabled={!canEdit || !!read.fileDate} title={read.fileDate ? '표에 적힌 기준일' : '진도율(%)을 실적으로 셀 날짜'}
+            <input type="date" value={map.dataDate ?? ''} disabled={!canEdit || !!read.fileDate} title={read.fileDate ? '표에 기재된 기준일' : '진도율(%) 실적 기준일'}
               onChange={e => edit({ dataDate: e.target.value || undefined })} />
           </label>
         </div>
         <table className="sheet-map__table">
-          <thead><tr><th>뜻</th><th>엑셀 열</th><th>첫 값</th></tr></thead>
+          <thead><tr><th>항목</th><th>엑셀 열</th><th>첫 값</th></tr></thead>
           <tbody>
             <tr>
               <td>상위 공종</td>
               <td colSpan={2}>
                 <span className="sheet-map__groups">
                   {map.groups.map(g => (
-                    <button key={g} type="button" className="chip" disabled={!canEdit} title="빼기" onClick={() => edit({ groups: map.groups.filter(x => x !== g) })}>{g} ×</button>
+                    <button key={g} type="button" className="chip" disabled={!canEdit} title="제외" onClick={() => edit({ groups: map.groups.filter(x => x !== g) })}>{g} ×</button>
                   ))}
                   {canEdit && (
-                    <select value="" onChange={e => { if (e.target.value) edit({ groups: [...map.groups, e.target.value] }); }} aria-label="상위 공종 열 더하기">
-                      <option value="">{map.groups.length ? '＋ 열 더하기' : '열에 없음(제목 줄·들여쓰기로 찾음) — 더하기'}</option>
+                    <select value="" onChange={e => { if (e.target.value) edit({ groups: [...map.groups, e.target.value] }); }} aria-label="상위 공종 열 추가">
+                      <option value="">{map.groups.length ? '＋ 열 추가' : '열에 없음(제목 행·들여쓰기로 인식) — 추가'}</option>
                       {free.map(c => <option key={c.label} value={c.label}>{c.label}</option>)}
                     </select>
                   )}
@@ -98,12 +98,12 @@ export function SheetMapPanel({ file, data, canEdit, onSave }: { file: SetupFile
                     {read.columns.map(c => <option key={c.label} value={c.label}>{c.label}</option>)}
                   </select>
                 </td>
-                <td className="muted">{map.cols[r.key] ? read.columns.find(c => c.label === map.cols[r.key])?.sample || '(빈칸)' : r.hint}</td>
+                <td className="muted">{map.cols[r.key] ? read.columns.find(c => c.label === map.cols[r.key])?.sample || '(공란)' : r.hint}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!more && <button type="button" className="btn btn--sm btn--ghost" onClick={() => setMore(true)}>다른 뜻 더 보기</button>}
+        {!more && <button type="button" className="btn btn--sm btn--ghost" onClick={() => setMore(true)}>항목 더 보기</button>}
       </div>
 
       <div className="sheet-map__result">
@@ -113,7 +113,7 @@ export function SheetMapPanel({ file, data, canEdit, onSave }: { file: SetupFile
               <strong>작업 {acts.length.toLocaleString()}개</strong>
               <span>{span[0].slice(0, 10)} ~ {span[1].slice(0, 10)}</span>
               <span>선행 {s!.relations.length.toLocaleString()}개</span>
-              <span>끝남 {done.toLocaleString()} · 진행 {going.toLocaleString()}</span>
+              <span>완료{done.toLocaleString()} · 진행 {going.toLocaleString()}</span>
             </p>
             <div className="sim-table-wrap">
               <table className="sim-table">
@@ -129,17 +129,17 @@ export function SheetMapPanel({ file, data, canEdit, onSave }: { file: SetupFile
                 </tbody>
               </table>
             </div>
-            {acts.length > 60 && <p className="muted">앞 60개만 보입니다.</p>}
+            {acts.length > 60 && <p className="muted">60건까지 표시합니다.</p>}
           </>
         )}
         {read.notes.map((n, i) => <p key={i} className="muted sheet-map__note">{n}</p>)}
         {canEdit && (
           <div className="sim-step__actions">
             <button type="button" className="btn btn--sm btn--primary" disabled={!s || (!draft && !!saved)} onClick={() => { onSave(map); setDraft(null); }}>
-              {saved && !draft ? '저장한 맞춤' : '이 맞춤으로 읽기'}
+              {saved && !draft ? '저장한 맞춤' : '이 설정으로 읽기'}
             </button>
-            {draft && <button type="button" className="btn btn--sm" onClick={() => setDraft(null)}>고친 것 버리기</button>}
-            {!saved && !draft && <span className="muted">자동으로 맞췄습니다. 맞으면 저장하세요 — 다음에 고친 표를 올려도 그대로 읽습니다.</span>}
+            {draft && <button type="button" className="btn btn--sm" onClick={() => setDraft(null)}>수정 취소</button>}
+            {!saved && !draft && <span className="muted">열을 자동으로 지정했습니다. 확인 후 저장하세요 — 이후 수정한 공정표를 등록해도 같은 설정으로 읽습니다.</span>}
           </div>
         )}
       </div>

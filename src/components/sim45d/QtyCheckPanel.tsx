@@ -22,7 +22,7 @@ const TODO: ReadonlySet<CheckState> = new Set(['open', 'hold', 'stale']);
 
 /** 무엇을 더한 수량인가. */
 function Parts({ title, list, unit }: { title: string; list: readonly QtyPart[]; unit: string }) {
-  return <section><h6>{title}에서 센 것</h6>{list.length ? <ul>{list.map((p) => <li key={p.name}><span title={p.name}>{p.name}{p.count && p.count > 1 && unit !== '본' ? ` ${p.count}개` : ''}</span><b>{num(p.qty, unit)}</b></li>)}</ul> : <p className="muted">없음</p>}</section>;
+  return <section><h6>{title} 수량 내역</h6>{list.length ? <ul>{list.map((p) => <li key={p.name}><span title={p.name}>{p.name}{p.count && p.count > 1 && unit !== '본' ? ` ${p.count}개` : ''}</span><b>{num(p.qty, unit)}</b></li>)}</ul> : <p className="muted">없음</p>}</section>;
 }
 
 /**
@@ -41,7 +41,7 @@ export function QtyCheckPanel({ src, onShow }: { src: QtyCheckSource | null; onS
   const cur = rows?.find((r) => r.key === key) ?? null, curSaved = key ? saved?.[key] : undefined;
   useEffect(() => { setNote(curSaved?.note ?? ''); setErr(''); }, [key, curSaved?.note]);
 
-  if (!src) return <p className="muted sim-qty__wait">공정표를 열고 9단계에서 수량분개를 저장하면, 모델 수량과 나란히 나옵니다.</p>;
+  if (!src) return <p className="muted sim-qty__wait">공정표를 열고 9단계에서 수량분개를 저장하면 모델 수량과 비교하여 표시합니다.</p>;
   if (!src.rows.length) return <EmptyState compact icon={<UiIcon name="ruler" size={28} />} title="비교할 수량이 없습니다" desc="6단계에서 모델을 공정표 작업에 연결하면 교각·경간마다 비교합니다." />;
 
   const pick = (r: CheckRow) => { setKey(r.key); onShow(r.codes); };
@@ -54,25 +54,25 @@ export function QtyCheckPanel({ src, onShow }: { src: QtyCheckSource | null; onS
     { key: 'place', label: '위치', width: 90, value: (r) => r.place }, { key: 'part', label: '부위', width: 90, value: (r) => r.part }, { key: 'item', label: '항목', width: 90, value: (r) => r.item }, { key: 'unit', label: '단위', width: 90, value: (r) => r.unit },
     { key: 'design', label: '산출서', width: 90, kind: 'num', value: (r) => r.design }, { key: 'model', label: '모델', width: 90, kind: 'num', value: (r) => r.model }, { key: 'diff', label: '차이', width: 90, kind: 'pct', value: (r) => r.diff },
     { key: 'state', label: '상태', width: 90, value: (r) => STATE_LABEL[stateOf(r, src.saved[r.key], tol)] }, { key: 'verdict', label: '판정', width: 90, value: (r) => { const c = src.saved[r.key]; return c ? VERDICT_LABEL[c.verdict] : ''; } },
-    { key: 'todo', label: '할 일', width: 90, value: (r) => { const c = src.saved[r.key]; return c ? VERDICT_TODO[c.verdict] : ''; } }, { key: 'memo', label: '메모', width: 90, value: (r) => src.saved[r.key]?.note ?? '' },
-    { key: 'by', label: '확인한 사람', width: 90, value: (r) => src.saved[r.key]?.by ?? '' }, { key: 'at', label: '확인한 날', width: 90, value: (r) => src.saved[r.key]?.at.slice(0, 10) ?? '' }, { key: 'note', label: '비고', width: 90, value: (r) => r.note },
-    { key: 'sheetParts', label: '산출서에서 센 것', width: 90, value: (r) => r.sheetParts.map((p) => `${p.name} ${num(p.qty, r.unit)}`).join(', ') }, { key: 'modelParts', label: '모델에서 센 것', width: 90, value: (r) => r.modelParts.map((p) => `${p.name} ${num(p.qty, r.unit)}`).join(', ') },
+    { key: 'todo', label: '조치사항', width: 90, value: (r) => { const c = src.saved[r.key]; return c ? VERDICT_TODO[c.verdict] : ''; } }, { key: 'memo', label: '메모', width: 90, value: (r) => src.saved[r.key]?.note ?? '' },
+    { key: 'by', label: '확인자', width: 90, value: (r) => src.saved[r.key]?.by ?? '' }, { key: 'at', label: '확인일', width: 90, value: (r) => src.saved[r.key]?.at.slice(0, 10) ?? '' }, { key: 'note', label: '비고', width: 90, value: (r) => r.note },
+    { key: 'sheetParts', label: '산출서 수량', width: 90, value: (r) => r.sheetParts.map((p) => `${p.name} ${num(p.qty, r.unit)}`).join(', ') }, { key: 'modelParts', label: '모델 수량', width: 90, value: (r) => r.modelParts.map((p) => `${p.name} ${num(p.qty, r.unit)}`).join(', ') },
   ];
   return (
     <div className="qchk">
       <div className="qchk__bar">
-        <span className="qchk__sum"><b>{sum.off}</b>곳 다름{sum.off > 0 && <> · {sum.todo ? <strong className="qchk__left">{sum.todo}곳 확인 필요</strong> : '모두 확인함'}</>}<span className="muted"> · 비교 {sum.total}곳{sum.nomodel ? ` · 모델 수량 없음 ${sum.nomodel}곳` : ''}</span></span>
-        <span className="mir-seg" role="group" aria-label="보일 줄">
-          {([['todo', '확인 필요'], ['done', '판정한 것'], ['all', '전체']] as [Show, string][]).map(([k, label]) => <button key={k} type="button" className={`btn btn--sm${show === k ? ' btn--primary' : ''}`} aria-pressed={show === k} onClick={() => setShow(k)}>{label}</button>)}
+        <span className="qchk__sum"><b>{sum.off}</b>개소 불일치{sum.off > 0 && <> · {sum.todo ? <strong className="qchk__left">{sum.todo}개소 확인 필요</strong> : '모두 확인함'}</>}<span className="muted"> · 비교 {sum.total}개소{sum.nomodel ? ` · 모델 수량 없음 ${sum.nomodel}개소` : ''}</span></span>
+        <span className="mir-seg" role="group" aria-label="표시 항목">
+          {([['todo', '확인 필요'], ['done', '판정 완료'], ['all', '전체']] as [Show, string][]).map(([k, label]) => <button key={k} type="button" className={`btn btn--sm${show === k ? ' btn--primary' : ''}`} aria-pressed={show === k} onClick={() => setShow(k)}>{label}</button>)}
         </span>
-        <label className="qchk__tol">이보다 크면 다름
+        <label className="qchk__tol">허용 오차
           <select value={tol} onChange={(e) => { const v = Number(e.target.value); setTol(v); try { localStorage.setItem(TOL_KEY, String(v)); } catch { /* 비공개 창 */ } }}>{TOLS.map((t) => <option key={t} value={t}>±{t * 100}%</option>)}</select>
         </label>
         <button type="button" className="btn btn--sm" onClick={() => void exportGridXlsx(`수량비교_${src.target.replace(/[\\/:*?"<>|\s]+/g, '_')}.xlsx`, '산출서와 모델', columns, src.rows)}><UiIcon name="download" size={14} /> 엑셀</button>
       </div>
       <div className="qchk__body">
         <div className="qchk__list">
-          {list.length === 0 ? <p className="muted qchk__none">{show === 'todo' ? `±${tol * 100}% 넘게 다른 곳이 없거나 모두 판정했습니다.` : show === 'done' ? '아직 판정한 것이 없습니다.' : '비교할 줄이 없습니다.'}</p> : (
+          {list.length === 0 ? <p className="muted qchk__none">{show === 'todo' ? `±${tol * 100}%를 초과하는 개소가 없거나 모두 판정했습니다.` : show === 'done' ? '판정 완료 항목이 없습니다.' : '비교할 항목이 없습니다.'}</p> : (
             <table className="sim-table">
               <thead><tr><th>위치</th><th>부위 · 항목</th><th className="num">산출서</th><th className="num">모델</th><th className="num">차이</th><th>상태</th></tr></thead>
               <tbody>{list.map(({ r, s, c }) => (
@@ -87,7 +87,7 @@ export function QtyCheckPanel({ src, onShow }: { src: QtyCheckSource | null; onS
           )}
         </div>
         <aside className="qchk__side" aria-label="판정">
-          {!cur ? <p className="muted">줄을 누르면 3D 에서 그 부재로 가고, 여기서 판정합니다.</p> : (
+          {!cur ? <p className="muted">행을 클릭하면 3D에서 해당 부재로 이동하며, 여기서 판정합니다.</p> : (
             <>
               <h5>{cur.place} {cur.part} · {cur.item}</h5>
               <dl className="qchk__pair">
@@ -99,20 +99,20 @@ export function QtyCheckPanel({ src, onShow }: { src: QtyCheckSource | null; onS
                 <div className="qchk__parts"><Parts title="산출서" list={cur.sheetParts} unit={cur.unit} /><Parts title="모델" list={cur.modelParts} unit={cur.unit} /></div>
               )}
               {cur.note && <p className="muted">{cur.note}</p>}
-              {stateOf(cur, curSaved, tol) === 'stale' && curSaved && <p className="sim-error">판정한 뒤 값이 바뀌었습니다(그때 산출서 {num(curSaved.design, cur.unit)} · 모델 {num(curSaved.model, cur.unit)}).</p>}
-              <textarea rows={1} value={note} disabled={!src.canEdit || busy} onChange={(e) => setNote(e.target.value)} placeholder="확인한 내용 (예: 도면 확인, 모델에 기둥이 빠짐)" aria-label="확인한 내용" />
+              {stateOf(cur, curSaved, tol) === 'stale' && curSaved && <p className="sim-error">판정 후 값이 변경되었습니다(판정 당시 산출서 {num(curSaved.design, cur.unit)} · 모델 {num(curSaved.model, cur.unit)}).</p>}
+              <textarea rows={1} value={note} disabled={!src.canEdit || busy} onChange={(e) => setNote(e.target.value)} placeholder="확인한 내용 (예: 도면 확인, 모델에 기둥 누락)" aria-label="확인한 내용" />
               <div className="qchk__verdicts" role="group" aria-label="판정">
                 {VERDICTS.map((v) => (
                   <button key={v} type="button" className={`btn btn--sm${curSaved?.verdict === v ? ' btn--primary' : ''}`} aria-pressed={curSaved?.verdict === v} disabled={!src.canEdit || busy} onClick={() => void judge(v)}>{VERDICT_LABEL[v]}{VERDICT_TODO[v] && <small>{VERDICT_TODO[v]}</small>}</button>
                 ))}
               </div>
-              {curSaved && <p className="muted">{curSaved.by} · {curSaved.at.slice(0, 10).replace(/-/g, '.')} · {VERDICT_LABEL[curSaved.verdict]} {src.canEdit && <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void judge(null)}>판정 지우기</button>}</p>}
+              {curSaved && <p className="muted">{curSaved.by} · {curSaved.at.slice(0, 10).replace(/-/g, '.')} · {VERDICT_LABEL[curSaved.verdict]} {src.canEdit && <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void judge(null)}>판정 삭제</button>}</p>}
               {err && <p className="sim-error" role="alert">{err}</p>}
             </>
           )}
         </aside>
       </div>
-      <p className="muted sim-qty__note">판정은 기록입니다. 공사비와 기성은 내역서·산출서 수량으로 계산하고 바뀌지 않습니다.</p>
+      <p className="muted sim-qty__note">판정은 기록입니다. 공사비와 기성은 내역서·산출서 수량으로 계산하고 변경되지 않습니다.</p>
     </div>
   );
 }

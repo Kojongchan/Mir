@@ -16,22 +16,22 @@ export interface SheetGrid { name: string; rows: Cell[][]; /** 1904 날짜 체�
 export type SheetRole = 'code' | 'rowId' | 'name' | 'start' | 'finish' | 'period' | 'duration' | 'actualStart' | 'actualFinish' | 'pct' | 'pred' | 'level' | 'wbs' | 'wbsName' | 'status' | 'amount';
 
 export const SHEET_ROLES: readonly { key: SheetRole; label: string; hint: string }[] = [
-  { key: 'name', label: '작업명', hint: '꼭 필요' },
-  { key: 'start', label: '계획 시작일', hint: '꼭 필요(또는 「시작 ~ 완료」가 한 칸인 열)' },
+  { key: 'name', label: '작업명', hint: '필수' },
+  { key: 'start', label: '계획 시작일', hint: '필수(또는 「시작 ~ 완료」가 한 셀인 열)' },
   { key: 'finish', label: '계획 완료일', hint: '없으면 시작일 + 기간' },
-  { key: 'period', label: '기간(시작 ~ 완료 한 칸)', hint: '「2026.1.5 ~ 2026.2.10」처럼 적힌 열' },
-  { key: 'duration', label: '일수', hint: '없으면 날짜로 셈' },
+  { key: 'period', label: '기간(시작 ~ 완료 한 셀)', hint: '「2026.1.5 ~ 2026.2.10」처럼 기재된 열' },
+  { key: 'duration', label: '일수', hint: '없으면 일자로 산정' },
   { key: 'actualStart', label: '실제 시작일', hint: '' },
   { key: 'actualFinish', label: '실제 완료일', hint: '' },
   { key: 'pct', label: '진도율(%)', hint: '기준일의 누계' },
   { key: 'amount', label: '계약금액', hint: '있으면 공정률을 금액 비중으로 계산' },
-  { key: 'code', label: '작업 번호(ID)', hint: '없으면 이름으로 만듦' },
+  { key: 'code', label: '작업 번호(ID)', hint: '없으면 작업명으로 생성' },
   { key: 'pred', label: '선행 작업', hint: '「A1010FS+3일」 형식' },
-  { key: 'rowId', label: '줄 번호', hint: '선행 작업이 줄 번호로 적힌 표(MS Project)' },
-  { key: 'level', label: '개요 수준', hint: '1·2·3 처럼 깊이를 적은 열' },
+  { key: 'rowId', label: '행 번호', hint: '선행 작업이 행 번호로 기재된 표(MS Project)' },
+  { key: 'level', label: '개요 수준', hint: '1·2·3처럼 수준을 표기한 열' },
   { key: 'wbs', label: 'WBS 코드', hint: '「1.2.3」 또는 「현장.교량.하부」' },
-  { key: 'wbsName', label: 'WBS 이름', hint: '코드 대신 보일 이름(P6 의 WBS Name)' },
-  { key: 'status', label: '상태(P6)', hint: 'Completed 면 적힌 시작·완료가 실적' },
+  { key: 'wbsName', label: 'WBS 이름', hint: '코드 대신 표시할 명칭(P6 의 WBS Name)' },
+  { key: 'status', label: '상태(P6)', hint: 'Completed 면 기재된 시작·완료가 실적' },
 ];
 
 /** 저장하는 열 맞춤 — 열은 번호가 아니라 제목으로 기억한다(다시 올린 표에 열이 늘어도 맞게). '' = 쓰지 않음. */
@@ -332,8 +332,8 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
   });
   const out = (problem: string | null, notes: string[] = [], xer: XerDoc | null = null): SheetResult =>
     ({ map, columns, schedule: xer ? readSchedule(xer) : null, xer, notes, fileDate, problem });
-  if (at.name < 0) return out('작업명이 어느 열인지 찾지 못했습니다 — 아래에서 골라 주세요.');
-  if (at.start < 0 && at.period < 0 && at.finish < 0 && at.actualStart < 0) return out('시작일·완료일이 어느 열인지 찾지 못했습니다 — 아래에서 골라 주세요.');
+  if (at.name < 0) return out('작업명 열을 찾지 못했습니다 — 아래에서 선택하세요.');
+  if (at.start < 0 && at.period < 0 && at.finish < 0 && at.actualStart < 0) return out('시작일·완료일 열을 찾지 못했습니다 — 아래에서 선택하세요.');
 
   // 일수 단위: P6 엑셀은 둘째 줄에 「(h)」·「(d)」
   const perDay = at.duration >= 0 && /\((h|hr)/i.test(text(body[0]?.[at.duration])) ? 8 : 1;
@@ -428,7 +428,7 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
       tasks.push({ ...r, name, path: [...stack, ...wbs, ...groups] });
     }
   }
-  if (!tasks.length) return out(rows.length ? '날짜가 적힌 작업을 한 줄도 찾지 못했습니다 — 제목 줄과 날짜 열을 확인해 주세요.' : '제목 줄 아래에 내용이 없습니다.');
+  if (!tasks.length) return out(rows.length ? '날짜가 기재된 작업을 1건도 찾지 못했습니다 — 제목 행과 날짜 열을 확인해 주세요.' : '제목 행 아래에 내용이 없습니다.');
 
   // 작업 번호
   const notes: string[] = [];
@@ -443,8 +443,8 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
     used.add(c);
     return c;
   });
-  if (made) notes.push(`작업 번호가 없는 ${made.toLocaleString()}개는 공종·작업명으로 번호를 만들었습니다 — 표에서 이름을 바꾸면 다른 작업으로 보니, 이름을 바꾼 뒤에는 BIM 연결을 다시 확인하세요.`);
-  if (dupes) notes.push(`같은 작업 번호가 두 번 나온 ${dupes}개는 뒤에 -2 를 붙였습니다.`);
+  if (made) notes.push(`작업 번호가 없는 ${made.toLocaleString()}개는 공종·작업명으로 번호를 생성했습니다 — 공정표에서 작업명을 변경하면 다른 작업으로 인식하므로, 변경 후 BIM 연결을 다시 확인하세요.`);
+  if (dupes) notes.push(`작업 번호가 중복된 ${dupes}개는 번호 뒤에 -2를 추가했습니다.`);
 
   // 날짜
   const dataDate = map.dataDate ?? null;
@@ -469,10 +469,10 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
       dates: { start, finish, ...(actualStart ? { actualStart } : {}), ...(actualFinish ? { actualFinish } : {}), ...(pct ? { pct } : {}) },
     };
   });
-  if (undated) notes.push(`날짜가 없어 뺀 줄 ${undated.toLocaleString()}개.`);
-  if (swapped) notes.push(`완료일이 시작일보다 빠른 ${swapped}개는 앞뒤를 바꿔 읽었습니다 — 표를 확인해 주세요.`);
-  if (assumedStart) notes.push(`실제 시작일이 적히지 않은 ${assumedStart.toLocaleString()}개는 계획 시작일에 시작한 것으로 읽었습니다.`);
-  if (pctNoDate) notes.push(`진도율이 있는 작업 ${pctNoDate.toLocaleString()}개 — 기준일을 넣어야 실적으로 셉니다.`);
+  if (undated) notes.push(`일자가 없어 제외한 행 ${undated.toLocaleString()}개.`);
+  if (swapped) notes.push(`완료일이 시작일보다 빠른 ${swapped}개는 시작일과 완료일을 바꿔 읽었습니다 — 공정표를 확인해 주세요.`);
+  if (assumedStart) notes.push(`실적 착수일이 없는 ${assumedStart.toLocaleString()}개는 계획 착수일에 착수한 것으로 처리했습니다.`);
+  if (pctNoDate) notes.push(`진도율이 있는 작업 ${pctNoDate.toLocaleString()}개 — 기준일을 입력해야 실적으로 집계됩니다.`);
 
   // 선행 작업
   const byCode = new Set(codes), byLine = new Map(tasks.map((r, i) => [r.rowId, codes[i]]));
@@ -485,15 +485,15 @@ export function readSheet(grids: readonly SheetGrid[], title: string, saved?: Sh
       return p.rels.filter(x => x.pred !== codes[i]).map(x => ({ pred: x.pred, succ: codes[i], type: x.type, lagDays: x.lag }));
     });
   }
-  if (missed) notes.push(`선행 작업 ${missed.toLocaleString()}개는 가리키는 작업을 찾지 못했습니다(상위 공종에 건 관계 등).`);
+  if (missed) notes.push(`선행 작업 ${missed.toLocaleString()}개는 해당 작업을 찾지 못했습니다(상위 공종에 지정된 관계 등).`);
 
   // WBS
   const wbs: DraftWbs[] = [];
   // WBS 가 코드로만 적힌 표: 이름 열이 있으면 그 이름으로(그 WBS 에 바로 든 작업이 있는 단계만 알 수 있다)
   const coded = !levelOf && at.wbs >= 0 && !byNumber;
   const nameOf = new Map(coded ? tasks.filter(r => r.wbs && r.wbsName).map(r => [codeSteps(r.wbs).join('.'), r.wbsName]) : []);
-  if (coded && !nameOf.size && tasks.some(r => r.wbs)) notes.push('상위 공종이 이름 없이 코드(예: ' + tasks.find(r => r.wbs)!.wbs + ')로만 적혀 있습니다 — P6 에서 내보낼 때 「WBS Name」 열을 더하거나 XER 로 올리면 이름으로 보입니다.');
-  if (!rels.length && tasks.length > 20) notes.push('선행 관계가 없는 표입니다 — 순서 검토(선후행)는 할 수 없습니다. 관계까지 보려면 XER 로 올리세요.');
+  if (coded && !nameOf.size && tasks.some(r => r.wbs)) notes.push('상위 공종이 이름 없이 코드(예: ' + tasks.find(r => r.wbs)!.wbs + ')로만 기재되어 있습니다 — P6 에서 내보낼 때 「WBS Name」 열을 추가하거나 XER 로 등록하면 명칭으로 표시됩니다.');
+  if (!rels.length && tasks.length > 20) notes.push('선후행 관계가 없는 공정표입니다 — 선후행 검토는 할 수 없습니다. 관계까지 검토하려면 XER 로 등록하세요.');
   const nodes = new Map<string, string>(), kids = new Map<string, number>(), shorts = new Map<string, Set<string>>();
   tasks.forEach((r, i) => {
     let parent = '', key = '';

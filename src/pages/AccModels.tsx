@@ -1065,7 +1065,7 @@ export function AccModels({ autoClash = false, mode4d = false, notice }: { autoC
             // 매핑 없음 + 관리자 → (통합모델에서만) 전체 탐색해서 허브·프로젝트 고정.
             setShowBrowser(integrated);
             void loadHubs();
-            setStatus('허브·프로젝트를 선택해 "이 프로젝트에 고정"을 누르세요.');
+            setStatus('허브·프로젝트를 선택해 "이 프로젝트에 고정"을 클릭하세요.');
           } else {
             // 매핑 없음 + 일반 사용자 → 안내만.
             setShowBrowser(false);
@@ -1348,7 +1348,7 @@ export function AccModels({ autoClash = false, mode4d = false, notice }: { autoC
             >
               <div style={{ width: 320, background: 'var(--panel)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 10, padding: 16, boxShadow: '0 8px 32px rgba(0,0,0,0.4)' }}>
                 <strong style={{ fontSize: 14 }}>＋ 이 위치에 이슈</strong>
-                <div style={{ fontSize: 11, color: 'var(--muted)', margin: '2px 0 10px' }}>선택한 3D 객체 위치에 앵커됩니다.</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', margin: '2px 0 10px' }}>선택한 3D 객체 위치에 등록됩니다.</div>
                 <label style={{ display: 'block', fontSize: 12, color: 'var(--muted)' }}>제목</label>
                 <input
                   autoFocus

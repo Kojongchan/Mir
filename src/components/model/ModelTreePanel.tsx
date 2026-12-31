@@ -99,7 +99,7 @@ export function ModelTreePanel({ tree, hiddenNodes, stateOf, selected, selection
               style={{ top: (first + i) * ROW, paddingLeft: 4 + depth * 14 }}>
               <button type="button" className="model-tree__caret" tabIndex={-1} disabled={!count} onClick={() => toggleOpen(id)}
                 aria-label={expanded.has(id) ? '접기' : '펼치기'}>{count ? (expanded.has(id) ? '▾' : '▸') : ''}</button>
-              <input type="checkbox" checked={!hidden} disabled={!stateOf && hidden && !hiddenNodes.has(id)} title={hidden ? '보이기' : state === 'part' ? '일부 숨김 — 눌러서 모두 숨기기' : '숨기기'}
+              <input type="checkbox" checked={!hidden} disabled={!stateOf && hidden && !hiddenNodes.has(id)} title={hidden ? '표시' : state === 'part' ? '일부 숨김 — 클릭하면 모두 숨김' : '숨기기'}
                 ref={el => { if (el) el.indeterminate = state === 'part'; }}
                 onChange={e => onToggle(id, e.target.checked)} />
               <button type="button" className="model-tree__name" onClick={e => onSelect(id, e.ctrlKey || e.metaKey || e.shiftKey)} onDoubleClick={() => count && toggleOpen(id)}

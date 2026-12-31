@@ -38,7 +38,7 @@ export function ProgressChart({ schedule, range, time, onTime, cost }: {
     <div className="sim-chart">
       <div className="sim-chart__head">
         <strong>S-curve</strong>
-        <span className="muted">계획{hasActual ? '(점선)·실적' : ''} 공정률{hasCost ? ' · 계획 누적 공사비' : ' (기간 가중 — 내역이 연결되면 공사비 가중으로 바뀝니다)'}</span>
+        <span className="muted">계획{hasActual ? '(점선)·실적' : ''} 공정률{hasCost ? ' · 계획 누적 공사비' : ' (기간 가중 — 내역이 연결되면 공사비 가중으로 변경됩니다)'}</span>
       </div>
       <div className="sim-chart__body">
         <ResponsiveContainer width="100%" height="100%">

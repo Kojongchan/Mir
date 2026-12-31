@@ -162,7 +162,7 @@ export async function runMirClashDetection(input: MirClashInput): Promise<ClashH
   onProgress?.(0.01, '경계상자 비교');
   await yieldToUi();
   const pairs = input.pairs ? givenPairs(boxes, input.pairs, pad) : candidatePairs(boxes, idsA, idsB, pad, 3_000_000, input.groupOf);
-  if (pairs.truncated) throw new Error('후보 쌍이 300만 개를 넘습니다. 대상을 파일·분류 단위로 나누거나 「같은 파일끼리 제외」를 켜세요.');
+  if (pairs.truncated) throw new Error('후보 조합이 300만 개를 넘습니다. 대상을 파일·분류 단위로 구분하거나 「같은 파일끼리 제외」를 켜세요.');
   if (!pairs.count || shouldCancel?.()) { onProgress?.(1, '완료'); return []; }
   const leaves: LeafTile[] = await leafTiles(urls);
 
@@ -282,6 +282,6 @@ export async function runMirClashDetection(input: MirClashInput): Promise<ClashH
     halt();
     for (const r of runners) r.dispose();
   }
-  onProgress?.(1, hits.length >= maxHits ? `결과가 ${maxHits.toLocaleString()}건에 닿아 멈췄습니다` : '완료');
+  onProgress?.(1, hits.length >= maxHits ? `결과가 ${maxHits.toLocaleString()}건에 도달해 중단했습니다` : '완료');
   return hits;
 }

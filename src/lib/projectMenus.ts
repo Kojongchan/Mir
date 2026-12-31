@@ -144,7 +144,7 @@ export async function setProjectMenus(projectId: string, keys: readonly string[]
   const { error } = await supabase.from('projects').update({ enabled_menus: value }).eq('id', projectId);
   if (error) {
     if (/enabled_menus/.test(error.message)) {
-      throw new Error('DB에 메뉴 설정 칸이 아직 없습니다. Supabase에서 0042 마이그레이션을 먼저 실행하세요.');
+      throw new Error('DB에 메뉴 설정 항목이 아직 없습니다. Supabase에서 0042 마이그레이션을 먼저 실행하세요.');
     }
     throw error;
   }

@@ -25,8 +25,8 @@ export function SimTimeBar({ sim }: { sim: Sim45d }) {
     setOver(m ? { x: Math.min(r.width - 84, Math.max(84, e.clientX - r.left)), m } : null);
   };
   return (
-    <div className="sim-time" role="group" aria-label="기준일 움직이기">
-      <button type="button" className="sim-time__play" disabled={!range} aria-label={sim.playing ? '멈춤' : '재생'} title={sim.playing ? '멈춤' : '시공 순서대로 재생'} onClick={() => {
+    <div className="sim-time" role="group" aria-label="기준일 이동">
+      <button type="button" className="sim-time__play" disabled={!range} aria-label={sim.playing ? '멈춤' : '재생'} title={sim.playing ? '멈춤' : '시공 시뮬레이션 재생'} onClick={() => {
         if (!range) return;
         if (!sim.playing && time >= range.end) sim.setTime(range.start);
         sim.setPlaying(!sim.playing);
@@ -63,7 +63,7 @@ export function SimTimeBar({ sim }: { sim: Sim45d }) {
       <span className="sim-time__date tabular">{range ? fmtDay(time) : '—'}</span>
       {/* 자리는 늘 둔다 — 끄는 동안 나타나면 막대 폭이 바뀌어 손끝의 날짜가 튄다 */}
       <button type="button" className="btn btn--sm btn--ghost sim-time__home" style={range && Math.abs(time - home) >= DAY ? undefined : { visibility: 'hidden' }} onClick={() => { sim.setPlaying(false); sim.setTime(home); }}
-        title={`${sim.book?.known ? '마지막 기록 날짜' : '처음 연 날짜'}(${fmtDay(home)})로 돌아가기`}>{sim.book?.known ? '기록일로' : '처음 날짜로'}</button>
+        title={`${sim.book?.known ? '최종 실적 일자' : '최초 기준일'}(${fmtDay(home)})로 돌아가기`}>{sim.book?.known ? '최종 실적일로' : '최초 기준일로'}</button>
     </div>
   );
 }

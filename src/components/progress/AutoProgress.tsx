@@ -9,9 +9,9 @@ import { TrendChart } from '../TrendChart';
 import { won } from '../sim45d/ProgressChart';
 
 const GAPS = [
-  { key: 'missing', label: '기록 없음', note: '계획상 끝났는데 실적이 없습니다. 지금은 0 %로 셉니다. 실제로 했으면 그날 일보에 적어 주세요 — 일보 날짜가 실적 날짜가 됩니다.' },
-  { key: 'overdue', label: '늦음', note: '시작했고 계획 끝이 지났는데 아직 완료가 아닙니다.' },
-  { key: 'unmeasured', label: '진도율 없음', note: '시작한 기록만 있고 얼마나 했는지는 없습니다. 지금은 0 %로 셉니다. 공사일보에 진도율(%)을 적으면 그만큼 올라갑니다.' },
+  { key: 'missing', label: '실적 미입력', note: '계획상 완료되었으나 실적이 없어 0 %로 산정합니다. 시공했다면 해당일 공사일보에 입력하세요 — 공사일보 일자가 실적 일자로 적용됩니다.' },
+  { key: 'overdue', label: '지연', note: '착수 후 계획 종료일이 지났으나 미완료 상태입니다.' },
+  { key: 'unmeasured', label: '진도율 없음', note: '착수 실적만 있고 진도율이 없어 0 %로 산정합니다. 공사일보에 진도율(%)을 입력하면 반영됩니다.' },
 ] as const;
 type GapKey = (typeof GAPS)[number]['key'];
 const GAPS_SHOWN = 8;
@@ -25,7 +25,7 @@ export function basisText(p: SiteProgress): string {
   if (p.weighted) return `${names} · ${from.size === 1 && from.has('p6') ? 'P6 계약금액' : '공사비'} ${won(p.total)}원 기준${from.size > 1 && from.has('p6') ? '(수량분개 · P6 계약금액)' : ''}`;
   // 공사비가 있는 구조물과 없는 구조물은 더할 수 없어 모두 기간으로 잰다 — 무엇이 없는지 밝힌다.
   const without = p.targets.filter((t) => !t.basis);
-  return `${names} · 작업 기간 기준(${without.length && without.length < p.targets.length ? `「${without[0].name}」${without.length > 1 ? ` 외 ${without.length - 1}곳` : ''}에 공사비가 없음` : '공사비 배분 전'})`;
+  return `${names} · 작업 기간 기준(${without.length && without.length < p.targets.length ? `「${without[0].name}」${without.length > 1 ? ` 외 ${without.length - 1}개소` : ''}에 공사비가 없음` : '공사비 배분 전'})`;
 }
 
 /**
@@ -53,15 +53,15 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
   const save = async () => {
     if (!draft) return;
     const n = (s: string) => Number(s);
-    if (![draft.planned, draft.actual, draft.billing].every((s) => s.trim() !== '' && Number.isFinite(n(s)))) { setMsg('숫자를 모두 넣어 주세요.'); return; }
+    if (![draft.planned, draft.actual, draft.billing].every((s) => s.trim() !== '' && Number.isFinite(n(s)))) { setMsg('모든 값을 입력하세요.'); return; }
     try {
       await saveMonthlyRecord(projectId, draft.ym, { planned_pct: n(draft.planned), actual_pct: n(draft.actual), billing_amount: Math.round(n(draft.billing)) });
-      await onChanged(); setDraft(null); setMsg(`${draft.ym} 값을 고쳤습니다. 「자동으로」를 누르면 되돌아갑니다.`);
+      await onChanged(); setDraft(null); setMsg(`${draft.ym} 값을 수정했습니다. 「자동 계산 적용」을 클릭하면 복원됩니다.`);
     } catch (e) { setMsg(`저장 실패: ${errMessage(e)}`); }
   };
   const revert = async (l: MonthLine) => {
-    if (!l.editId || !window.confirm(`${l.ym} 의 고친 값(계획 ${l.planned}% · 실적 ${l.actual ?? '—'}%)을 지우고 자동 계산 값으로 되돌릴까요?`)) return;
-    try { await deleteMonthlyRecord(l.editId); await onChanged(); setMsg(`${l.ym} 을 자동 값으로 되돌렸습니다.`); } catch (e) { setMsg(`되돌리기 실패: ${errMessage(e)}`); }
+    if (!l.editId || !window.confirm(`${l.ym} 의 수정한 값(계획 ${l.planned}% · 실적 ${l.actual ?? '—'}%)을 삭제하고 자동 계산 값으로 복원할까요?`)) return;
+    try { await deleteMonthlyRecord(l.editId); await onChanged(); setMsg(`${l.ym} 을 자동 값으로 복원했습니다.`); } catch (e) { setMsg(`복원 실패: ${errMessage(e)}`); }
   };
 
   return (
@@ -76,15 +76,15 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
           <div><span>실적</span><b className="tabular">{actual === null ? '—' : <>{actual.toFixed(1)}<small>%</small></>}</b></div>
           <div className={diff === null ? '' : diff < 0 ? 'is-behind' : 'is-ahead'}><span>차이</span><b className="tabular">{diff === null ? '—' : <>{diffText(diff)}<small>%p</small></>}</b></div>
           <p className="muted">
-            오늘까지 값입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
-            {p.unpriced.length > 0 && ` 계약금액이 적히지 않은 작업 ${p.unpriced.length.toLocaleString()}개(${unpricedText(p.unpriced)})는 공정률에 잡히지 않습니다.`}
-            {now?.editId && ' 이번 달은 손으로 고친 값입니다.'}
+            금일 기준입니다. 계획은 {p.targets.length === 1 ? p.targets[0].source : '각 구조물의 확정 공정표'}, 실적은 공사일보의 진도율과 모델·P6 의 실적 날짜에서 계산합니다.
+            {p.unpriced.length > 0 && ` 계약금액 미입력 작업 ${p.unpriced.length.toLocaleString()}개(${unpricedText(p.unpriced)})는 공정률에서 제외됩니다.`}
+            {now?.editId && ' 당월은 직접 수정한 값입니다.'}
           </p>
         </div>
-        {!now?.editId && p.unmeasured.length > 0 && <p className="auto-prog__warn">실적은 기록된 것만 셉니다. {unmeasuredText(p)}했습니다. <button type="button" className="cde-link" onClick={() => setGap('unmeasured')}>어떤 작업인지 보기</button></p>}
-        {!p.known && <p className="auto-prog__warn">아직 실적 기록이 없어 계획만 보입니다. 공사일보 「공정 실적」에 진도율을 적으면 실적이 나타납니다.</p>}
-        {load.modelFailed.length > 0 && <p className="auto-prog__warn">{load.modelFailed.join(' · ')}: 모델 속성의 실적을 읽지 못해 실적이 실제보다 낮게 보일 수 있습니다. 새로 고침해 주세요.</p>}
-        {load.waiting.length > 0 && <p className="muted auto-prog__note">확정 공정표가 없어 빠진 대상: {load.waiting.join(' · ')}</p>}
+        {!now?.editId && p.unmeasured.length > 0 && <p className="auto-prog__warn">실적은 입력된 자료만 집계합니다. {unmeasuredText(p)}했습니다. <button type="button" className="cde-link" onClick={() => setGap('unmeasured')}>해당 작업 보기</button></p>}
+        {!p.known && <p className="auto-prog__warn">실적 자료가 없어 계획만 표시합니다. 공사일보 「공정 실적」에 진도율을 입력하면 실적이 표시됩니다.</p>}
+        {load.modelFailed.length > 0 && <p className="auto-prog__warn">{load.modelFailed.join(' · ')}: 모델 속성의 실적을 읽지 못해 실적이 실제보다 낮게 표시될 수 있습니다. 화면을 새로고침하세요.</p>}
+        {load.waiting.length > 0 && <p className="muted auto-prog__note">확정 공정표가 없어 제외된 대상: {load.waiting.join(' · ')}</p>}
 
         <TrendChart height={240} domain={[0, 100]} x="ym"
           data={lines.map((l) => ({ ym: l.ym, 계획: l.planned, 실적: l.actual }))}
@@ -100,7 +100,7 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
           <div className="auto-prog__head">
             <h3>월별</h3>
             <div className="spacer" />
-            {lines.length > shown.length || allMonths ? <button type="button" className="btn btn--sm" onClick={() => setAllMonths((v) => !v)}>{allMonths ? '최근만' : `전체 ${lines.length}개월`}</button> : null}
+            {lines.length > shown.length || allMonths ? <button type="button" className="btn btn--sm" onClick={() => setAllMonths((v) => !v)}>{allMonths ? '최근 월만' : `전체 ${lines.length}개월`}</button> : null}
           </div>
           <div className="cde-table-wrap auto-prog__table">
             <table className="cde-table">
@@ -122,15 +122,15 @@ export function AutoProgress({ projectId, load, monthly, canEdit, onChanged }: {
                   const d = l.actual === null ? null : l.actual - l.planned;
                   return (
                     <tr key={l.ym} className={l.current ? 'is-active' : undefined}>
-                      <td className="nowrap">{l.ym}{l.current && <span className="muted"> 오늘까지</span>}{l.editId && <span className="auto-prog__fixed" title={l.auto ? `자동 값: 계획 ${l.auto.planned}% · 실적 ${l.auto.actual ?? '—'}%` : '자동 계산 범위 밖의 달'}>고침</span>}</td>
+                      <td className="nowrap">{l.ym}{l.current && <span className="muted"> 금일 기준</span>}{l.editId && <span className="auto-prog__fixed" title={l.auto ? `자동 값: 계획 ${l.auto.planned}% · 실적 ${l.auto.actual ?? '—'}%` : '자동 계산 범위 외'}>수정</span>}</td>
                       <td className="right">{l.planned.toFixed(1)}</td>
                       <td className="right">{l.actual === null ? <span className="muted">—</span> : l.actual.toFixed(1)}</td>
                       <td className={`right${d !== null && d < 0 ? ' auto-prog__behind' : ''}`}>{d === null ? '' : diffText(d)}</td>
                       <td className="right">{l.billing === null ? <span className="muted">—</span> : won(l.billing)}</td>
                       {canEdit && (
                         <td className="right nowrap">
-                          {l.editId && l.auto && <button type="button" onClick={() => void revert(l)}>자동으로</button>}
-                          {l.actual !== null && <button type="button" onClick={() => setDraft({ ym: l.ym, planned: String(l.planned), actual: String(l.actual), billing: String(l.billing ?? 0) })}>고치기</button>}
+                          {l.editId && l.auto && <button type="button" onClick={() => void revert(l)}>자동 계산 적용</button>}
+                          {l.actual !== null && <button type="button" onClick={() => setDraft({ ym: l.ym, planned: String(l.planned), actual: String(l.actual), billing: String(l.billing ?? 0) })}>수정</button>}
                         </td>
                       )}
                     </tr>
@@ -183,14 +183,14 @@ function GapList({ projectId, rows, note, weighted, canEdit }: { projectId: stri
         {shown.map((g) => (
           <li key={`${g.setup}|${g.code}`}>
             <Link to={`/project/${projectId}/4d5d`} state={{ simFocus: { setup: g.setup, code: g.code } }} title="4D 화면에서 이 작업과 부재 보기">{g.where} {g.name}</Link>
-            {canEdit && <Link className="btn btn--sm" to={`/project/${projectId}/logs`} state={toLog([g])} title="오늘 공사일보에 이 작업을 더하고 진도율 적기">일보에 적기</Link>}
+            {canEdit && <Link className="btn btn--sm" to={`/project/${projectId}/logs`} state={toLog([g])} title="금일 공사일보에 이 작업을 추가하고 진도율 입력">공사일보에 입력</Link>}
             <span className="muted tabular">계획 {md(g.plannedStart)} ~ {md(g.plannedFinish)}{weighted && g.weight > 0 && ` · ${won(g.weight)}원`}</span>
           </li>
         ))}
       </ul>
       <div className="auto-prog__more">
-        {rows.length > GAPS_SHOWN && <button type="button" className="btn btn--sm" onClick={() => setAll((v) => !v)}>{all ? '줄이기' : `${rows.length - GAPS_SHOWN}개 더 보기`}</button>}
-        {canEdit && <Link to={`/project/${projectId}/logs`} state={toLog(shown)}>보이는 {shown.length}개를 오늘 일보에 더하기 →</Link>}
+        {rows.length > GAPS_SHOWN && <button type="button" className="btn btn--sm" onClick={() => setAll((v) => !v)}>{all ? '접기' : `${rows.length - GAPS_SHOWN}개 더 보기`}</button>}
+        {canEdit && <Link to={`/project/${projectId}/logs`} state={toLog(shown)}>표시된 {shown.length}건을 금일 공사일보에 추가 →</Link>}
       </div>
     </>
   );
@@ -201,7 +201,7 @@ function Bar({ name, row, weighted, strong, to }: { name: string; row: { total: 
   return (
     <div className={`auto-prog__bar${strong ? ' is-strong' : ''}`}>
       <span className="auto-prog__bar-name">{to ? <Link to={to.path} state={to.state} title="4D 화면에서 보기">{name}</Link> : name}{weighted && <small className="muted"> {won(row.total)}</small>}</span>
-      <span className="auto-prog__track" role="img" aria-label={`${name} 계획 ${row.planned}% 실적 ${row.actual ?? '기록 없음'}${row.actual === null ? '' : '%'}`}>
+      <span className="auto-prog__track" role="img" aria-label={`${name} 계획 ${row.planned}% 실적 ${row.actual ?? '실적 미입력'}${row.actual === null ? '' : '%'}`}>
         <i style={{ width: `${row.actual ?? 0}%` }} className={behind ? 'is-behind' : ''} />
         <em style={{ left: `${row.planned}%` }} title={`계획 ${row.planned}%`} />
       </span>

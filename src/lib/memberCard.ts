@@ -9,7 +9,7 @@ import { actWhere, mergeActual, progressText, type DailyActual, type DayProgress
 /** plan-*: 실적 기록이 없어 계획 날짜로만 본 상태 — 실제로 끝났다고 말하지 않는다. */
 export type MemberState = 'future' | 'active' | 'late' | 'done' | 'plan-active' | 'plan-done';
 export const MEMBER_STATE_LABEL: Record<MemberState, string> = {
-  future: '예정', active: '진행', late: '늦음', done: '완료', 'plan-active': '기록 없음', 'plan-done': '기록 없음',
+  future: '예정', active: '진행', late: '지연', done: '완료', 'plan-active': '기록 없음', 'plan-done': '기록 없음',
 };
 
 export interface Actual { start: string; finish: string | null }
@@ -150,9 +150,9 @@ export function memberEvents(input: {
 /** 계획 날짜 기준으로 남은·지난 날(진척이 아니라 날짜). 끝난 작업은 빈 글. */
 export function planNote(a: Pick<MemberAct, 'state' | 'planStart' | 'planFinish'>, today: string): string {
   const days = (iso: string) => Math.round((Date.parse(iso) - Date.parse(today)) / 86_400_000);
-  if (a.state === 'future') return a.planStart ? `${days(a.planStart)}일 뒤 시작` : '';
-  if (a.state === 'late') return `계획 끝에서 ${-days(a.planFinish)}일 지남`;
+  if (a.state === 'future') return a.planStart ? `착수 ${days(a.planStart)}일 전` : '';
+  if (a.state === 'late') return `계획 종료일 ${-days(a.planFinish)}일 경과`;
   if (a.state !== 'active' && a.state !== 'plan-active') return '';
   const left = days(a.planFinish);
-  return left > 0 ? `${left}일 남음` : left === 0 ? '오늘 끝' : '';
+  return left > 0 ? `잔여 ${left}일` : left === 0 ? '금일 종료' : '';
 }

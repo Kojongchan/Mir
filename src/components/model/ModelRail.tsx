@@ -4,9 +4,9 @@ import { UiIcon, type UiIconName } from '../icons/UiIcon';
 
 export type RailKey = 'tree' | 'sets' | 'find' | 'issues';
 const ITEMS: readonly { key: RailKey; icon: UiIconName; label: string; title: string }[] = [
-  { key: 'tree', icon: 'tree', label: '트리', title: '모델 트리: 구조물 순 · 파일 순' },
-  { key: 'sets', icon: 'layers', label: '묶음', title: '저장 묶음: 이름 붙여 둔 부재들' },
-  { key: 'find', icon: 'search', label: '찾기', title: '이름 · 유형 · 속성 값으로 부재 찾기' },
+  { key: 'tree', icon: 'tree', label: '트리', title: '모델 트리: 구조물별 · 파일별' },
+  { key: 'sets', icon: 'layers', label: '선택세트', title: '선택세트: 자주 쓰는 부재 모음' },
+  { key: 'find', icon: 'search', label: '검색', title: '이름 · 유형 · 속성 값으로 부재 검색' },
   { key: 'issues', icon: 'pin', label: '이슈', title: '이 모델의 이슈와 위치' },
 ];
 
@@ -42,15 +42,15 @@ export function IssueListPanel({ issues, anchors, pinsOn, onPins, onPick, onNew,
   return (
     <div className="view-issues">
       <div className="view-issues__bar">
-        <label><input type="checkbox" checked={pinsOn} onChange={(e) => onPins(e.target.checked)} /> 핀 보이기</label>
-        <label><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> 해결된 것도</label>
+        <label><input type="checkbox" checked={pinsOn} onChange={(e) => onPins(e.target.checked)} /> 핀 표시</label>
+        <label><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> 해결된 이슈 포함</label>
         <div className="spacer" />
         <button type="button" className="btn btn--sm" disabled={!onNew} title={newHint} onClick={onNew}>＋ 이슈</button>
       </div>
-      {!rows.length ? <p className="muted">{all ? '이슈가 없습니다.' : '미해결 이슈가 없습니다.'} 부재를 하나 고르고 「＋ 이슈」를 누르면 그 자리에 만듭니다.</p> : (
+      {!rows.length ? <p className="muted">{all ? '이슈가 없습니다.' : '미해결 이슈가 없습니다.'} 부재를 선택하고 「＋ 이슈」를 클릭하면 해당 위치에 이슈를 등록합니다.</p> : (
         <ul>
           {rows.slice(0, 200).map(({ x, no, here }) => (
-            <li key={x.id}><button type="button" disabled={!here} title={here ? '그 부재로 가기' : '이 모델에서 위치를 찾지 못한 이슈(협업·이슈 메뉴에서 봅니다)'} onClick={() => onPick(x)}>
+            <li key={x.id}><button type="button" disabled={!here} title={here ? '해당 부재로 이동' : '이 모델에서 위치를 찾지 못한 이슈(협업·이슈 메뉴에서 확인)'} onClick={() => onPick(x)}>
               <b className={`tabular${OPEN.has(x.status) ? '' : ' is-done'}`}>{no}</b><span>{x.title}</span><small>{here ? STATUS_LABEL[x.status] : '위치 없음'}</small>
             </button></li>
           ))}

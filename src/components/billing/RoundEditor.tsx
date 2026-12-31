@@ -86,7 +86,7 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
 
   const paintOf = async (): Promise<{ paint: BimPaint[]; now: string[] }> => {
     const e = await roundEntries(projectId, result!.acts);
-    return { now: e.now, paint: [{ label: '이번 회차', rgb: [...COLORS.now], entries: e.now, focus: true }, { label: '지난 회차까지', rgb: [...COLORS.before], entries: e.before }, { label: '아직', rgb: [...COLORS.rest], entries: e.rest }] };
+    return { now: e.now, paint: [{ label: '금회', rgb: [...COLORS.now], entries: e.now, focus: true }, { label: '전회까지', rgb: [...COLORS.before], entries: e.before }, { label: '잔여', rgb: [...COLORS.rest], entries: e.rest }] };
   };
   const act = async (label: string, run: () => Promise<void>) => { setBusy(true); setErr(''); try { await run(); } catch (e) { setErr(`${label}: ${errMessage(e)}`); } finally { setBusy(false); } };
   const name = roundName(usedForm, row);
@@ -94,27 +94,27 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
     await flush();
     const { paint, now } = await paintOf();
     startBimPick(navigate, projectId, { kind: 'billing_round', id: row.id, title: `${name} 기성`, purpose: '기성 현황도', returnTo: `${location.pathname}?round=${row.id}`,
-      ...(now.length ? { locate: { text: '', hazards: [], entries: now, label: `${name} 이번 기성` } } : {}), paint });
+      ...(now.length ? { locate: { text: '', hazards: [], entries: now, label: `${name} 금회 기성` } } : {}), paint });
   });
   const show = () => act('3D 화면을 열지 못했습니다', async () => { const { paint } = await paintOf(); openBimView(navigate, projectId, { ...row.view!, paint }); });
 
   const close = () => act('마감하지 못했습니다', async () => {
     if (!result || !live) return;
     const warn = checks.filter((c) => c.level === 'warn').length;
-    if (!(await confirmDialog(`${name} · 기준일 ${row.basis_date}\n금회 기성 ${n0(nowOf(result.grand))}원으로 마감합니다.${warn ? `\n\n확인할 것이 ${warn}개 남아 있습니다.` : ''}\n\n마감하면 금액과 수량을 고칠 수 없고, 일보를 나중에 바꿔도 이 회차는 그대로입니다. 마지막 회차는 다시 열 수 있습니다.`, { title: '회차 마감', confirmLabel: '마감' }))) return;
+    if (!(await confirmDialog(`${name} · 기준일 ${row.basis_date}\n금회 기성 ${n0(nowOf(result.grand))}원으로 마감합니다.${warn ? `\n\n확인 필요 항목이 ${warn}건 있습니다.` : ''}\n\n마감 후에는 금액과 수량을 수정할 수 없으며, 공사일보를 수정해도 이 회차에는 반영되지 않습니다. 마지막 회차는 마감을 해제할 수 있습니다.`, { title: '회차 마감', confirmLabel: '마감' }))) return;
     window.clearTimeout(timer.current); pending.current = null;
     await closeRound(row.id, edits, { ...result, form, logs: live.logs, contract });
     setTab('docs'); await onChanged();
   });
-  const reopen = () => act('다시 열지 못했습니다', async () => {
-    if (!(await confirmDialog(`${name}의 마감을 풀고 지금 실적으로 다시 계산합니다. 마감했던 금액이 달라질 수 있습니다. 다시 연 기록은 남습니다.`, { title: '다시 열기', confirmLabel: '다시 열기', danger: true }))) return;
+  const reopen = () => act('마감을 해제하지 못했습니다', async () => {
+    if (!(await confirmDialog(`${name}의 마감을 해제하고 현재 실적으로 재계산합니다. 마감 금액이 변경될 수 있으며, 마감 해제 이력은 기록됩니다.`, { title: '마감 해제', confirmLabel: '마감 해제', danger: true }))) return;
     await reopenRound(row.id); setClosed(null); setTab('acts'); await onChanged();
   });
-  const remove = () => act('지우지 못했습니다', async () => {
-    if (!(await confirmDialog(`작성 중인 ${name}을 지웁니다. 고친 값도 함께 지워집니다.`, { title: '회차 지우기', confirmLabel: '지우기', danger: true }))) return;
+  const remove = () => act('삭제하지 못했습니다', async () => {
+    if (!(await confirmDialog(`작성 중인 ${name}을 삭제합니다. 수정한 값도 함께 삭제됩니다.`, { title: '회차 삭제', confirmLabel: '삭제', danger: true }))) return;
     window.clearTimeout(timer.current); pending.current = null; await deleteRound(row.id); await onChanged(true);
   });
-  const change = (patch: { basis_date?: string; kind?: RoundKind; no?: number }) => act('바꾸지 못했습니다', async () => { await flush(); await saveRound(row.id, patch); await onChanged(); });
+  const change = (patch: { basis_date?: string; kind?: RoundKind; no?: number }) => act('변경하지 못했습니다', async () => { await flush(); await saveRound(row.id, patch); await onChanged(); });
 
   const q = result && rates(result, usedForm, usedContract), stop = checks.some((c) => c.level === 'stop');
   const props = result && { projectId, result, edits, canEdit: editable, onEdit };
@@ -129,18 +129,18 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
           <label>회차<NumInput value={row.no} label="회차 번호" disabled={!editable || busy} onCommit={(v) => { if (v && v >= 1) void change({ no: Math.min(999, Math.round(v)) }); }} /></label>
         </div>
         <div className="spacer" />
-        {editable && <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void remove()}>지우기</button>}
-        {canEdit && !draft && isLast && <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void reopen()}>다시 열기</button>}
-        {editable && <button type="button" className="btn btn--primary" disabled={busy || !result || stop} title={stop ? '「마감 전 확인」의 빨간 항목을 먼저 풀어 주세요.' : undefined} onClick={() => void close()}>마감하기</button>}
+        {editable && <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void remove()}>삭제</button>}
+        {canEdit && !draft && isLast && <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void reopen()}>마감 해제</button>}
+        {editable && <button type="button" className="btn btn--primary" disabled={busy || !result || stop} title={stop ? '「마감 전 확인」의 적색 항목을 먼저 해결하세요.' : undefined} onClick={() => void close()}>마감하기</button>}
       </header>
       {err && <p className="bill-err" role="alert">{err}</p>}
-      {!result ? <div className="card auto-prog__loading muted">{err ? '' : draft ? '기준일까지의 실적을 모아 계산하는 중입니다…' : '마감한 회차를 여는 중입니다…'}</div> : (
+      {!result ? <div className="card auto-prog__loading muted">{err ? '' : draft ? '기준일까지의 실적을 집계하는 중입니다…' : '마감한 회차를 여는 중입니다…'}</div> : (
         <>
           <div className="bill-kpis card">
             <div><span>금회 기성(부가세 포함)</span><b className="tabular">{n0(nowOf(result.grand))}<small>원</small></b></div>
             <div><span>누계</span><b className="tabular">{n0(result.grand.cum)}<small>원</small></b></div>
             <div><span>기성률</span><b className="tabular">{p2(q!.cum)}</b><em>금회 {p2(q!.now)}{q!.multi ? ` · 전체 ${p2(q!.all)}` : ''}</em></div>
-            <div><span>직접공사비 진행</span><b className="tabular">{result.direct.total ? p2(result.direct.cum / result.direct.total) : '—'}</b><em>공정표 계획 {p2(result.planned)}</em></div>
+            <div><span>직접공사비 기성률</span><b className="tabular">{result.direct.total ? p2(result.direct.cum / result.direct.total) : '—'}</b><em>계획 공정률 {p2(result.planned)}</em></div>
           </div>
           <div className="bill-body">
             <div className="card bill-main">
@@ -156,18 +156,18 @@ export function RoundEditor({ projectId, row, prevRow, form, contract, canEdit, 
             <aside className="bill-side">
               {draft && (
                 <section className="card" aria-label="마감 전 확인"><h3>마감 전 확인</h3>
-                  {checks.length ? <ul className="bill-checks">{checks.map((c, i) => <li key={i} className={`is-${c.level}`}><button type="button" onClick={() => setTab(c.tab)}>{c.text}</button></li>)}</ul> : <p className="muted">걸리는 것이 없습니다.</p>}
+                  {checks.length ? <ul className="bill-checks">{checks.map((c, i) => <li key={i} className={`is-${c.level}`}><button type="button" onClick={() => setTab(c.tab)}>{c.text}</button></li>)}</ul> : <p className="muted">확인이 필요한 사항이 없습니다.</p>}
                 </section>
               )}
-              <BimViewCard title="기성 현황도 (BIM)" purpose="기성 현황도" view={row.view} image={image} canEdit={editable} ready={bimReady} hint="이번 회차에 기성으로 잡힌 부재를 3D에 색으로 표시하고, 그 화면을 서류의 현황도로 씁니다." pickLabel="3D 현황도 만들기"
-                onPick={() => void pick()} onShow={() => void show()} onClear={() => void act('지우지 못했습니다', async () => { await saveRoundView(row.id, null, null); setImage(null); await onChanged(); })} />
+              <BimViewCard title="기성 현황도 (BIM)" purpose="기성 현황도" view={row.view} image={image} canEdit={editable} ready={bimReady} hint="금회 기성 부재를 3D 모델에 색상으로 표시하고, 해당 화면을 제출 서류의 기성 현황도로 사용합니다." pickLabel="3D 현황도 작성"
+                onPick={() => void pick()} onShow={() => void show()} onClear={() => void act('삭제하지 못했습니다', async () => { await saveRoundView(row.id, null, null); setImage(null); await onChanged(); })} />
               <section className="card" aria-label="근거"><h3>근거</h3>
                 <dl className="bill-facts">
                   <dt>전회</dt><dd>{result.from ? `${result.from} 기준` : '없음(첫 회차)'}</dd>
                   {result.sources.map((s) => <div key={s.setup}><dt>{s.name}</dt><dd>{s.source}</dd></div>)}
                   <dt>공사일보</dt><dd>{logs?.length ?? 0}건</dd><dt>구분</dt><dd>{KIND_LABEL[row.kind]}</dd>
                 </dl>
-                {row.history.length > 0 && <ul className="bill-history">{row.history.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })} {h.name} · {h.action === 'close' ? '마감' : '다시 열기'}</li>)}</ul>}
+                {row.history.length > 0 && <ul className="bill-history">{row.history.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })} {h.name} · {h.action === 'close' ? '마감' : '마감 해제'}</li>)}</ul>}
               </section>
             </aside>
           </div>

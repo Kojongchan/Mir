@@ -72,15 +72,15 @@ export function BimPickBar({ pick, getViewer, selection, busy: finding, external
     <div className="bim-pick" role="region" aria-label={`${pick.purpose} 지정`}>
       <div className="bim-pick__text">
         <b>{pick.title} — {pick.purpose} 지정</b>
-        {locating ? <span>글에 적힌 작업 위치를 모델 속성(구조물·구간·교각 번호·측점)에서 찾는 중입니다…</span>
+        {locating ? <span>작업 내용의 위치를 모델 속성(구조물·구간·교각 번호·측점)에서 검색 중입니다…</span>
           : located ? (
             <>
               <span className="bim-pick__place">
                 <span className="bim-pick__tag">{located.broad ? '구조물 전체' : located.via === 'links' ? `4D 연결 부재 ${located.count}개` : '찾은 위치'}</span>
                 <strong>{located.place}</strong>
-                {located.found.length > 0 && <em>글의 「{located.found.join('」 「')}」</em>}
+                {located.found.length > 0 && <em>작업 내용의 「{located.found.join('」 「')}」</em>}
               </span>
-              {located.broad && <span>구간이 글에 없어 넓게 잡혔습니다 — 「P3~P5」 「41km600」 「환기구 #15」처럼 적으면 그 구간만 보여 줍니다.</span>}
+              {located.broad && <span>구간이 특정되지 않아 넓은 범위로 표시했습니다 — 「P3~P5」 「41km600」 「환기구 #15」처럼 입력하면 해당 구간만 표시합니다.</span>}
               {located.marks.length > 0 && (
                 <span className="bim-pick__legend">
                   {located.marks.map((m) => (
@@ -97,13 +97,13 @@ export function BimPickBar({ pick, getViewer, selection, busy: finding, external
               )}
             </>
           ) : (
-            pick.paint ? <span>{finding ? '부재를 찾아 색을 칠하는 중입니다…' : '이번 회차에 든 부재를 색으로 표시했습니다. 저장하면 구간을 나눠 옆에서 찍은 그림을 만듭니다.'}</span> : <span>{missed ? '글에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 고르고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 잘 보이게 맞추세요. 고른 부재는 강조되어 사진에 남습니다.</span>
+            pick.paint ? <span>{finding ? '부재를 검색해 색상을 적용하는 중입니다…' : '금회 기성 대상 부재를 색상으로 표시했습니다. 저장하면 구간별 측면 현황도를 작성합니다.'}</span> : <span>{missed ? '작업 내용에서 작업 위치를 찾지 못했습니다. ' : ''}부재를 선택하고(화면 클릭·Ctrl/Shift 여러 개, 또는 모델 트리) 「선택 확대」로 화면을 맞추세요. 선택한 부재는 강조 표시되어 저장됩니다.</span>
           )}
         {err && <span className="bim-pick__err">{err}</span>}
       </div>
-      <span className="bim-pick__count">{pick.paint ? '이번 부재' : '고른 부재'} <b>{selection.length}</b>개</span>
+      <span className="bim-pick__count">{pick.paint ? '금회 부재' : '선택한 부재'} <b>{selection.length}</b>개</span>
       <button type="button" className="btn btn--sm" disabled={busy} onClick={back}>취소</button>
-      {capture && <button type="button" className="btn btn--sm" disabled={busy || locating || finding} onClick={() => void save(false)}>지금 화면 그대로</button>}
+      {capture && <button type="button" className="btn btn--sm" disabled={busy || locating || finding} onClick={() => void save(false)}>현재 화면</button>}
       <button type="button" className="btn btn--sm btn--primary" disabled={busy || locating || finding} onClick={() => void save(true)}>{busy ? step || '저장 중…' : `이 화면을 ${withRo(pick.purpose)}`}</button>
     </div>
   );

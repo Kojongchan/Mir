@@ -18,7 +18,7 @@ export const KIND_LABEL: Record<RoundKind, string> = { opening: '이월', simple
 
 /** direct = 공정과 이어지지 않은 직접공사비, cost = 순공사비 안의 간접비, over = 일반관리비·이윤 등, supplied = 지급자재(도급액 밖). */
 export type CostSection = 'direct' | 'cost' | 'over' | 'supplied';
-export const SECTION_LABEL: Record<CostSection, string> = { direct: '직접공사비(직접 넣는 공종)', cost: '간접비·경비', over: '일반관리비·이윤 등', supplied: '지급자재' };
+export const SECTION_LABEL: Record<CostSection, string> = { direct: '직접공사비(직접 입력 공종)', cost: '간접비·경비', over: '일반관리비·이윤 등', supplied: '지급자재' };
 export interface CostItem {
   id: string;
   name: string;
@@ -293,33 +293,33 @@ export interface RoundCheck { level: 'stop' | 'warn' | 'info'; text: string; tab
 export function roundChecks(r: RoundResult, x: { contract: number; today: string; logs: number; waiting: readonly string[]; modelFailed: readonly string[]; form: BillingForm; unmatched: { count: number; amount: number }; qtyTodo?: readonly { name: string; count: number }[] }): RoundCheck[] {
   const out: RoundCheck[] = [], add = (level: RoundCheck['level'], tab: RoundCheck['tab'], text: string) => out.push({ level, tab, text });
   const eok = (v: number) => `${(Math.abs(v) / 1e8).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}억원`;
-  if (!r.lines.length && !r.items.some((i) => i.section === 'direct')) add('stop', 'lines', '기성을 계산할 내역이 없습니다. 공정·공사비(4D/5D)에서 수량분개를 저장하거나, 집계에 공종을 직접 넣어 주세요.');
-  if (r.basis > x.today) add('stop', 'acts', `기준일(${r.basis})이 아직 오지 않았습니다. 지난 날짜로 바꿔 주세요.`);
-  if (x.modelFailed.length) add('stop', 'acts', `${x.modelFailed.join(' · ')}: 모델 속성의 실적을 읽지 못했습니다. 새로 고침한 뒤 마감해 주세요.`);
-  if (nowOf(r.grand) < 0) add('warn', 'sum', '금회 기성이 마이너스입니다. 전회보다 줄인 작업이나 항목이 있는지 확인해 주세요.');
-  else if (nowOf(r.grand) === 0) add('warn', 'acts', '금회 기성이 0원입니다. 기준일까지 새로 적힌 실적이 없습니다.');
+  if (!r.lines.length && !r.items.some((i) => i.section === 'direct')) add('stop', 'lines', '기성을 계산할 내역이 없습니다. 공정·공사비(4D/5D)에서 수량분개를 저장하거나, 집계표에 공종을 직접 입력하세요.');
+  if (r.basis > x.today) add('stop', 'acts', `기준일(${r.basis})이 미래 일자입니다. 금일 이전 일자로 변경하세요.`);
+  if (x.modelFailed.length) add('stop', 'acts', `${x.modelFailed.join(' · ')}: 모델 속성의 실적을 읽지 못했습니다. 화면을 새로고침한 뒤 마감하세요.`);
+  if (nowOf(r.grand) < 0) add('warn', 'sum', '금회 기성이 마이너스입니다. 전회 대비 감액된 작업·항목을 확인하세요.');
+  else if (nowOf(r.grand) === 0) add('warn', 'acts', '금회 기성이 0원입니다. 기준일까지 신규 입력된 실적이 없습니다.');
   const un = r.acts.filter((a) => a.unmeasured && !a.edited && a.pct < 100);
-  if (un.length) add('warn', 'acts', `시작만 적히고 진도율이 없는 작업 ${un.length}개는 늘어난 실적이 없는 것으로 셌습니다.`);
+  if (un.length) add('warn', 'acts', `착수 실적만 있고 진도율이 없는 작업 ${un.length}건은 금회 실적이 없는 것으로 산정했습니다.`);
   const held = r.acts.filter((a) => a.held).length + r.lines.filter((l) => l.held && !r.acts.some((a) => a.held)).length;
-  if (held) add('warn', 'acts', `기록이 전회보다 낮은 ${held}건은 전회 값을 그대로 두었습니다.`);
+  if (held) add('warn', 'acts', `기록이 전회보다 낮은 ${held}건은 전회 값을 유지했습니다.`);
   const down = r.acts.filter((a) => a.edited && a.pct < a.prev).length + r.lines.filter((l) => l.edited && l.cq < l.pq).length;
-  if (down) add('warn', 'acts', `전회보다 줄인 것이 ${down}건 있습니다(감액).`);
+  if (down) add('warn', 'acts', `전회 대비 감액 항목이 ${down}건 있습니다.`);
   const loose = r.lines.filter((l) => l.linked < 0.9999 && !l.edited && !l.gone), looseAmt = loose.reduce((s, l) => s + l.amt * (1 - l.linked), 0);
-  if (loose.length) add('warn', 'lines', `공정 작업과 이어지지 않은 내역 ${loose.length}개(${eok(looseAmt)})는 자동으로 올라가지 않습니다. 수량을 직접 넣어 주세요.`);
-  if (x.unmatched.count) add('warn', 'lines', `산출서에서 짝을 찾지 못한 내역 ${x.unmatched.count}개(${eok(x.unmatched.amount)})는 이 계산에 들어 있지 않습니다.`);
-  if (x.qtyTodo?.length) add('warn', 'lines', `산출서와 모델 수량이 다른데 아직 확인하지 않은 곳이 있습니다: ${x.qtyTodo.map((q) => `${q.name} ${q.count}곳`).join(' · ')}. 공정·공사비(4D/5D)의 「산출서와 비교」에서 확인해 주세요.`);
-  if (x.waiting.length) add('info', 'acts', `확정 공정표가 없어 빠진 대상: ${x.waiting.join(' · ')}`);
+  if (loose.length) add('warn', 'lines', `공정 미연결 내역 ${loose.length}개(${eok(looseAmt)})는 자동 산정되지 않습니다. 수량을 직접 입력하세요.`);
+  if (x.unmatched.count) add('warn', 'lines', `산출서 미대응 내역 ${x.unmatched.count}개(${eok(x.unmatched.amount)})는 금회 산정에서 제외되었습니다.`);
+  if (x.qtyTodo?.length) add('warn', 'lines', `산출서와 모델 수량이 불일치하는 개소 중 미확인 항목이 있습니다: ${x.qtyTodo.map((q) => `${q.name} ${q.count}개소`).join(' · ')}. 공정·공사비(4D/5D)의 「산출서와 비교」에서 확인하세요.`);
+  if (x.waiting.length) add('info', 'acts', `확정 공정표가 없어 누락된 대상: ${x.waiting.join(' · ')}`);
   const edited = r.acts.filter((a) => a.edited).length + r.lines.filter((l) => l.edited).length;
-  if (edited) add('info', 'acts', `손으로 고친 것이 ${edited}건 있습니다.`);
-  if (!x.contract) add('warn', 'sum', '도급액이 없어 전체 금액이 맞는지 확인할 수 없습니다.');
+  if (edited) add('info', 'acts', `직접 수정한 항목이 ${edited}건 있습니다.`);
+  if (!x.contract) add('warn', 'sum', '도급액이 입력되지 않아 전체 금액을 대조할 수 없습니다.');
   else if (Math.abs(r.grand.total - x.contract) > Math.max(1000, x.contract * 0.0001)) {
     const d = x.contract - r.grand.total;
-    add('warn', 'sum', `집계한 도급 금액이 도급액보다 ${eok(d)} ${d > 0 ? '적습니다' : '많습니다'}. ${d > 0 ? '아직 넣지 않은 공종이나 간접비가 있습니다.' : '항목 금액을 확인해 주세요.'}`);
+    add('warn', 'sum', `집계한 도급 금액이 도급액보다 ${eok(d)} ${d > 0 ? '적습니다' : '많습니다'}. ${d > 0 ? '미입력 공종 또는 간접비가 있습니다.' : '항목 금액을 확인해 주세요.'}`);
   }
-  if (!x.logs) add('info', 'docs', '이 기간에 쓴 공사일보가 없습니다.');
+  if (!x.logs) add('info', 'docs', '해당 기간에 작성된 공사일보가 없습니다.');
   if (r.kind !== 'opening') {
     const miss = [!x.form.workName && '공사명', !x.form.client && '발주처', !x.form.partners.some((p) => p.company) && '계약상대자'].filter(Boolean);
-    if (miss.length) add('warn', 'docs', `서류에 들어갈 것을 아직 넣지 않았습니다: ${miss.join(', ')}`);
+    if (miss.length) add('warn', 'docs', `제출 서류의 미입력 항목: ${miss.join(', ')}`);
   }
   return out.sort((a, b) => 'swi'.indexOf(a.level[0]) - 'swi'.indexOf(b.level[0]));
 }

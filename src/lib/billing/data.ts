@@ -41,7 +41,7 @@ export async function createRound(projectId: string, input: { phase: number; no:
 async function patchRound(id: string, patch: Record<string, unknown>): Promise<void> {
   const { data, error } = await supabase.from('billing_rounds').update(patch).eq('id', id).select('id');
   if (error) throw error;
-  if (!data?.length) throw new Error('이 회차를 고칠 권한이 없거나 이미 지워졌습니다.');
+  if (!data?.length) throw new Error('이 회차를 수정할 권한이 없거나 이미 삭제되었습니다.');
 }
 export const saveRound = (id: string, patch: { edits?: RoundEdits; kind?: RoundKind; phase?: number; no?: number; basis_date?: string }) => patchRound(id, patch);
 export const saveRoundView = (id: string, view: BimView | null, image: string | null) => patchRound(id, { view, image });
@@ -50,7 +50,7 @@ export const reopenRound = (id: string) => patchRound(id, { status: 'draft' });
 export async function deleteRound(id: string): Promise<void> {
   const { data, error } = await supabase.from('billing_rounds').delete().eq('id', id).select('id');
   if (error) throw error;
-  if (!data?.length) throw new Error('이 회차를 지울 권한이 없거나 이미 지워졌습니다.');
+  if (!data?.length) throw new Error('이 회차를 삭제할 권한이 없거나 이미 삭제되었습니다.');
 }
 
 /** 서류 설정. 저장한 적이 없으면 saved = false. */

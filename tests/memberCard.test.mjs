@@ -89,8 +89,8 @@ test('이력: 작업이 적힌 일보, 작업·위치로 이어진 TBM, 부재�
 
 test('계획 날짜 안내: 진척이 아니라 남은·지난 날', () => {
   const n = (state, planStart, planFinish) => M.planNote({ state, planStart, planFinish }, TODAY);
-  assert.equal(n('active', '2026-12-19', '2027-01-08'), '10일 남음');
-  assert.equal(n('late', '2026-12-15', '2026-12-24'), '계획 끝에서 5일 지남');
-  assert.equal(n('future', '2027-01-10', '2027-01-20'), '12일 뒤 시작');
+  assert.equal(n('active', '2026-12-19', '2027-01-08'), '잔여 10일');
+  assert.equal(n('late', '2026-12-15', '2026-12-24'), '계획 종료일 5일 경과');
+  assert.equal(n('future', '2027-01-10', '2027-01-20'), '착수 12일 전');
   assert.equal(n('plan-done', '2026-12-01', '2026-12-10'), '');
 });

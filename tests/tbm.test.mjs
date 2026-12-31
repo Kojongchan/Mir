@@ -74,7 +74,7 @@ test('Claude may fill only empty cells and unreviewed machine translations', () 
   ]);
   assert.equal(r.saved, 2);
   assert.deepEqual(r.byLang, { vi: 2 });
-  assert.deepEqual(r.skipped.map(s => s.reason), ['검수된 칸', '표준 문장 칸', '사람이 고친 칸', '없는 줄', '이 TBM 의 언어가 아님', '빈 글', `${C.MAX_CELL_TEXT}자 넘음`]);
+  assert.deepEqual(r.skipped.map(s => s.reason), ['검수된 칸', '표준 문장 칸', '직접 수정한 항목', '없는 줄', '이 TBM 의 언어가 아님', '빈 글', `${C.MAX_CELL_TEXT}자 초과`]);
   assert.deepEqual(r.translations.vi.w1, { text: 'Lắp cốp pha P4', src: 'claude', ok: false });
   assert.equal(r.translations.vi.n1.src, 'manual', '검수된 칸 그대로');
   assert.deepEqual(body().translations.vi.w1, undefined, '원본은 바꾸지 않는다');

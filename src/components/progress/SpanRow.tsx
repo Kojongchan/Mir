@@ -22,14 +22,14 @@ export function SpanRow({ group, rows, onChange, onClose }: { group: SpanGroup; 
   return (
     <li className="daily-prog__row span-row">
       <span className="daily-prog__name">{group.name}
-        <small>{[`지난번까지 ${before.length}/${group.items.length}경간${before.length ? ` (${spanRange(before.map((x) => x.id))})` : ''}`, today.length ? `오늘 ${today.length}경간 (${spanRange(today.map((x) => x.id))})` : '오늘 끝낸 경간을 누르세요'].join(' · ')}</small>
-        {whole && <small>이 일보에는 경간 없이 「{progressText(whole)}」으로 적혀 있습니다. 경간을 누르면 경간별 기록으로 바뀝니다.</small>}
+        <small>{[`전회까지 ${before.length}/${group.items.length}경간${before.length ? ` (${spanRange(before.map((x) => x.id))})` : ''}`, today.length ? `금일 ${today.length}경간 (${spanRange(today.map((x) => x.id))})` : '금일 완료한 경간을 선택하세요'].join(' · ')}</small>
+        {whole && <small>이 공사일보에는 경간 구분 없이 「{progressText(whole)}」로 입력되어 있습니다. 경간을 선택하면 경간별 실적으로 전환됩니다.</small>}
       </span>
-      <button type="button" className="ic-only" aria-label={`${group.name} 빼기`} onClick={onClose}>✕</button>
+      <button type="button" className="ic-only" aria-label={`${group.name} 제외`} onClick={onClose}>✕</button>
       <div className="span-row__chips" role="group" aria-label={`${group.name} 경간`}>
         {group.items.map((x, i) => {
           const p = mine(x.code), done = p?.state === 'done';
-          return <button key={x.code} type="button" disabled={!!x.done} aria-pressed={!!x.done || done} title={x.done ? `${x.done} 완료` : p && !done ? '오늘 진행' : undefined}
+          return <button key={x.code} type="button" disabled={!!x.done} aria-pressed={!!x.done || done} title={x.done ? `${x.done} 완료` : p && !done ? '금일 진행' : undefined}
             className={`span-chip${x.done ? ' is-before' : done ? ' is-on' : p ? ' is-work' : ''}`} onClick={(e) => press(i, e.shiftKey)}>{x.id}</button>;
         })}
       </div>

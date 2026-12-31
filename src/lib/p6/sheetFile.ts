@@ -47,13 +47,13 @@ export interface ReadFile { schedule: P6Schedule; /** 범위로 줄이기 전 �
 export async function readScheduleFile(bytes: Uint8Array, name: string, map?: SheetMap | null, scope: readonly string[] = []): Promise<ReadFile> {
   const finish = (full: XerDoc, sheet: SheetResult | null, whole: () => Uint8Array): ReadFile => {
     const all = readSchedule(full), scoped = scopeXer(full, scope);
-    if (!scoped) throw new Error('고른 범위(WBS)가 이 공정표에 없습니다 — 5단계 「공정표 검토」에서 이 대상의 범위를 다시 골라 주세요.');
+    if (!scoped) throw new Error('선택한 범위(WBS)가 이 공정표에 없습니다 — 5단계 「공정표 검토」에서 이 대상의 범위를 다시 선택하세요.');
     const { doc, missed } = scoped;
     return doc === full ? { schedule: all, sheet, xer: whole(), total: all.activities.length, missed }
       : { schedule: readSchedule(doc), sheet, xer: encodeXer(serializeXer(doc), 'utf-8'), total: all.activities.length, missed };
   };
   if (isXer(name)) return finish(parseXer(decodeXer(bytes).text), null, () => bytes);
-  if (!isSheet(name)) throw new Error(`공정표로 읽을 수 없는 형식입니다(${name}) — XER·엑셀·CSV 로 올려 주세요.`);
+  if (!isSheet(name)) throw new Error(`공정표로 읽을 수 없는 형식입니다(${name}) — XER·엑셀·CSV 형식으로 등록하세요.`);
   const sheet = readSheet(await sheetGrids(bytes, name), name, map);
   if (!sheet.schedule || !sheet.xer) throw new Error(`엑셀 공정표를 읽지 못했습니다 — ${sheet.problem}`);
   const made = sheet.xer;
