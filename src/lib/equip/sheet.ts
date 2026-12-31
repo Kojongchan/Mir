@@ -4,7 +4,7 @@
  */
 import { ratedAt } from './chart';
 import { cellAt, heightAt, type HeightMap } from './heights';
-import { CHECK_NAME, groundRects, needOf, pairOf, worst, type Check, type Grade, type Limits, type LiftPlan, type Route, type Spot } from './lift';
+import { CHECK_NAME, groundRects, needOf, pairOf, reason, worst, type Check, type Grade, type Limits, type LiftPlan, type Route, type Spot } from './lift';
 import type { Crane, Vec3 } from './machines';
 import { headAt, rad } from './rig';
 
@@ -164,7 +164,7 @@ export function safetyNotes(d: Pick<SheetData, 'plan' | 'crane' | 'routes' | 'ch
 }
 
 export function sheetHtml(d: SheetData): string {
-  const { crane, plan, checks, routes, limits } = d, two = pairOf(plan), need = needOf(plan), g = worst(checks), key = (k: Check['key']) => checks.find((c) => c.key === k);
+  const { crane, plan, checks, routes, limits } = d, two = pairOf(plan), need = needOf(plan), g = worst(checks), why = reason(checks), key = (k: Check['key']) => checks.find((c) => c.key === k);
   const heavy = heaviest(routes), route = routes[heavy], stand = plan.stands[heavy];
   const can = route ? ratedAt(crane.chart.columns[stand.length], route.load.radius) : null, swing = route ? Math.abs(route.frames[route.frames.length - 1].azimuth - route.frames[0].azimuth) : 0;
   const row = (k: string, v: string) => `<tr><th>${k}</th><td>${v}</td></tr>`, stamp = (t: string) => `<td><b>${t}</b><i></i></td>`, date = d.day ? d.day.replace(/^(\d+)-0?(\d+)-0?(\d+)$/, '$1년 $2월 $3일') : '작업일 미정';
@@ -193,7 +193,7 @@ ${row('조건', esc(crane.chart.setup.ko ?? crane.chart.source))}
 ${row('붐·반경', `붐 ${f1(crane.boom.lengths[stand.length])} m · 가장 무거운 때 반경 ${route ? f1(route.load.radius) : '—'} m`)}
 ${row('정격총하중', `${can === null ? '하중표 밖' : `${f1(can)} t`} → 사용률 <b>${route?.load.use != null ? `${Math.round(route.load.use * 100)} %` : '—'}</b> (기준 ${Math.round(limits.use * 100)} %)`)}
 ${row('크레인 자리', `${plan.stands.map((s, i) => `${two ? `${i + 1}호 ` : ''}${f1(s.at[0])}, ${f1(s.at[1])} (바닥 ${f1(s.at[2])})`).join('<br>')} <small>모델 좌표 m</small>`)}
-${row('검토 결과', `<span class="g ${g}">${GRADE_TEXT[g]}</span>`)}
+${row('검토 결과', `<span class="g ${g}">${GRADE_TEXT[g]}</span>${why ? ` <small>${esc(why)}</small>` : ''}`)}
 </table>${rows.length ? `<h2 style="margin-top:2.5mm">하중표 — 붐 ${f1(crane.boom.lengths[stand.length])} m <small>(${esc(crane.chart.source)})</small></h2><table class="load"><tr><th>반경 m</th>${rows.map((r) => `<td${r.used ? ' class="is"' : ''}>${r.radius}</td>`).join('')}</tr><tr><th>하중 t</th>${rows.map((r) => `<td${r.used ? ' class="is"' : ''}>${r.load}</td>`).join('')}</tr></table>` : ''}</div></div>${foot}</section>
 <section class="page"><header><h1 style="font-size:13pt">${esc(d.title)}</h1><p>${esc(date)}</p></header><div class="p2"><div>
 ${d.view ? `<figure><h2>3D 화면</h2><img src="${esc(d.view)}" alt=""></figure>` : ''}

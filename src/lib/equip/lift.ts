@@ -416,6 +416,11 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
 
 /** 가장 나쁜 판정. */
 export const worst = (checks: readonly Check[]): Grade => (checks.some((c) => c.grade === 'no') ? 'no' : checks.some((c) => c.grade === 'warn') ? 'warn' : 'ok');
+/** 판정의 까닭 한 줄 — 가장 나쁜 항목(모두 기준 안이면 빈 글). */
+export function reason(checks: readonly Check[]): string {
+  const g = worst(checks), off = g === 'ok' ? [] : checks.filter((c) => c.grade === g), c = off[0];
+  return c ? `${CHECK_NAME[c.key]}${c.who ? ` ${c.who}호` : ''} ${c.value}${off.length > 1 ? ` 외 ${off.length - 1}건` : ''}` : '';
+}
 
 /** 재생 한 때: 부재 밑면 가운데·방향, 크레인마다 훅 방향·반경·붐 각도, 훅 높이. */
 export interface Moment { phase: 'up' | 'move' | 'down'; load: Vec3; turn: number; hook: number; cranes: { azimuth: number; radius: number; angle: number }[] }

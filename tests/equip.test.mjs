@@ -277,10 +277,14 @@ test('바닥의 부재와 크레인: 차체·받침이 트레일러와 겹치지
 
 test('작업계획서: 평면도·입면도·검토표가 들어가고, 글은 안전하게 적는다', () => {
   const m = crane('mobile-100'), map = site(120, [[-20, 13, 20, 15, 8, 5]]), ground = L.groundOf(map, task.size[1]), plan = { ...one(m.id), lines: [{ a: [30, -20, 10], b: [30, 20, 10], kv: 22.9 }] }, { checks, routes } = L.checkLift(m, plan, ground, limits, (id) => `부재 ${id}`);
-  const html = Sheet.sheetHtml({ site: '시험 <현장>', title: 'G1 "양중"', day: '2027-01-05', member: 'G1', depth: 1.2, rise: 0, weightHow: '직접 입력', crane: m, plan, limits, checks, routes, map, planPic: null, sidePic: null, view: null, memo: '<script>1</script>', model: '모델', credit: '출처', author: '' });
+  const data = { site: '시험 <현장>', title: 'G1 "양중"', day: '2027-01-05', member: 'G1', depth: 1.2, rise: 0, weightHow: '직접 입력', crane: m, plan, limits, checks, routes, map, planPic: null, sidePic: null, view: null, memo: '<script>1</script>', model: '모델', credit: '출처', author: '' }, html = Sheet.sheetHtml(data);
   assert.equal((html.match(/<section class="page">/g) ?? []).length, 2); assert.equal((html.match(/<svg /g) ?? []).length, 2);
   assert.match(html, /시험 &lt;현장&gt;/); assert.match(html, /2027년 1월 5일/); assert.ok(!html.includes('<script>')); assert.ok(!/NaN|undefined|Infinity/.test(html), html.match(/.{40}(NaN|undefined|Infinity).{40}/)?.[0]);
   assert.match(html, /감전/); assert.match(html, /작업 반경/);
+  // 왜 그 판정인지 1쪽에도 — 가장 나쁜 항목과 나머지 수.
+  assert.equal(L.reason([{ key: 'load', grade: 'ok', value: '64 %' }]), '');
+  assert.equal(L.reason([{ key: 'load', grade: 'warn', value: '92 %', who: 2 }, { key: 'level', grade: 'no', value: '1.2 m', who: 1 }, { key: 'pair', grade: 'no', value: '겹침' }]), '받침 자리 높이 차 1호 1.2 m 외 1건');
+  assert.match(Sheet.sheetHtml({ ...data, checks: checks.map((c) => (c.key === 'level' ? { ...c, grade: 'warn', value: '0.42 m' } : c)) }), /주의<\/span> <small>받침 자리 높이 차 0\.42 m<\/small>/);
   const out = Math.max(...routes[0].frames.map((f) => f.radius)); near(Sheet.clearRadius(plan, routes[0]), out + Math.hypot(10, 1.5) / 2 + 1, 1e-9);
 });
 

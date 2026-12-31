@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { parseChart, reachOf } from '../../lib/equip/chart';
-import { CHECK_NAME, needOf, type Check, type Grade } from '../../lib/equip/lift';
+import { CHECK_NAME, needOf, reason, type Check, type Grade } from '../../lib/equip/lift';
 import { maxLoad, type ChartColumn, type Crane } from '../../lib/equip/machines';
 import { GRADE_TEXT } from '../../lib/equip/sheet';
 import { WHY_TEXT, type Found } from '../../lib/equip/suggest';
@@ -221,7 +221,7 @@ function CheckStep({ eq, onLook }: { eq: Equip; onLook: (c: Check) => void }) {
   if (!review || !grade) return <p className="muted equip-step">크레인을 세우면 하중·간섭·받침 자리를 여기서 확인합니다.</p>;
   return (
     <div className="equip-step">
-      <div className={`equip-verdict is-${grade}`}><b>{MARK[grade]}</b><div><strong>{grade === 'ok' ? '검토한 항목이 모두 기준 안입니다' : grade === 'warn' ? '확인할 것이 있습니다' : '이대로는 들 수 없습니다'}</strong><span className="tabular">{review.use === null ? '하중표 밖' : `하중 사용률 ${pct(review.use)}`}</span></div></div>
+      <div className={`equip-verdict is-${grade}`}><b>{MARK[grade]}</b><div><strong>{grade === 'ok' ? '검토한 항목이 모두 기준 안입니다' : grade === 'warn' ? '확인할 것이 있습니다' : '이대로는 들 수 없습니다'}</strong><span className="tabular">{reason(review.checks) || `하중 사용률 ${pct(review.use ?? 0)}`}</span></div></div>
       <ul className="equip-checks">
         {review.checks.map((c) => (
           <li key={c.key} className={`is-${c.grade}`}>
