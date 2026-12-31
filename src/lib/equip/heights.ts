@@ -62,11 +62,13 @@ export function layingAt(m: HeightMap, x: number, y: number, turn: number, lengt
   return all[Math.floor((all.length - 1) * 0.9)];
 }
 
+/** 둘레로 `n` 칸 넓힌 지도: 칸마다 둘레에서 가장 높은 z 와 그 칸 번호(widen). */
+export interface Layer { z: Float32Array; at: Uint32Array; n: number }
 /**
  * 칸마다 둘레 `r` m 안에서 가장 높은 곳 — 붐·부재의 폭만큼 넓혀 두면 한 점만 보고도 옆이 닿는지 안다.
  * 가로·세로로 나눠 훑는다(네모꼴이라 모서리 쪽은 조금 더 넓게 — 안전한 쪽). `at` 은 그 높은 곳의 칸.
  */
-export function widen(m: HeightMap, r: number): { z: Float32Array; at: Uint32Array } {
+export function widen(m: HeightMap, r: number): Layer {
   const n = Math.max(0, Math.round(r / m.cell)), pass = new Float32Array(m.z.length), from = new Uint32Array(m.z.length);
   const slide = (src: Float32Array, srcAt: Uint32Array | null, dst: Float32Array, dstAt: Uint32Array, count: number, start: number, step: number) => {
     // 미끄러지는 창의 최댓값(양방향 큐).
@@ -84,7 +86,7 @@ export function widen(m: HeightMap, r: number): { z: Float32Array; at: Uint32Arr
   for (let j = 0; j < m.h; j++) slide(m.z, null, pass, from, m.w, j * m.w, 1);
   const z = new Float32Array(m.z.length), at = new Uint32Array(m.z.length);
   for (let i = 0; i < m.w; i++) slide(pass, from, z, at, m.h, i, m.w);
-  return { z, at };
+  return { z, at, n };
 }
 
 /**

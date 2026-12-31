@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getProject } from '../../lib/api';
-import { sheetHtml } from '../../lib/equip/sheet';
+import { pagesOf, sheetHtml } from '../../lib/equip/sheet';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 import { readUrl, type Equip } from './useEquip';
 
@@ -14,20 +14,20 @@ export function EquipSheet({ eq, viewer, projectId, model, author, onClose }: { 
   const make = useRef(eq.drawings);
   useEffect(() => {
     let alive = true;
-    void (async () => { const view = await viewer.snapshot(1400).then(readUrl).catch(() => null), two = await make.current(); if (alive) setPics({ view, ...two }); })();
+    // 대표 부재로 옮긴 화면(숨김·색)이 3D 에 닿을 때까지 잠깐.
+    void (async () => { await new Promise((r) => { setTimeout(r, 200); }); const view = await viewer.snapshot(1400).then(readUrl).catch(() => null), two = await make.current(); if (alive) setPics({ view, ...two }); })();
     return () => { alive = false; };
   }, [viewer]);
-  const { plan, crane, review, map } = eq;
-  const html = useMemo(() => (pics && plan && crane && review && map && eq.member ? sheetHtml({
-    site, title: eq.title.trim() || `${eq.member.name} 양중`, day: eq.day, member: eq.member.name, depth: eq.member.depth, rise: eq.member.rise, weightHow: eq.how, crane, plan, limits: eq.limits, checks: review.checks, routes: review.routes, map,
-    planPic: pics.planPic, sidePic: pics.sidePic, view: pics.view, memo: eq.memo, model, credit: eq.credit.text, author,
-  }) : ''), [pics, plan, crane, review, map, eq.member, eq.title, eq.day, eq.how, eq.limits, eq.memo, eq.credit, site, model, author]);
+  const { sheet } = eq;
+  const html = useMemo(() => (pics && sheet ? sheetHtml({
+    ...sheet, site, title: eq.title.trim() || eq.name0, day: eq.day, limits: eq.limits, planPic: pics.planPic, sidePic: pics.sidePic, view: pics.view, memo: eq.memo, model, credit: eq.credit.text, author,
+  }) : ''), [pics, sheet, eq.title, eq.name0, eq.day, eq.limits, eq.memo, eq.credit, site, model, author]);
   // A4 가로가 창 폭에 맞게 보이도록 배율만(인쇄 크기는 그대로).
   const fit = useCallback(() => { const f = frame.current, root = f?.contentDocument?.documentElement; if (f && root) root.style.setProperty('--z', String(Math.min(1, (f.clientWidth - 30) / 1123))); }, []);
   useEffect(() => { const f = frame.current; if (!f) return; const w = new ResizeObserver(fit); w.observe(f); return () => w.disconnect(); }, [fit, html]);
   return (
     <dialog ref={dialog} className="equip-sheet" aria-label="중량물 취급 작업계획서" onClose={onClose}>
-      <header><strong>중량물 취급 작업계획서</strong><span className="muted">A4 가로 2쪽</span><div className="spacer" />
+      <header><strong>중량물 취급 작업계획서</strong><span className="muted">A4 가로 {pagesOf(sheet?.lifts)}쪽</span><div className="spacer" />
         <button type="button" className="btn btn--sm btn--primary" disabled={!html} onClick={() => frame.current?.contentWindow?.print()}>인쇄 · PDF 저장</button>
         <button type="button" className="btn btn--sm" onClick={onClose}>닫기</button></header>
       {html ? <iframe ref={frame} title="작업계획서 미리보기" srcDoc={html} onLoad={fit} sandbox="allow-same-origin allow-modals" /> : <p className="muted" role="status"><i className="equip-spin" aria-hidden /> 장비 배치 평면도·입면도 작성 중…</p>}

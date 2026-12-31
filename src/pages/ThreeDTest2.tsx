@@ -448,6 +448,8 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   /** 장비 운용이 「아직 없는 것」으로 보는 부재와, 장비 창이 3D 의 다음 클릭을 가져가는 길. */
   const [equipHidden, setEquipHidden] = useState<number[]>([]);
   const equipClicks = useRef<((x: number, y: number) => boolean) | null>(null);
+  /** 장비 운용(장비 기준)이 부재마다 칠하는 판정 색 — 다른 색보다 우선. */
+  const [equipPaint, setEquipPaint] = useState<Uint8Array | null>(null);
   const hidden = useMemo(() => {
     const out = expand(hiddenNodes);
     if (fourD) for (const id of fourD.hidden) out.push(id);
@@ -462,7 +464,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   const [groupsOff, setGroupsOff] = useState(false);
   const groupPaint = useGroupPaint({ groups: groupsOff ? null : bimPick?.paint ?? bimShow?.paint ?? null, tree, ready: !!project, lookup: lookupValues, onError: (m) => setStatus(`기성 부재를 찾지 못했습니다: ${m}`) });
   const paintWithClash = useMemo(() => {
-    const base = fourD?.paint ?? groupPaint?.paint ?? painted?.paint ?? null;
+    const base = equipPaint ?? fourD?.paint ?? groupPaint?.paint ?? painted?.paint ?? null;
     if (!clashView) return base;
     const size = Math.max(base?.length ?? 0, (Math.max(clashView.a, clashView.b) + 1) * 4);
     const out = new Uint8Array(size);
@@ -470,7 +472,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     out.set([22, 163, 74, 255], clashView.a * 4); // A 초록
     out.set([220, 38, 38, 255], clashView.b * 4); // B 빨강
     return out;
-  }, [painted, clashView, fourD, groupPaint]);
+  }, [painted, clashView, fourD, groupPaint, equipPaint]);
   useEffect(() => { viewerRef.current?.setPaint(paintWithClash); }, [paintWithClash]);
   useEffect(() => { viewerRef.current?.setGhost(clashView && clashView.mode !== 'all' ? [clashView.a, clashView.b] : null, clashView && clashView.mode !== 'all' ? clashView.mode : 'ghost'); }, [clashView]);
   useEffect(() => { setClashView(null); setExplode(null); setMinimap(null); setLevelsOpen(false); }, [tree]);
@@ -1822,7 +1824,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             <Suspense fallback={null}>
               <EquipMode canEdit={canEdit} model={[modelName, pinnedNote].filter(Boolean).join(' · ')} host={{
                 viewer: viewerRef.current, tree, projectId, author: authorName ?? '', selection, setSelection, boxes: loadBoxes, loadProps: index.loadProps, externalOf: index.externalOf,
-                findExternal: findExternalKept, onHide: setEquipHidden, onMark: setHighlightIds, hiddenKey: hiddenNodes, clicks: equipClicks }} />
+                findExternal: findExternalKept, onHide: setEquipHidden, onMark: setHighlightIds, onPaint: setEquipPaint, hiddenKey: hiddenNodes, isHidden: (id: number) => tree.isExcluded(id) || tree.path(id).some((n) => hiddenNodes.has(n)), clicks: equipClicks }} />
             </Suspense>
           )}
           {/* Top centre: what is selected / hidden and what to do with it, then the colour legend. */}

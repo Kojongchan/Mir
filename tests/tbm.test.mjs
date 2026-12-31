@@ -118,4 +118,7 @@ test('장비 운용 작업계획 → TBM: 작업 내용, 출입통제구역, 장
   assert.equal(r.keepOut.cat, 'lift'); assert.equal(r.view.equip, 'p1'); assert.deepEqual(r.view.marks[0].refs, ['b']); assert.deepEqual(view.marks[0].refs, []);
   const old = E.equipForTbm({ id: 'p2', title: 'G2', result: null, view: null }, ['a', 'b']);
   assert.equal(old.work.ko, 'G2'); assert.equal(old.view, null); assert.match(old.keepOut.ko, /들어가지 마세요/);
+  // 장비 기준(크레인을 고정하고 여러 부재를 차례로): 부재 수를 덧붙인다.
+  const many = E.equipForTbm({ ...row, result: { ...row.result, lifts: [{}, {}, {}] } }, ['a', 'b']); assert.equal(many.work.ko, 'G1 양중 — 하이드로 크레인 200 t 2대, 작업반경 12.5 m, 부재 3개 순차 인양');
+  assert.equal(E.equipForTbm({ ...row, result: { ...row.result, lifts: [{}] } }, ['a', 'b']).work.ko, r.work.ko);
 });

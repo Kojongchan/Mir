@@ -137,8 +137,11 @@ export class LoadModel {
   get shape(): Mesh { return this.body; }
   private readonly rope = new Color(0.02, 0.02, 0.022);
 
+  /** 계획에서 부재의 앞뒤를 뒤집어 적었어도(2대 — 1호기가 가까운 쪽 끝) 형상은 제 방향 그대로. */
+  turnOf(plan: { place: { turn: number } }, turn: number): number { return turn - (plan.place.turn - this.base.turn); }
+
   /** `base`: 형상이 놓인 자리(밑면 가운데)와 방향 ° — 그만큼 되돌려 원점에 둔다. `hooks`: 크레인 수(한 대 = 가운데, 두 대 = 양 끝). */
-  constructor(material: Material, geometry: BufferGeometry | null, private readonly size: Vec3, base: { at: Vec3; turn: number }, private readonly hooks = 1) {
+  constructor(material: Material, geometry: BufferGeometry | null, private readonly size: Vec3, private readonly base: { at: Vec3; turn: number }, private readonly hooks = 1) {
     if (geometry) {
       const back = new Matrix4().makeRotationZ((-base.turn * Math.PI) / 180).multiply(new Matrix4().makeTranslation(-base.at[0], -base.at[1], -base.at[2]));
       geometry.applyMatrix4(back);

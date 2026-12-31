@@ -1,12 +1,20 @@
 /**
- * 저장한 장비 운용 계획(D57, equip_plans 0059) — 부재(GlobalId)·크레인·자리·검토 결과·사진. 현장이 같이 보고 이어서 고친다.
+ * 저장한 장비 운용 계획(D57·D59, equip_plans 0059) — 부재(GlobalId)·크레인·자리·검토 결과·사진. 현장이 같이 보고 이어서 고친다.
  */
 import { supabase } from '../supabase';
 import type { BimView } from '../bimView';
-import type { Check, Limits, PowerLine, Spot, Stand } from './lift';
+import type { Check, Grade, Limits, PowerLine, Spot, Stand } from './lift';
 import type { ChartColumn, Vec3 } from './machines';
 
+/** 인양 부재 하나(장비 기준의 순서 안). */
+export interface SavedLift { guids: string[]; name: string; load: number; how: string; size: Vec3; place: Spot }
 export interface SavedPlan {
+  /**
+   * 작업 방식: 없으면 부재 기준(member 하나), 'crane' 이면 장비 기준 — 크레인을 고정하고 lifts 를 순서대로 인양한다. 그때 member·job·weightHow 에는
+   * 가장 불리한 부재를 넣어 둔다(목록·TBM 처럼 부재 하나만 읽는 곳이 그대로 쓰게).
+   */
+  way?: 'crane';
+  lifts?: SavedLift[];
   member: { guids: string[]; name: string };
   job: { load: number; gear: number; size: Vec3; sling: number; pick: Spot; place: Spot; arm?: number; lines?: PowerLine[] };
   /** 무게를 어떻게 구했나(화면·계획서에 그대로). */
@@ -25,8 +33,8 @@ export interface PlanRow {
   title: string;
   work_date: string | null;
   plan: SavedPlan;
-  /** 검토 결과와, 다른 메뉴(TBM)가 쓸 요약: 크레인 이름, 놓을 때 작업 반경, 출입 통제 반경 m(가장 큰 것). */
-  result: { checks: Check[]; use: number | null; crane?: string; radius?: number; clear?: number } | null;
+  /** 검토 결과(장비 기준이면 가장 불리한 부재)와, 다른 메뉴(TBM)가 쓸 요약: 크레인 이름, 놓을 때 작업 반경, 출입 통제 반경 m(가장 큰 것), 부재마다의 결과. */
+  result: { checks: Check[]; use: number | null; crane?: string; radius?: number; clear?: number; lifts?: { name: string; load: number; use: number | null; radius: number | null; grade: Grade | null }[] } | null;
   view: BimView | null;
   image: string | null;
   author: string;
@@ -38,6 +46,9 @@ const isPlan = (v: unknown): v is SavedPlan => {
   const p = v as SavedPlan | null;
   return !!p && typeof p === 'object' && typeof p.machine === 'string' && Array.isArray(p.stands) && !!p.job?.pick && !!p.job?.place && Array.isArray(p.member?.guids);
 };
+
+/** 계획의 인양 부재, 순서대로 — 부재 기준이면 하나. */
+export const liftsOf = (p: SavedPlan): SavedLift[] => (p.way === 'crane' && p.lifts?.length ? p.lifts : [{ guids: p.member.guids, name: p.member.name, load: p.job.load, how: p.weightHow, size: p.job.size, place: p.job.place }]);
 
 /** 목록(사진·계획 본문은 빼고 — 가볍게). */
 export async function listPlans(projectId: string): Promise<PlanHead[]> {

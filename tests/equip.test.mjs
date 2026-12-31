@@ -18,6 +18,7 @@ const L = compile('src/lib/equip/lift.ts', { './chart': C, './heights': H, './ma
 const Sheet = compile('src/lib/equip/sheet.ts', { './chart': C, './heights': H, './lift': L, './rig': R });
 const S = compile('src/lib/equip/suggest.ts', { './chart': C, './heights': H, './lift': L, './machines': M, './rig': R });
 const P = compile('src/lib/equip/member.ts', { './machines': M });
+const F = compile('src/lib/equip/series.ts', { './chart': C, './heights': H, './lift': L, './machines': M, './member': P, './rig': R, './suggest': S });
 const list = JSON.parse(fs.readFileSync('public/equipment/machines.json', 'utf8')).machines;
 const crane = (id) => list.find((m) => m.id === id);
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} ≈ ${b}`);
@@ -301,4 +302,111 @@ test('넣은 하중표: 붐 길이는 표대로, 모양은 가장 가까운 길�
   near(own.boom.head[1][0], m.boom.head[5][0] + 30 - m.boom.lengths[5], 1e-9);
   assert.equal(C.ratedAt(own.chart.columns[1], 9), 25);
   assert.ok(own.bodies.filter((b) => b.slide).every((b) => b.slide.length === 2));
+});
+
+// ── 장비 기준(D59): 크레인을 고정하고 부재를 차례로 ──────────────────────────────────────────────────────────────
+/** 거더 `n` 본(30 m · 76 t)을 y = 6, 8, 10 … 에 나란히, 교각 위(12 m)로. */
+const row = (n, more = {}) => Array.from({ length: n }, (_, i) => ({ ...girder, ...more, place: { at: [0, 6 + i * 2, 12], turn: 0 } }));
+const wide = [[-15.5, 3, -13.5, 14, 12, 4], [13.5, 3, 15.5, 14, 12, 4]];
+/** 상자 하나의 윗면 세모꼴 — 거치된 모습. */
+const lid = (j) => { const [l, w, h] = j.size, c = Math.cos((j.place.turn * Math.PI) / 180), s = Math.sin((j.place.turn * Math.PI) / 180), at = (u, v) => [j.place.at[0] + u * c - v * s, j.place.at[1] + u * s + v * c, j.place.at[2] + h], q = [at(-l / 2, -w / 2), at(l / 2, -w / 2), at(l / 2, w / 2), at(-l / 2, w / 2)]; return [q[0], q[1], q[2], q[0], q[2], q[3]].flat(); };
+const siteFor = (map, jobs) => F.siteOf(map, jobs.map((j, i) => ({ width: j.size[1], placed: F.placedOf(100 + i, lid(j), map) })));
+const cranesAt = [{ at: [23, -3, 0], turn: 0, length: 2 }, { at: [-23, -3, 0], turn: 180, length: 2 }];
+
+test('장비 기준: 앞 순서의 부재는 거치된 것으로 보고 검토하고, 지도는 원래대로 남는다', () => {
+  const m = crane('mobile-400'), map = site(140, wide), before = [map.z.slice(), map.id.slice()], jobs = row(3), at = siteFor(map, jobs), plans = jobs.map((j) => ({ ...j, machine: m.id, stands: cranesAt })), got = at.review(m, plans, limits, (id) => `부재 ${id}`);
+  assert.equal(got.length, 3);
+  assert.deepEqual(map.z, before[0]); assert.deepEqual(map.id, before[1]);
+  // 통째로 다시 만든 지도와 같은 결과.
+  for (let k = 0; k < 3; k++) {
+    const whole = F.mapWith(map, jobs.slice(0, k).map((j, i) => F.placedOf(100 + i, lid(j), map))), one = L.checkLift(m, plans[k], L.groundOf(whole, girder.size[1]), limits, (id) => `부재 ${id}`);
+    assert.deepEqual(got[k].checks.map((c) => [c.key, c.grade, c.value]), one.checks.map((c) => [c.key, c.grade, c.value]), `${k + 1}번`);
+    assert.deepEqual(at.mapAt(k).z, whole.z);
+  }
+  // 첫 거더는 교각만 넘고, 셋째는 먼저 거치한 거더(윗면 13.9 m)를 넘는다. 넓힌 겹도 되돌아와 있어 다시 해도 같다.
+  near(got[0].routes[0].travel, 13, 1e-3); near(got[2].routes[0].travel, 14.9, 1e-3);
+  assert.deepEqual(at.review(m, plans, limits, () => '').map((r) => r.use), got.map((r) => r.use));
+});
+
+test('장비 기준: 위에 놓일 부재를 먼저 거치하면 순서를 바꾸라고 한다', () => {
+  const m = crane('mobile-750'), map = site(140), low = { load: 20, gear: 2, size: [10, 2, 1], sling: 3, pick: { at: [0, -14, 1.5], turn: 0 }, place: { at: [0, 14, 0], turn: 0 } }, high = { ...low, size: [12, 4, 1], place: { at: [0, 14, 1], turn: 0 } };
+  const plan = (j) => ({ ...j, machine: m.id, stands: [{ at: [-16, 0, 0], turn: 90, length: 2 }] }), run = (list) => siteFor(map, list).review(m, list.map(plan), limits, (id) => `부재 ${id}`).map((r) => byKey(r).cover);
+  assert.deepEqual(run([low, high]).map((c) => c.grade), ['ok', 'ok']);
+  const [first, second] = run([high, low]); assert.equal(first.grade, 'ok'); assert.equal(second.grade, 'no'); assert.match(second.note, /부재 100 — 먼저 거치한 부재입니다/);
+  // 중량을 모르는 부재는 검토하지 않되, 거치된 것으로는 본다.
+  const gap = siteFor(map, [high, low]).review(m, [null, plan(low)], limits, () => ''); assert.equal(gap[0], null); assert.equal(byKey(gap[1]).cover.grade, 'no');
+});
+
+test('장비 기준: 2대면 1호기가 가까운 쪽 끝을 든다', () => {
+  const job = row(1)[0], right = F.facing(job, cranesAt), left = F.facing(job, [...cranesAt].reverse());
+  assert.equal(Math.round(right.place.turn), 0); assert.equal(Math.abs(Math.round(left.place.turn)), 180); assert.equal(Math.abs(Math.round(left.pick.turn)), 180);
+  // 인양할 때 거꾸로 적힌 방향도 거치할 때와 이어 준다: 같은 크레인이 처음부터 끝까지 같은 끝.
+  const odd = F.facing({ ...job, pick: { ...job.pick, turn: 176 } }, cranesAt), hooks = S.hooksOf(odd, 1);
+  assert.ok(hooks.pick[0] > 10 && hooks.place[0] > 10, JSON.stringify(hooks));
+  assert.equal(F.facing(task, cranesAt), task, '1대는 그대로');
+});
+
+test('장비 기준: 붐 길이는 모든 부재에 맞는 가장 짧은 것, 멀어지면 늘린다', () => {
+  const m = crane('mobile-400'), map = site(140, wide), jobs = row(3), at = siteFor(map, jobs), fit = (y) => { const stands = cranesAt.map((s) => ({ ...s, at: [s.at[0], y, 0] })), run = (lengths) => at.review(m, jobs.map((j) => ({ ...j, machine: m.id, stands: stands.map((s, i) => ({ ...s, length: lengths[i] })) })), limits, () => ''), got = F.fitLengths(m, jobs, stands, limits, run); return { got, run, r: run(got) }; };
+  const close = fit(-3), back = fit(-8), far = fit(-34);
+  assert.equal(F.overall(close.r), 'ok'); assert.notEqual(F.overall(close.run(close.got.map((v) => v - 1))), 'ok', '더 짧으면 안 된다');
+  assert.ok(back.got[0] > close.got[0]); assert.notEqual(F.overall(back.r), 'no'); assert.equal(F.overall(back.run(close.got)), 'no', '짧은 붐 그대로였다면 부적합');
+  // 다 되는 길이가 없는 먼 자리에서도 무언가는 고른다(그 까닭은 검토가 말한다).
+  assert.equal(far.got.length, 2); assert.equal(F.overall(far.r), 'no');
+});
+
+test('장비 기준: 인양 위치는 크레인 가까운 평탄한 지반 — 검토를 통과하는 곳', () => {
+  const m = crane('mobile-400'), map = site(140, wide), [job] = row(1), at = siteFor(map, [job]), plan = (y) => ({ ...F.facing({ ...job, pick: { at: [y.at[0], y.at[1], y.at[2] + 1.55], turn: y.turn } }, cranesAt), machine: m.id, stands: cranesAt });
+  const spot = F.yardBy(map, m, cranesAt, job, 1.55, limits, (y) => F.overall(at.review(m, [plan(y)], limits, () => '')) === 'ok');
+  assert.ok(spot && spot.at[1] < 0 && spot.at[1] > -25 && Math.abs(spot.at[2]) < 0.01, JSON.stringify(spot));
+  assert.equal(F.overall(at.review(m, [plan(spot)], limits, () => '')), 'ok');
+  assert.equal(F.yardBy(site(20), m, [{ at: [0, 0, 0], turn: 0, length: 2 }], { ...job, arm: undefined }, 1.55, limits), null, '놓을 데가 없다');
+  // 못 드는 크레인이어도 자리는 정한다 — 얼마나 모자란지는 검토가 말한다.
+  const small = crane('mobile-100'), one1 = [{ at: [23, -3, 0], turn: 0, length: 2 }], weak = F.yardBy(map, small, one1, { ...job, arm: undefined }, 1.55, limits), said = at.review(small, [{ ...job, arm: undefined, pick: { at: [weak.at[0], weak.at[1], 1.55], turn: weak.turn }, machine: small.id, stands: one1 }], limits, () => '')[0];
+  assert.equal(byKey(said).load.grade, 'no'); assert.equal(byKey(said).near.grade, 'ok');
+});
+
+test('장비 기준: 같은 위치에서 기종 비교 · 모든 부재를 인양할 위치 · 가장 불리한 부재', async () => {
+  const map = site(140, wide), jobs = row(3), at = siteFor(map, jobs), use = (id) => F.rateAt(crane(id), jobs, cranesAt, limits);
+  assert.ok(use('mobile-50').use > 1); assert.equal(use('mobile-50').why, 'load'); assert.ok(use('mobile-400').use < 0.8 && use('mobile-400').why === null); assert.ok(use('mobile-750').use < use('mobile-400').use);
+  const m = crane('mobile-400'), ok = H.drivable(map, [[0, -14]]), run = (stands) => at.review(m, jobs.map((j) => ({ ...F.facing(j, stands), machine: m.id, stands })), limits, () => '');
+  const f = await S.suggest(m, jobs, at.grounds, ok, limits, { check: (best) => F.faults(run(best)) });
+  assert.ok(f.best, `${f.why}`); assert.equal(F.overall(run(f.best)), 'ok');
+  const all = run(f.best), most = F.governing(all); assert.equal(all[most].use, Math.max(...all.map((r) => r.use)));
+  assert.equal(F.governing([null, { checks: [{ key: 'load', grade: 'ok' }], routes: [], use: 0.7 }, { checks: [{ key: 'level', grade: 'warn' }], routes: [], use: 0.2 }]), 2); assert.equal(F.overall([null]), null);
+  // 1대로도: 셋을 한 자리에서 — 교량 아래처럼 먼저 거치한 부재에 막히는 자리는 고르지 않는다.
+  const big = crane('mobile-750'), single = row(3, { arm: undefined, sling: 6, load: 28 }), s1 = siteFor(map, single), look = (stands) => s1.review(big, single.map((j) => ({ ...j, machine: big.id, stands })), limits, () => ''), one1 = await S.suggest(big, single, s1.grounds, ok, limits, { check: (best) => F.faults(look(best)) });
+  assert.ok(one1.best, `${one1.why}`); assert.notEqual(F.overall(look(one1.best)), 'no');
+  const heavy = row(3, { arm: undefined, sling: 6, load: 50 }), s2 = siteFor(map, heavy), none = await S.suggest(big, heavy, s2.grounds, ok, limits, { check: (best) => F.faults(s2.review(big, heavy.map((j) => ({ ...j, machine: big.id, stands: best })), limits, () => '')) });
+  assert.equal(none.best, null); assert.equal(none.why, 'order');
+});
+
+test('장비 기준: 처음 세우는 방향은 고른 쪽 · 재생은 부재 순서대로, 빈 훅으로 돌아와 다음 부재', () => {
+  const m = crane('mobile-100'), map = site(60, [[3, -30, 30, 30, -0.7, 0]]); // 동쪽 절반이 0.7 m 낮다
+  const f = L.footing(m, 0, 0, F.headingAt(m, 0, 0, map), map), worse = L.footing(m, 0, 0, 0, map); assert.ok(f.spread <= worse.spread);
+  assert.equal(F.headingAt(m, 0, 0, site(60), 40), 40, '평탄하면 그대로');
+  for (const n of [1, 3]) for (let i = 0; i <= 20; i++) { const c = F.fromBar(i / 20, n); near(F.toBar(c, n), i / 20, 1e-9); assert.ok(c.k < n && c.t >= 0 && c.t <= 2); }
+  assert.deepEqual(F.fromBar(1, 3), { k: 2, t: 1 }); assert.deepEqual(F.fromBar(0, 3), { k: 0, t: 0 });
+  let c = { k: 0, t: 0 }; const seen = []; for (let i = 0; i < 400; i++) { c = F.advance(c, 3, 0.1, () => 10); seen.push(c.k * 10 + c.t); }
+  assert.deepEqual(c, { k: 2, t: 1 }); assert.ok(seen.every((v, i) => !i || v >= seen[i - 1])); assert.ok(seen.some((v) => v > 1.2 && v < 1.9), '복귀');
+  assert.deepEqual(F.advance({ k: 0, t: 0 }, 1, 99, () => 10), { k: 0, t: 1 });
+});
+
+test('장비 기준: 작업계획서 — 가장 불리한 부재 기준의 1·2쪽과 부재별 인양 검토표, 저장한 계획은 순서대로', () => {
+  const m = crane('mobile-400'), map = site(140, wide), jobs = row(3), at = siteFor(map, jobs), plans = jobs.map((j) => ({ ...F.facing(j, cranesAt), machine: m.id, stands: cranesAt })), rs = at.review(m, plans, limits, (id) => `부재 ${id}`), main = F.governing(rs);
+  const lifts = [...plans.map((plan, k) => ({ name: `G${k + 1} <거더>`, load: 76, plan, routes: rs[k].routes, checks: rs[k].checks, use: rs[k].use })), { name: 'G4', load: 0, plan: null, routes: [], checks: null, use: null }];
+  const base = { site: '현장', title: '거더 양중', day: null, member: lifts[main].name, depth: 1.9, rise: 0, weightHow: '직접 입력', crane: m, plan: plans[main], limits, checks: rs[main].checks, routes: rs[main].routes, map, planPic: null, sidePic: null, view: null, memo: '', model: '모델', credit: '출처', author: '' };
+  const html = Sheet.sheetHtml({ ...base, lifts, main }), pages = html.match(/<section class="page">/g).length;
+  assert.equal(pages, 3); assert.equal(Sheet.pagesOf(lifts), 3); assert.equal(Sheet.pagesOf(undefined), 2); assert.equal(Sheet.pagesOf(Array(23).fill(lifts[0])), 4);
+  assert.ok(!/NaN|undefined|Infinity/.test(html), html.match(/.{40}(NaN|undefined|Infinity).{40}/)?.[0]); assert.ok(!html.includes('<거더>'));
+  const table = html.slice(html.indexOf('<table class="lifts">')); assert.equal((table.match(/<tr/g) ?? []).length, 5, '머리 + 부재 넷'); assert.match(table, /부재 중량 미입력/);
+  assert.match(html, new RegExp(`3개 중 가장 불리한|4개 중 가장 불리한 ${main + 1}번 부재`)); assert.match(html, /반복 — 크레인을 이동하지 않고/); assert.equal((html.match(/정격총하중 곡선 — /g) ?? []).length, 2);
+  // 출입통제구역·평면도 범위는 가장 넓은 부재로.
+  const wide_ = Math.max(...plans.map((p, k) => Sheet.clearRadius(p, rs[k].routes[0]))); assert.match(html, new RegExp(`반경 ${Math.max(...plans.flatMap((p, k) => rs[k].routes.map((r) => Sheet.clearRadius(p, r)))).toFixed(1)} m, 적색`));
+  const f = Sheet.planFrame({ crane: m, plan: plans[main], routes: rs[main].routes, lifts, main }, 166, 150); assert.ok(f.size[0] >= 46 + 2 * wide_);
+  // 부재 기준은 예전 그대로 두 쪽.
+  assert.equal(Sheet.sheetHtml(base).match(/<section class="page">/g).length, 2);
+  const Plans = compile('src/lib/equip/plans.ts', { '../supabase': {} }), member = { guids: ['a'], name: 'G2' }, old = { member, job: { load: 76, size: [30, 1, 2], place: jobs[1].place }, weightHow: '직접 입력' };
+  assert.deepEqual(Plans.liftsOf(old), [{ guids: ['a'], name: 'G2', load: 76, how: '직접 입력', size: [30, 1, 2], place: jobs[1].place }]);
+  assert.deepEqual(Plans.liftsOf({ ...old, way: 'crane', lifts: [{ guids: ['x'] }, { guids: ['a'] }] }).map((l) => l.guids[0]), ['x', 'a']);
 });

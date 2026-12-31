@@ -453,12 +453,12 @@ export class TilesViewer {
   }
 
   /** Resolves once no tile is loading (several checks in a row) or after `maxMs` — for still pictures of a view. */
-  async settle(maxMs = 8000): Promise<void> {
+  async settle(maxMs = 8000, signal?: AbortSignal): Promise<void> {
     const tiles = this.tiles;
     if (!tiles) return;
     const start = performance.now();
     let quiet = 0;
-    while (performance.now() - start < maxMs && quiet < 3) {
+    while (performance.now() - start < maxMs && quiet < 3 && !signal?.aborted) {
       await new Promise(resolve => setTimeout(resolve, 250));
       this.needsUpdate = this.dirty = true;
       const st = (tiles as unknown as { stats: TileStats & { queued?: number } }).stats;
@@ -1371,31 +1371,46 @@ export class TilesViewer {
     return hit ? this.sceneToModel(hit.point.x, hit.point.y, hit.point.z)[2] : null;
   }
 
-  /**
-   * 위에서 곧게 내려다본 구역 [x0, y0, x1, y1](모델 좌표): 칸(`cell` m)마다 가장 위 표면의 높이와 객체 번호(0 = 지형) — 장비 운용(D57)의
-   * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
-   * `peel` 이면 그 네모(모델 좌표)를 여러 번 읽어 뺄 것을 더 찾고(`find` 가 돌려준 객체 — peeled), 마지막 지도에서도 뺀다.
-   */
-  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], peel, maxWait = 12000, signal }: {
-    detail?: number; without?: Iterable<number>; maxWait?: number; signal?: AbortSignal;
-    peel?: { area: readonly [number, number, number, number]; find: (look: (without: Iterable<number>) => HeightMap) => number[] };
-  } = {}): Promise<{ map: HeightMap; peeled: number[] } | null> {
-    const tiles = this.tiles;
-    if (!tiles || !this.pickMaterial || !this.state) return null;
-    const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell)), W = w * cell, H = h * cell;
-    const box = this.structureBox(), top = (box ? box[5] : 500) + 60, reach = (box ? top - box[2] : 1000) + 260;
+  /** 구역 [x0, y0, x1, y1](모델 좌표)을 위에서 곧게 내려다보는 카메라 — 붙여 둔 동안 그 구역의 타일도 오차 `detail` m 까지 받는다. `off` 로 뗀다. */
+  private above(tiles: TilesRenderer, [x0, y0, x1, y1]: readonly [number, number, number, number], detail: number): { cam: OrthographicCamera; top: number; reach: number; off: () => void } {
+    const W = x1 - x0, H = y1 - y0, box = this.structureBox(), top = (box ? box[5] : 500) + 60, reach = (box ? top - box[2] : 1000) + 260;
     const cam = new OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.1, reach), at = this.modelToScene(x0 + W / 2, y0 + H / 2, top);
     cam.position.copy(at);
     cam.up.copy(this.modelToScene(x0 + W / 2, y0 + H / 2 + 1, top).sub(at));
     cam.lookAt(this.modelToScene(x0 + W / 2, y0 + H / 2, top - 1));
     cam.updateMatrixWorld();
-    // 이 카메라로도 타일을 받게 한다: 오차(화소) × 화소 크기 = detail m.
+    // 오차(화소) × 화소 크기 = detail m.
     const perPx = Math.max(detail / Math.max(tiles.errorTarget, 0.5), 0.005);
     tiles.setCamera(cam);
     tiles.setResolution(cam, W / perPx, H / perPx);
     this.needsUpdate = this.dirty = true;
+    return { cam, top, reach, off: () => { tiles.deleteCamera(cam); this.needsUpdate = this.dirty = true; } };
+  }
+
+  /** objectMesh 와 같되, 화면 밖이라 타일을 받지 않은 객체도 — 그 구역(모델 좌표)을 위에서 보며 받은 뒤 떼어 온다. */
+  async objectMeshIn(area: readonly [number, number, number, number], ids: ReadonlySet<number>, detail = 0.05, maxWait = 8000): Promise<BufferGeometry | null> {
+    const tiles = this.tiles;
+    if (!tiles) return null;
+    const eye = this.above(tiles, area, detail);
+    try { await this.settle(maxWait); return this.tiles === tiles ? this.objectMesh(ids) : null; } finally { eye.off(); }
+  }
+
+  /**
+   * 위에서 곧게 내려다본 구역 [x0, y0, x1, y1](모델 좌표): 칸(`cell` m)마다 가장 위 표면의 높이와 객체 번호(0 = 지형) — 장비 운용(D57)의
+   * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
+   * `peel` 이면 그 네모(모델 좌표)를 여러 번 읽어 뺄 것을 더 찾고(`find` 가 돌려준 객체 — peeled), 마지막 지도에서도 뺀다.
+   * `reveal` 은 화면에서는 숨겨 두었지만 여기서는 있는 것으로 볼 객체(앞서 읽은 결과로 스스로 숨긴 것) — 읽을 때마다 묻는다.
+   */
+  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], reveal, peel, maxWait = 12000, signal }: {
+    detail?: number; without?: Iterable<number>; reveal?: () => Iterable<number>; maxWait?: number; signal?: AbortSignal;
+    peel?: { area: readonly [number, number, number, number]; find: (look: (without: Iterable<number>) => HeightMap) => number[] };
+  } = {}): Promise<{ map: HeightMap; peeled: number[] } | null> {
+    const tiles = this.tiles;
+    if (!tiles || !this.pickMaterial || !this.state) return null;
+    const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell));
+    const { cam, top, reach, off } = this.above(tiles, [x0, y0, x0 + w * cell, y0 + h * cell], detail);
     try {
-      await this.settle(maxWait);
+      await this.settle(maxWait, signal);
       if (signal?.aborted || this.tiles !== tiles || !this.pickMaterial) return null;
       const r = this.renderer;
       /** 지도의 칸 네모(왼쪽 아래 i, j 와 칸 수)만 그려 읽는다. */
@@ -1417,7 +1432,7 @@ export class TilesViewer {
         try {
           this.scene.background = null;
           this.scene.overrideMaterial = this.pickMaterial;
-          this.state!.without(skip, () => { ids = pass(0); depth = pass(1); });
+          this.state!.without(skip, () => { ids = pass(0); depth = pass(1); }, reveal?.());
         } finally { this.scene.overrideMaterial = null; this.scene.background = background; r.setRenderTarget(null); target.dispose(); cam.clearViewOffset(); }
         const map: HeightMap = { x0: x0 + i * cell, y0: y0 + j * cell, cell, w: n, h: m, z: new Float32Array(n * m), id: new Uint32Array(n * m) };
         for (let k = 0; k < n * m; k++) {
@@ -1435,10 +1450,7 @@ export class TilesViewer {
         peeled = peel.find(more => read([...fixed, ...more], i0, j0, n, m));
       }
       return { map: read([...fixed, ...peeled]), peeled };
-    } finally {
-      tiles.deleteCamera(cam);
-      this.needsUpdate = this.dirty = true;
-    }
+    } finally { off(); }
   }
 
   /**

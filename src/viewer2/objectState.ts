@@ -86,9 +86,10 @@ export class ObjectStateTexture {
   }
 
   /** Hide more objects for one pass (`draw`) and put everything back. */
-  without(ids: Iterable<number>, draw: () => void): void {
-    const kept: [number, number][] = [];
-    for (const id of ids) if (id > 0 && id < this.capacity) { kept.push([id, this.data[id * 4 + 3]]); this.data[id * 4 + 3] = 1; }
+  without(ids: Iterable<number>, draw: () => void, shown: Iterable<number> = []): void {
+    const kept: [number, number][] = [], put = (list: Iterable<number>, a: number) => { for (const id of list) if (id > 0 && id < this.capacity) { kept.push([id, this.data[id * 4 + 3]]); this.data[id * 4 + 3] = a; } };
+    put(shown, 0);
+    put(ids, 1);
     this.texture.needsUpdate = true;
     // Put back in reverse: an object named twice gets its first (real) value again.
     try { draw(); } finally { for (const [id, a] of kept.reverse()) this.data[id * 4 + 3] = a; this.texture.needsUpdate = true; }

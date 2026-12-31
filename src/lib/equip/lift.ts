@@ -6,7 +6,7 @@
  * 참고용이다: 지반 지지력·바람·붐 휨·두 대의 하중 쏠림(여유로 얹는 PAIR_SHARE 밖)은 보지 않는다.
  */
 import { ratedAt } from './chart';
-import { cellAt, highestIn, restingAt, widen, type HeightMap } from './heights';
+import { cellAt, highestIn, restingAt, widen, type HeightMap, type Layer } from './heights';
 import type { Crane, Vec3 } from './machines';
 import { angleFor, deg, headAt, rad } from './rig';
 
@@ -175,8 +175,11 @@ export interface Route {
 }
 
 /** 지도에서 자주 보는 두 겹(붐 폭·부재 폭만큼 넓힌 것) — 한 번 만들어 여러 자리에 쓴다. */
-export interface Ground { map: HeightMap; boom: { z: Float32Array; at: Uint32Array }; load: { z: Float32Array; at: Uint32Array } }
-export const groundOf = (map: HeightMap, loadWidth: number): Ground => ({ map, boom: widen(map, BOOM_SIDE), load: widen(map, loadWidth / 2 + 0.3) });
+export interface Ground { map: HeightMap; boom: Layer; load: Layer }
+/** 부재가 지나갈 때 가운데 선에서 옆으로 보는 폭 m. */
+export const loadReach = (width: number): number => width / 2 + 0.3;
+/** `boom` 은 같은 지도로 이미 넓혀 둔 붐 겹(폭이 다른 부재끼리 같이 쓴다). */
+export const groundOf = (map: HeightMap, loadWidth: number, boom?: Layer): Ground => ({ map, boom: boom ?? widen(map, BOOM_SIDE), load: widen(map, loadReach(loadWidth)) });
 
 /** 가까이 있는 두 선분 사이 거리. */
 export function segmentGap(p1: readonly number[], q1: readonly number[], p2: readonly number[], q2: readonly number[]): number {
@@ -360,15 +363,18 @@ export function pairGap(crane: Crane, stands: readonly Stand[], routes: readonly
   return { boom, tail };
 }
 
-/** 모든 검토. `nameOf` 는 걸리는 객체의 이름. 두 대면 항목마다 더 나쁜 크레인의 값. */
-export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: Limits, nameOf: (id: number) => string): { checks: Check[]; routes: (Route | null)[]; use: number | null } {
+/** 검토 하나의 결과: 항목들, 크레인마다의 길, 가장 큰 부하율(정격 밖이면 null). */
+export interface Review { checks: Check[]; routes: (Route | null)[]; use: number | null }
+
+/** 모든 검토. `nameOf` 는 걸리는 객체의 이름, `earlier` 는 먼저 거치한 인양 부재(장비 기준). 두 대면 항목마다 더 나쁜 크레인의 값. */
+export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: Limits, nameOf: (id: number) => string, earlier?: ReadonlySet<number>): Review {
   const { map } = ground, need = needOf(plan), routes = routesFor(crane, plan, ground, limits), found: Check[] = [], two = plan.stands.length > 1;
   const at = (cell: number) => (cell < 0 ? '' : map.id[cell] ? nameOf(map.id[cell]) : '지형');
   const by = (gap: number, limit: number): Grade => (gap < limit / 2 ? 'no' : gap < limit ? 'warn' : 'ok');
   let use: number | null = 0;
   for (const [spot, name] of [[plan.place, '거치'], [plan.pick, '인양']] as const) {
     const c = covered(map, spot, plan.size);
-    if (c) found.push(map.id[c.cell] ? { key: 'cover', grade: 'no', value: `${name} 위치 상부`, note: `${at(c.cell)} — 미시공 부재이면 3D에서 선택해 숨기세요(H).`, cell: c.cell } : { key: 'cover', grade: 'warn', value: `${name} 위치가 지반 하부`, note: '터파기 완료 후 거치하는 조건으로 검토합니다.', cell: c.cell });
+    if (c) found.push(map.id[c.cell] ? { key: 'cover', grade: 'no', value: `${name} 위치 상부`, note: earlier?.has(map.id[c.cell]) ? `${at(c.cell)} — 먼저 거치한 부재입니다. 인양 순서를 변경하세요.` : `${at(c.cell)} — 미시공 부재이면 3D에서 선택해 숨기세요(H).`, cell: c.cell } : { key: 'cover', grade: 'warn', value: `${name} 위치가 지반 하부`, note: '터파기 완료 후 거치하는 조건으로 검토합니다.', cell: c.cell });
   }
   if (!found.length) found.push({ key: 'cover', grade: 'ok', value: '없음' });
   plan.stands.forEach((stand, i) => {
