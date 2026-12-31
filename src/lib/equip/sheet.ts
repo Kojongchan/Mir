@@ -152,7 +152,7 @@ function chartRows(crane: Crane, length: number, radius: number): { radius: numb
 /** 안전 대책 초안: 검토 결과에서 나온 것만 값과 함께. */
 export function safetyNotes(d: Pick<SheetData, 'plan' | 'crane' | 'routes' | 'checks' | 'limits'>): string[] {
   const { plan, routes, checks } = d, r = routes.find(Boolean), out: string[] = [], got = (k: Check['key']) => checks.find((c) => c.key === k);
-  if (r) out.push(`낙하·협착 — 크레인 둘레 ${f1(Math.max(...routes.map((x) => (x ? clearRadius(plan, x) : 0))))} m(빨간 점선) 안은 작업자 밖에 들어가지 못하게 막고, 신호수를 세운다. 매단 부재 아래로 지나가지 않는다.`);
+  if (r) out.push(`낙하·협착 — 크레인 둘레 ${f1(Math.max(...routes.map((x) => (x ? clearRadius(plan, x) : 0))))} m(빨간 점선) 안은 관계자 외 출입을 막고, 신호수를 세운다. 매단 부재 아래로 지나가지 않는다.`);
   out.push(`전도 — 받침 네 곳을 모두 펴고 받침판 아래를 괸다(지금 바닥 높이 차 ${got('level')?.value ?? '—'}). 받침 자리의 지반 지지력은 따로 확인한다.`);
   if (r) out.push(`과부하 — 가장 무거운 때 반경 ${f1(Math.max(...routes.map((x) => x?.load.radius ?? 0)))} m, 하중표의 ${got('load')?.value ?? '—'}. 과부하방지장치를 확인하고 정한 반경 밖으로 붐을 눕히지 않는다.`);
   out.push(`낙하 — 달기기구(와이어·샤클·훅 해지장치)를 작업 전에 점검하고, 지면에서 0.2~0.3 m 들어 멈춘 뒤 균형을 본다. 유도 로프로 부재가 도는 것을 막는다.`);
@@ -201,6 +201,6 @@ ${d.view ? `<figure><h2>3D 화면</h2><img src="${esc(d.view)}" alt=""></figure>
 <h2>검토표</h2><table class="checks"><thead><tr><th>항목</th><th>값</th><th>판정</th></tr></thead><tbody>${checks.map((c) => `<tr><td>${CHECK_NAME[c.key]}${c.who ? ` (${c.who}호)` : ''}</td><td><b>${esc(c.value)}</b>${c.note ? ` <small>${esc(c.note)}</small>` : ''}</td><td><span class="g ${c.grade}">${GRADE_TEXT[c.grade]}</span></td></tr>`).join('')}</tbody></table>
 <h2 style="margin-top:3mm">작업 순서</h2><ol style="font-size:8.8pt"><li>평면도의 자리에 크레인을 세우고 받침을 편다 — 붐 ${lengths}.</li>
 <li>드는 자리에서 부재를 달아${route ? ` ${f1(Math.max(0, route.travel - plan.pick.at[2]))} m` : ''} 들어 올린다 — 부재 윗면에서 훅까지 ${f1(plan.sling)} m.</li>
-<li>${route ? `${two ? '두 크레인이 함께 움직여 옮긴다' : `${swing > 1 ? `${Math.round(swing)}° 돌리고 ` : ''}반경 ${f1(route.frames[0].radius)} → ${f1(route.frames[route.frames.length - 1].radius)} m 로 옮긴다`}. ${esc(key('room')?.note ?? '')}` : '놓는 자리로 옮긴다.'}</li><li>놓는 자리에 내려놓고 고정을 확인한 뒤 달기기구를 푼다.</li></ol>
+<li>${route ? `${two ? '두 크레인이 함께 움직여 옮긴다' : `${swing > 1 ? `${Math.round(swing)}° 돌리고 ` : ''}반경 ${f1(route.frames[0].radius)} → ${f1(route.frames[route.frames.length - 1].radius)} m 로 옮긴다`}. ${esc((key('room')?.note ?? '').replace('옮깁니다', '옮긴다'))}` : '놓는 자리로 옮긴다.'}</li><li>놓는 자리에 내려놓고 고정을 확인한 뒤 달기기구를 푼다.</li></ol>
 <h2 style="margin-top:3mm">덧붙임</h2><div class="memo">${esc(d.memo)}</div><p style="margin:2mm 0 0;font-size:8pt;color:#57534e">무게 근거: ${esc(d.weightHow)}</p></div></div>${foot}</section></body></html>`;
 }
