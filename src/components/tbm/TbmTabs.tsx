@@ -172,7 +172,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
           {canEdit && ctl.equips.filter((r) => !cur.lines.some((l) => l.equip === r.id)).map((r) => (
             <div key={r.id} className="tbm-plan tbm-plan--equip">
               {r.image ? <img src={r.image} alt="" /> : <TbmIcon name="cat-lift" size={16} />}
-              <span><b>장비 운용</b> {r.title} <small>{[r.result?.crane, r.result?.radius ? `작업반경 ${r.result.radius.toFixed(1)} m` : '', r.result?.clear ? `출입통제구역 반경 ${Math.ceil(r.result.clear)} m` : ''].filter(Boolean).join(' · ')}</small></span>
+              <span><b>장비 운용</b> {r.title} <small>{[r.result?.crane, r.result?.radius ? `작업반경 ${r.result.radius.toFixed(1)} m` : '', (r.result?.lifts?.length ?? 1) > 1 ? `부재 ${r.result!.lifts!.length}개 순차 인양` : '', r.result?.clear ? `출입통제구역 반경 ${Math.ceil(r.result.clear)} m` : ''].filter(Boolean).join(' · ')}</small></span>
               <button type="button" className="btn btn--sm btn--primary" title="작업 내용, 출입통제구역, 장비 배치 3D 화면을 한 번에 불러옵니다" onClick={() => ctl.onUseEquip(r)}>작업·위험요인·3D 불러오기</button>
             </div>
           ))}
