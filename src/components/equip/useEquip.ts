@@ -62,6 +62,8 @@ const DECK = 1.55, BLOCK = 0.2;
 const REACH = 72, CELL = 0.3, KEEP = 48;
 /** 오른쪽 창 폭의 반만큼 장면을 왼쪽으로. 창 너비가 NARROW px 이하면 창이 아래에 있다(index.css). */
 const SHIFT = 185, NARROW = 900;
+/** 지반을 찍을 때 화면 1화소가 이보다 크면(m) 먼저 확대한다 · 그때 다가가는 거리 m. */
+const GRAIN = 0.35, CLOSE = 120;
 /** 장비 기준에서 처음 세울 크레인. */
 const FIRST = 'mobile-200';
 const NONE: Found[] = [], SETTLED: Clock = { k: 0, t: 1 };
@@ -512,11 +514,22 @@ export function useEquip(host: EquipHost) {
     const size = members[heavy]?.size ?? member?.size;
     setYard((prev) => { const t = turn ?? prev?.turn ?? member?.place.turn ?? 0, low = map && size ? layingAt(map, x, y, t, size[0], Math.max(2.5, size[1])) : NaN; return { at: [x, y, Number.isNaN(low) || Math.abs(low - z) > 3 ? z : low], turn: t }; });
   }, [map, member, members, heavy]);
+  /** 멀리서 찍으면 위치가 몇 m 씩 어긋난다 — 그때는 놓지 않고 그곳으로 확대만 하고, 다시 찍게 한다. */
+  const closer = useCallback((x: number, y: number, p: readonly number[]): boolean => {
+    const a = viewer.rayAt(x, y), b = viewer.rayAt(x, y + 1), d = p.map((v, i) => a.from[i] - v);
+    if (Math.hypot(...d) * Math.hypot(...a.dir.map((v, i) => v - b.dir[i])) < GRAIN) return false;
+    const run = Math.hypot(d[0], d[1]) || 1, up = Math.min(rad(60), Math.max(rad(30), Math.atan2(d[2], run))), out = CLOSE * Math.cos(up);
+    viewer.lookAt(viewer.modelToScene(p[0] + (d[0] / run) * out, p[1] + (d[1] / run) * out, p[2] + CLOSE * Math.sin(up)), viewer.modelToScene(p[0], p[1], p[2]), true, window.innerWidth > NARROW ? SHIFT : 0);
+    setTip('클릭한 곳으로 확대했습니다. 이 화면에서 정확한 위치를 클릭하세요.');
+    return true;
+  }, [viewer]);
   useEffect(() => {
     clicks.current = picking && picking !== 'member' ? (x, y) => {
       const v = at.current.viewer, hit = v.pick(x, y);
       if (!hit) return true;
       const p = v.sceneToModel(hit.point.x, hit.point.y, hit.point.z);
+      if (closer(x, y, p)) return true;
+      setTip('');
       if (picking === 'yard') { moveYard(p[0], p[1], p[2]); setPicking(null); }
       else if (picking === 'stand' && way === 'crane') {
         const first = !full;
@@ -532,7 +545,7 @@ export function useEquip(host: EquipHost) {
       return true;
     } : null;
     return () => { clicks.current = null; };
-  }, [clicks, picking, active, way, full, pair, stands, members, putStand, moveStand, moveYard, lineKv, lineHigh]);
+  }, [clicks, picking, active, way, full, pair, stands, members, closer, putStand, moveStand, moveYard, lineKv, lineHigh]);
   useEffect(() => { if (picking !== 'line' && lineStart.current) { lineStart.current = null; setNote(''); } }, [picking]);
   // Esc: 찍기를 그만둔다(통합모델의 「선택 해제」보다 먼저). 부재 기준의 처음 화면에서는 부재를 고르는 것밖에 없으니 둔다.
   useEffect(() => {

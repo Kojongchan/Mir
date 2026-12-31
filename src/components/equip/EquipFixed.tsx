@@ -10,8 +10,9 @@ import type { Equip } from './useEquip';
 
 /** 투입 장비: 대수와 기종. */
 export function CranePick({ eq }: { eq: Equip }) {
-  const { crane, pair } = eq, all = [...eq.cranes].sort((a, b) => maxLoad(a) - maxLoad(b)), name = (c: Crane) => `${c.name} · ${c.model}`;
-  const options = (kind: Crane['kind']) => all.filter((c) => c.kind === kind).map((c) => <option key={c.id} value={c.id}>{name(c)}</option>);
+  const { crane, pair } = eq, name = (c: Crane) => `${c.name} · ${c.model}`;
+  // 목록 순서 = 호칭 톤수(machines.json). 하중표의 최대값은 제조사가 낸 조건마다 달라 순서가 뒤섞인다.
+  const options = (kind: Crane['kind']) => eq.cranes.filter((c) => c.kind === kind).map((c) => <option key={c.id} value={c.id}>{name(c)}</option>);
   return (
     <div className="equip-pick">
       <span className="mir-seg" role="group" aria-label="크레인 대수">
@@ -28,7 +29,7 @@ export function CranePick({ eq }: { eq: Equip }) {
 
 export function FixedCraneStep({ eq }: { eq: Equip }) {
   const { crane, pair, compare, stands } = eq, fits = compare.filter((c) => c.use !== null && !c.why), rest = compare.filter((c) => !fits.includes(c) && c.crane.id !== crane?.id);
-  const cards = compare.filter((c) => fits.includes(c) || c.crane.id === crane?.id).sort((a, b) => maxLoad(a.crane) - maxLoad(b.crane));
+  const cards = compare.filter((c) => fits.includes(c) || c.crane.id === crane?.id);
   return (
     <div className="equip-step">
       <h4>투입 장비</h4>
