@@ -284,6 +284,13 @@ test('작업계획서: 평면도·입면도·검토표가 들어가고, 글은 �
   const out = Math.max(...routes[0].frames.map((f) => f.radius)); near(Sheet.clearRadius(plan, routes[0]), out + Math.hypot(10, 1.5) / 2 + 1, 1e-9);
 });
 
+test('입면도: 두 대면 뒤에 선 크레인의 붐 끝까지 그림에 들어온다', () => {
+  // 2호는 멀리서 붐을 눕히고(무거운 쪽), 1호는 가까이서 붐을 세운다 — 1호의 붐 끝이 더 높다.
+  const m = crane('mobile-250'), map = site(140, piers), plan = { ...girder, machine: m.id, stands: [{ at: [13, -3, 0], turn: 0, length: 2 }, { at: [-13, -9, 0], turn: 0, length: 2 }] };
+  const { routes } = L.checkLift(m, plan, L.groundOf(map, 1.1), limits, () => ''), tips = routes.map((r, i) => R.headAt(m, plan.stands[i].length, r.angles.at(-1)).height), f = Sheet.sideFrame({ crane: m, plan, routes, map }, 1, ...Sheet.SIDE_MM);
+  assert.ok(tips[0] > tips[1] + 1, `${tips}`); assert.ok(f.bottom + f.size[1] > Math.max(...tips) + 2, `${f.bottom + f.size[1]} · ${tips}`);
+});
+
 test('넣은 하중표: 붐 길이는 표대로, 모양은 가장 가까운 길이로', () => {
   const m = crane('mobile-100'), own = C.withChart(m, '협력사 장비', [{ length: 12, radii: [3, 5], loads: [90, 60] }, { length: 30, radii: [6, 10], loads: [40, 25] }]);
   assert.deepEqual(own.boom.lengths, [12, 30]); assert.deepEqual(own.boom.draw, [0, 5]);

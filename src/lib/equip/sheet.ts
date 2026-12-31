@@ -69,7 +69,9 @@ export function sideFrame({ crane, plan, routes, map }: Pick<SheetData, 'crane' 
   const x0 = Math.min(...along, -(crane.tail ?? 4)) - 1.5, x1 = Math.max(...along, f.radius) + 2.5;
   let low = 0;
   for (let x = x0; x <= x1; x += 1) { const z = heightAt(map, st.at[0] + x * u[0], st.at[1] + x * u[1]); if (!Number.isNaN(z)) low = Math.min(low, z - st.at[2]); }
-  const y0 = Math.max(low, -10) - 3.6, y1 = head.height + 2.5, s = Math.max((x1 - x0) / w, (y1 - y0) / h), size: [number, number] = [w * s, h * s], mid = (x0 + x1) / 2;
+  // 두 대면 뒤에 선 크레인의 붐 끝도 잘리지 않게.
+  const top = Math.max(...routes.map((o, j) => (o && plan.stands[j] ? headAt(crane, plan.stands[j].length, o.angles[o.angles.length - 1]).height + plan.stands[j].at[2] - st.at[2] : 0)));
+  const y0 = Math.max(low, -10) - 3.6, y1 = Math.max(head.height, top) + 2.5, s = Math.max((x1 - x0) / w, (y1 - y0) / h), size: [number, number] = [w * s, h * s], mid = (x0 + x1) / 2;
   return { at: [st.at[0] + mid * u[0], st.at[1] + mid * u[1], st.at[2] + y0 + size[1] / 2], look, size, depth: [front + 0.6, 30], left: mid - size[0] / 2, bottom: y0 };
 }
 
