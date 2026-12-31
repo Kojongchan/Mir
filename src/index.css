@@ -11087,6 +11087,14 @@ textarea.input {
 .view-more h4 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--color-text-tertiary); }
 .view-more__row { display: flex; flex-wrap: wrap; gap: 6px; }
 .view-more select { max-width: 200px; }
+/* 좁은 창: 단추 사이를 줄여 「더보기」·「준비」가 화면 밖으로 밀리지 않게 */
+@media (max-width: 1179px) {
+  .view-tools { gap: 0; }
+  .view-tools > .btn,
+  .view-more > summary.btn,
+  .view-tools > .mir-seg .btn { padding-inline: 6px; }
+  .threed-test--slim .sim-setup__target-chip { max-width: 140px; }
+}
 
 /* 왼쪽 떠 있는 단추 */
 .view-rail { position: absolute; left: 10px; top: 10px; z-index: 26; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--color-bg-elevated); border: 1px solid var(--color-border-default); border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); }
