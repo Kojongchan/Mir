@@ -9,7 +9,7 @@ import type { Crane, Vec3 } from './machines';
 import { headAt, rad } from './rig';
 
 /** 장비 기준(D59): 인양 순서의 부재 하나. 중량을 모르면 plan 이 없다. */
-export interface SheetLift { name: string; load: number; plan: LiftPlan | null; routes: readonly (Route | null)[]; checks: readonly Check[] | null; use: number | null }
+export interface SheetLift { name: string; load: number; /** 단면 높이 m(없으면 plan.size[2]). */ depth?: number; plan: LiftPlan | null; routes: readonly (Route | null)[]; checks: readonly Check[] | null; use: number | null }
 
 export interface SheetData {
   site: string;
@@ -30,6 +30,8 @@ export interface SheetData {
   /** 장비 기준이면 인양 순서대로의 부재 전부 — 위의 member·plan·checks·routes 는 그 가운데 가장 불리한 `main` 번째다. */
   lifts?: readonly SheetLift[];
   main?: number;
+  /** 상세 모델 데이터를 일부 받지 못한 채 검토했다. */
+  rough?: boolean;
   /** 평면도(planFrame)·입면도(sideFrame)의 실제 모델 그림(데이터 주소). */
   planPic: string | null;
   sidePic: string | null;
@@ -224,7 +226,7 @@ function liftTable(d: SheetData, from: number): string {
     const k = from + i, { plan: p, checks } = l, name = `<td>${k + 1}</td><td class="l">${esc(l.name)}</td>`;
     if (!p) return `<tr>${name}<td colspan="8" class="l">부재 중량 미입력 — 검토하지 않음</td><td>—</td><td></td></tr>`;
     const heavy = heaviest(l.routes), r = l.routes[heavy], can = r && ratedAt(crane.chart.columns[p.stands[heavy].length], r.load.radius), base = Math.min(...p.stands.map((s) => s.at[2]));
-    return `<tr${k === d.main ? ' class="is"' : ''}>${name}<td>${p.size.map((v) => f1(v)).join(' × ')}</td><td>${f1(p.load)}</td><td>${f1(needOf(p))}</td><td>${pair(l.routes.map((x) => x?.frames[0].radius))}</td><td>${pair(l.routes.map((x) => x?.frames[x.frames.length - 1].radius))}</td><td>${f1(p.place.at[2] - base)}</td><td>${can ? f1(can) : '정격 밖'}</td><td><b>${l.use === null ? '—' : `${Math.round(l.use * 100)} %`}</b></td><td>${checks ? `<span class="g ${worst(checks)}">${GRADE_TEXT[worst(checks)]}</span>` : '—'}</td><td class="l">${checks ? esc(reason(checks)) : ''}</td></tr>`;
+    return `<tr${k === d.main ? ' class="is"' : ''}>${name}<td>${[p.size[0], p.size[1], l.depth ?? p.size[2]].map((v) => f1(v)).join(' × ')}</td><td>${f1(p.load)}</td><td>${f1(needOf(p))}</td><td>${pair(l.routes.map((x) => x?.frames[0].radius))}</td><td>${pair(l.routes.map((x) => x?.frames[x.frames.length - 1].radius))}</td><td>${f1(p.place.at[2] - base)}</td><td>${can ? f1(can) : '정격 밖'}</td><td><b>${l.use === null ? '—' : `${Math.round(l.use * 100)} %`}</b></td><td>${checks ? `<span class="g ${worst(checks)}">${GRADE_TEXT[worst(checks)]}</span>` : '—'}</td><td class="l">${checks ? esc(reason(checks)) : ''}</td></tr>`;
   }).join('');
   const stands = d.plan.stands.map((s, i) => ({ svg: d.lifts!.length <= CURVE ? curveSvg(d, i, two ? 133 : 160, 72) : '', name: `정격총하중 곡선 — ${two ? `${i + 1}호기, ` : ''}붐 길이 ${f1(crane.boom.lengths[s.length])} m` })).filter((c) => c.svg);
   return `<table class="lifts"><thead><tr>${['인양<br>순서', '인양 부재', '규격 L × B × H<br>(m)', '부재 중량<br>(t)', '총 인양하중<br>(t)', '작업반경<br>인양 (m)', '작업반경<br>거치 (m)', '거치 높이<br>(m)', '정격총하중<br>(t)', '부하율', '판정', '비고'].map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>
@@ -263,7 +265,7 @@ ${row('작업 조건', esc(crane.chart.setup.ko ?? crane.chart.source))}
 ${row('붐 길이·반경', `붐 길이 ${f1(crane.boom.lengths[stand.length])} m · 최대 부하 시 작업반경 ${route ? f1(route.load.radius) : '—'} m`)}
 ${row('정격총하중', `${can === null ? '정격 범위 밖' : `${f1(can)} t`} → 부하율 <b>${route?.load.use != null ? `${Math.round(route.load.use * 100)} %` : '—'}</b> (기준 ${Math.round(limits.use * 100)} % 이하)`)}
 ${row('설치 위치', `${plan.stands.map((s, i) => `${two ? `${i + 1}호기 ` : ''}X ${f1(s.at[0])}, Y ${f1(s.at[1])}, 지반고 ${f1(s.at[2])}`).join('<br>')} <small>(모델 좌표, m)</small>`)}
-${row('검토 결과', `<span class="g ${g}">${GRADE_TEXT[g]}</span>${why ? ` <small>${esc(why)}${lifts ? ' (부재별 검토 3쪽)' : ''}</small>` : ''}`)}
+${row('검토 결과', `<span class="g ${g}">${GRADE_TEXT[g]}</span>${why ? ` <small>${esc(why)}${lifts ? ' (부재별 검토 3쪽)' : ''}</small>` : ''}${d.rough ? '<br><b style="color:#b91c1c">상세 모델 데이터 일부 미수신 — 재검토 필요</b>' : ''}`)}
 </table>${rows.length ? `<h2 style="margin-top:2.5mm">정격총하중표 — 붐 길이 ${f1(crane.boom.lengths[stand.length])} m <small>(${esc(crane.chart.source)})</small></h2><table class="load"><tr><th>작업반경(m)</th>${rows.map((r) => `<td${r.used ? ' class="is"' : ''}>${r.radius}</td>`).join('')}</tr><tr><th>정격총하중(t)</th>${rows.map((r) => `<td${r.used ? ' class="is"' : ''}>${r.load}</td>`).join('')}</tr></table>` : ''}</div></div>${foot}</section>
 <section class="page"><header><h1 style="font-size:13pt">${esc(d.title)}</h1><p>${esc(date)}</p></header><div class="p2"><div>
 ${d.view ? `<figure><h2>장비 배치 3D${lifts ? ' <small>(부재 색상 — 녹색 적합 · 황색 주의 · 적색 부적합, 청색 거치 중)</small>' : ''}</h2><img src="${esc(d.view)}" alt=""></figure>` : ''}

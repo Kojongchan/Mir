@@ -3,7 +3,7 @@
  */
 import type { Spot } from '../../lib/equip/lift';
 import type { Vec3 } from '../../lib/equip/machines';
-import { lieOf, planBox, weightOf, type PropRow, type Weight } from '../../lib/equip/member';
+import { lieOf, matches, planBox, weightOf, type PropRow, type Weight } from '../../lib/equip/member';
 import type { ModelTree } from '../../viewer/ModelTree';
 import type { TilesViewer } from '../../viewer2/TilesViewer';
 import type { ObjectProps } from '../model/PropertyPanel';
@@ -31,6 +31,8 @@ export interface Member {
   /** 거치된 형상(모델 좌표): 세모꼴의 점과 색. */
   points: Float32Array;
   colours: Float32Array;
+  /** 상세 형상을 끝까지 받지 못했다 — 규격·위치가 어림이다. */
+  loose: boolean;
 }
 
 /** 요소와 그 속성 줄(가까운 마디부터). */
@@ -39,8 +41,8 @@ export interface Element { id: number; rows: PropRow[] }
 const IS_ELEMENT = /^(체적|volume|IfcGUID)$/i;
 /** 트리의 큰 마디를 골랐을 때 펼쳐 볼 형상 마디 수. */
 const SPREAD = 400;
-/** 화면 밖의 부재를 한 번에 받아 올 구역의 크기 m, 그때의 형상 오차 m. */
-const PATCH = 90, FINE = 0.08;
+/** 상세 형상을 한 번에 받아 올 구역의 크기 m, 그때의 형상 오차 m. 화면에 와 있는 형상이 원본의 상자(objects.bin)와 SAME m 넘게 다르면 아직 거친 단계다. */
+const PATCH = 90, FINE = 0.04, SAME = 0.05;
 
 /** 형상 마디에는 재료만 있고 체적은 그 위 요소에 있다 — 가까운 것부터 올라가며 모은다. 요소를 못 찾으면 `found` 가 거짓. */
 async function climb(host: ModelHost, id: number): Promise<Element & { found: boolean }> {
@@ -99,26 +101,27 @@ export function freshShapes(host: ModelHost, members: readonly Member[]): { poin
 
 /**
  * 요소 묶음마다 부재 하나를 읽는다. `live` 가 거짓이 되면(그 사이 다른 일을 시작함) null. `was` 는 저장된 계획의 위치 — 모델에서 못 읽을 때 쓴다.
- * 화면 밖의 부재는 그 자리를 위에서 보며 형상을 받아 온다.
+ * 규격은 원본과 같은 형상으로만 잰다: 화면 밖이거나 멀어서 거친 단계로 와 있는 부재는 그 자리를 위에서 보며 상세 형상을 받아 온다.
  */
 export async function readMembers(host: ModelHost, groups: readonly (readonly Element[])[], live: () => boolean, was?: readonly { place: Spot; size: Vec3 }[]): Promise<Member[] | null> {
-  const { viewer, tree } = host, sets = groups.map((g) => new Set(g.flatMap((e) => tree.subtree(e.id)))), shapes = shapesOf(host, sets);
-  const lost = () => sets.flatMap((_, k) => (shapes[k].points.length ? [] : [k]));
-  const boxes = lost().length ? await host.boxes()?.catch(() => null) ?? null : null;
+  const { viewer, tree } = host, sets = groups.map((g) => new Set(g.flatMap((e) => tree.subtree(e.id)))), shapes = shapesOf(host, sets), loose = new Set<number>();
+  const boxes = await host.boxes()?.catch(() => null) ?? null, real = sets.map((s) => (boxes ? boxOf(boxes, s) : null));
   if (!live()) return null;
+  const poor = (k: number) => { const { points } = shapes[k], b = real[k]; return !points.length || (!!b && !matches(points, b, SAME)); };
   if (boxes) {
     // 가까운 것끼리 묶어 한 구역씩 — 멀리 떨어진 부재를 한꺼번에 덮는 큰 구역을 곱게 받지 않게.
-    const gone = lost().flatMap((k) => { const b = boxOf(boxes, sets[k]); return b ? [{ k, b }] : []; }).sort((a, b) => a.b[0] - b.b[0] || a.b[1] - b.b[1]), patches: { of: number[]; b: number[] }[] = [];
+    const gone = real.flatMap((b, k) => (b && poor(k) ? [{ k, b }] : [])).sort((a, b) => a.b[0] - b.b[0] || a.b[1] - b.b[1]), patches: { of: number[]; b: number[] }[] = [];
     for (const { k, b } of gone) {
       const fits = patches.find((p) => Math.max(p.b[2], b[3]) - Math.min(p.b[0], b[0]) <= PATCH && Math.max(p.b[3], b[4]) - Math.min(p.b[1], b[1]) <= PATCH);
       if (fits) { fits.of.push(k); fits.b = [Math.min(fits.b[0], b[0]), Math.min(fits.b[1], b[1]), Math.max(fits.b[2], b[3]), Math.max(fits.b[3], b[4])]; } else patches.push({ of: [k], b: [b[0], b[1], b[3], b[4]] });
     }
     for (const { of, b } of patches) {
-      const some = of.map((k) => sets[k]), geo = await viewer.objectMeshIn([b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2], new Set(some.flatMap((s) => [...s])), FINE);
-      if (!live()) { geo?.dispose(); return null; }
-      if (geo) shapesOf(host, some, geo).forEach((s, i) => { shapes[of[i]] = s; });
+      const some = of.map((k) => sets[k]), got = await viewer.objectMeshIn([b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2], new Set(some.flatMap((s) => [...s])), FINE);
+      if (!live()) { got?.mesh?.dispose(); return null; }
+      if (got?.mesh) shapesOf(host, some, got.mesh).forEach((s, i) => { if (s.points.length) shapes[of[i]] = s; });
+      if (!got?.whole) for (const k of of) if (poor(k)) loose.add(k);
     }
-    for (const k of lost()) { const b = was?.[k] ? null : boxOf(boxes, sets[k]), points = b && boxPoints(b); if (points) shapes[k] = { points, colours: points.map(() => 0.6) }; }
+    real.forEach((b, k) => { if (b && !shapes[k].points.length && !was?.[k]) { const points = boxPoints(b); shapes[k] = { points, colours: points.map(() => 0.6) }; } });
   }
   return groups.map((own, k): Member => {
     const { points, colours } = shapes[k], now = points.length ? planBox(points) : null, old = was?.[k], box = now ?? (old && { at: old.place.at, turn: old.place.turn, size: old.size }), lie = now ? lieOf(points, now) : box && { depth: box.size[2], rise: 0 };
@@ -126,7 +129,7 @@ export async function readMembers(host: ModelHost, groups: readonly (readonly El
     const known = own.map((e) => weightOf(e.rows)).filter((w): w is Weight => !!w), ids = own.map((e) => e.id);
     return {
       key: ids.join(), ids, all: sets[k], name: `${tree.name(ids[0])}${ids.length > 1 ? ` 외 ${ids.length - 1}개` : ''}`,
-      size: box.size.map((v) => Math.max(0.1, v)) as Vec3, place: { at: box.at, turn: box.turn }, depth: lie.depth, rise: lie.rise, points: new Float32Array(points), colours: new Float32Array(colours),
+      size: box.size.map((v) => Math.max(0.1, v)) as Vec3, place: { at: box.at, turn: box.turn }, depth: lie.depth, rise: lie.rise, points: new Float32Array(points), colours: new Float32Array(colours), loose: loose.has(k),
       weight: known.length ? { t: known.reduce((s, w) => s + w.t, 0), how: ids.length === 1 ? known[0].how : `부재 ${ids.length}개 합계${known.length < ids.length ? ` — ${ids.length - known.length}개는 체적 정보가 없어 제외` : ''}` } : null,
     };
   });

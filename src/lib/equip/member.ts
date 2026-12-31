@@ -86,6 +86,13 @@ export function planBox(points: ArrayLike<number>): { at: Vec3; turn: number; si
   return { at: [mu * c - mv * s, mu * s + mv * c, low], turn: turn > 90 ? turn - 180 : turn, size: [Math.max(lu, lv), Math.min(lu, lv), high - low] };
 }
 
+/** 받아 온 형상이 원본의 상자 [x0, y0, z0, x1, y1, z1] 와 `within` m 안에서 같은가 — 거친 단계의 형상은 몇십 cm 씩 어긋난다. */
+export function matches(points: ArrayLike<number>, box: ArrayLike<number>, within: number): boolean {
+  const u = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i++) { const a = i % 3; u[a] = Math.min(u[a], points[i]); u[a + 3] = Math.max(u[a + 3], points[i]); }
+  return u.every((v, i) => Math.abs(v - box[i]) <= within);
+}
+
 /** 비탈지게 놓인 부재: 양 끝에서 잰 단면 높이와, 한쪽 끝에서 다른 쪽까지 오르는 높이(m). `size[2]` 는 둘을 합친 상자 높이다. */
 export function lieOf(points: ArrayLike<number>, box: { at: Vec3; turn: number; size: Vec3 }): { depth: number; rise: number } {
   const c = Math.cos((box.turn * Math.PI) / 180), s = Math.sin((box.turn * Math.PI) / 180), half = box.size[0] / 2, zone = Math.max(0.05, box.size[0] * 0.03), ends = [[Infinity, -Infinity], [Infinity, -Infinity]];

@@ -7,7 +7,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import CameraControls from 'camera-controls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, MeshBasicMaterial, Object3D as SceneObject, PlaneGeometry } from 'three';
-import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace } from 'three';
+import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace, type Camera } from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -25,6 +25,7 @@ import {
 import { WorkerFigure } from './avatar';
 import { MarkLayer } from './marks';
 import type { BimMark } from '../lib/bimView';
+import { settled, type TileNode } from './arrive';
 import type { HeightMap } from '../lib/equip/heights';
 import { CollisionIndex } from './collision';
 import type { MeshBVH } from 'three-mesh-bvh';
@@ -464,6 +465,32 @@ export class TilesViewer {
       const st = (tiles as unknown as { stats: TileStats & { queued?: number } }).stats;
       quiet = loading(tiles) || st.downloading > 0 || st.parsing > 0 || (st.queued ?? 0) > 0 ? 0 : quiet + 1;
     }
+  }
+
+  /**
+   * `cam`(setCamera 로 더한 것)이 보는 곳에 그 정밀도의 형상이 다 올라왔으면 참 — 재는 데 쓸 형상은 settle 이 아니라 이것으로 기다린다: settle 은
+   * 시간이 다 돼도, 보관 한도가 차거나 받기에 실패해도 그냥 끝난다. `maxMs` 가 지나거나 멈추면 거짓. `onLeft` 는 기다리는 동안 받고 있는 타일 수.
+   */
+  private async arrive(cam: Camera, maxMs: number, signal?: AbortSignal, onLeft?: (left: number) => void): Promise<boolean> {
+    const tiles = this.tiles, start = performance.now(), MB = 1048576;
+    if (!tiles) return false;
+    const inner = tiles as unknown as { root: TileNode | null; frameCount: number; cameras: Camera[]; cameraInfo: { frustum: unknown; pixelSize: number }[]; stats: TileStats & { queued: number; refused: number } }, most = Math.max(tiles.lruCache.maxBytesSize, Math.min(tiles.lruCache.maxBytesSize * 2, 1536 * MB));
+    let seen = inner.frameCount, ready = 0, raised = false;
+    try {
+      while (performance.now() - start < maxMs && !signal?.aborted && this.tiles === tiles) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        this.needsUpdate = this.dirty = true;
+        if (inner.frameCount === seen) continue; // 느린 PC: 더한 카메라로 아직 훑지 않았다
+        seen = inner.frameCount;
+        const info = inner.cameraInfo[inner.cameras.indexOf(cam)], st = inner.stats;
+        // 라이브러리의 셈 그대로(calculateTileViewError) — 곱으로 바꾸면 끝자리가 달라 경계의 타일을 끝없이 기다린다.
+        ready = info?.pixelSize && settled(inner.root, info.frustum, error => error / info.pixelSize <= tiles.errorTarget) ? ready + 1 : 0;
+        if (ready >= 2) return true;
+        onLeft?.(Math.max(1, st.queued + st.downloading + st.parsing + st.refused));
+        if (!ready && st.refused > 0 && tiles.lruCache.maxBytesSize < most) { tiles.lruCache.maxBytesSize = Math.min(most, tiles.lruCache.maxBytesSize + 128 * MB); raised = true; } // 보관 한도 때문에 못 받는 것: 기다리는 동안만 늘린다
+      }
+      return false;
+    } finally { if (raised && this.tiles === tiles) this.applyProfile(tiles); }
   }
 
   /**
@@ -1387,12 +1414,15 @@ export class TilesViewer {
     return { cam, top, reach, off: () => { tiles.deleteCamera(cam); this.needsUpdate = this.dirty = true; } };
   }
 
-  /** objectMesh 와 같되, 화면 밖이라 타일을 받지 않은 객체도 — 그 구역(모델 좌표)을 위에서 보며 받은 뒤 떼어 온다. */
-  async objectMeshIn(area: readonly [number, number, number, number], ids: ReadonlySet<number>, detail = 0.05, maxWait = 8000): Promise<BufferGeometry | null> {
+  /**
+   * objectMesh 와 같되 오차 `detail` m 까지 — 화면 밖이거나 멀어서 거친 단계로 와 있는 객체도, 그 구역(모델 좌표)을 위에서 보며 받은 뒤 떼어 온다.
+   * `whole` 이 거짓이면 `maxWait` 안에 다 오지 않아 아직 거친 형상이다.
+   */
+  async objectMeshIn(area: readonly [number, number, number, number], ids: ReadonlySet<number>, detail = 0.05, maxWait = 40000): Promise<{ mesh: BufferGeometry | null; whole: boolean } | null> {
     const tiles = this.tiles;
     if (!tiles) return null;
     const eye = this.above(tiles, area, detail);
-    try { await this.settle(maxWait); return this.tiles === tiles ? this.objectMesh(ids) : null; } finally { eye.off(); }
+    try { const whole = await this.arrive(eye.cam, maxWait); return this.tiles === tiles ? { mesh: this.objectMesh(ids), whole } : null; } finally { eye.off(); }
   }
 
   /**
@@ -1400,17 +1430,18 @@ export class TilesViewer {
    * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
    * `peel` 이면 그 네모(모델 좌표)를 여러 번 읽어 뺄 것을 더 찾고(`find` 가 돌려준 객체 — peeled), 마지막 지도에서도 뺀다.
    * `reveal` 은 화면에서는 숨겨 두었지만 여기서는 있는 것으로 볼 객체(앞서 읽은 결과로 스스로 숨긴 것) — 읽을 때마다 묻는다.
+   * `whole` 이 거짓이면 `maxWait` 안에 타일이 다 오지 않아 거친 단계가 섞인 지도다. `onLeft` 는 기다리는 동안 남은 타일 수.
    */
-  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], reveal, peel, maxWait = 12000, signal }: {
-    detail?: number; without?: Iterable<number>; reveal?: () => Iterable<number>; maxWait?: number; signal?: AbortSignal;
+  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], reveal, peel, maxWait = 60000, signal, onLeft }: {
+    detail?: number; without?: Iterable<number>; reveal?: () => Iterable<number>; maxWait?: number; signal?: AbortSignal; onLeft?: (left: number) => void;
     peel?: { area: readonly [number, number, number, number]; find: (look: (without: Iterable<number>) => HeightMap) => number[] };
-  } = {}): Promise<{ map: HeightMap; peeled: number[] } | null> {
+  } = {}): Promise<{ map: HeightMap; peeled: number[]; whole: boolean } | null> {
     const tiles = this.tiles;
     if (!tiles || !this.pickMaterial || !this.state) return null;
     const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell));
     const { cam, top, reach, off } = this.above(tiles, [x0, y0, x0 + w * cell, y0 + h * cell], detail);
     try {
-      await this.settle(maxWait, signal);
+      const whole = await this.arrive(cam, maxWait, signal, onLeft);
       if (signal?.aborted || this.tiles !== tiles || !this.pickMaterial) return null;
       const r = this.renderer;
       /** 지도의 칸 네모(왼쪽 아래 i, j 와 칸 수)만 그려 읽는다. */
@@ -1449,7 +1480,7 @@ export class TilesViewer {
         const n = Math.max(1, clamp(Math.ceil((peel.area[2] - x0) / cell), w) - i0), m = Math.max(1, clamp(Math.ceil((peel.area[3] - y0) / cell), h) - j0);
         peeled = peel.find(more => read([...fixed, ...more], i0, j0, n, m));
       }
-      return { map: read([...fixed, ...peeled]), peeled };
+      return { map: read([...fixed, ...peeled]), peeled, whole };
     } finally { off(); }
   }
 
@@ -1459,7 +1490,7 @@ export class TilesViewer {
    * `at` 그림 가운데 · `look` 보는 방향 · `up` 그림의 위쪽(모델 좌표), `depth` 가운데에서 [앞, 뒤]로 그릴 깊이 m, `px` 그림 폭 화소.
    * `staged` 는 그리는 동안만 장비를 알맞은 자세로 두는 일.
    */
-  async drawing({ at, look, up, size, depth, px, clear = false, staged = draw => draw(), maxWait = 12000 }: {
+  async drawing({ at, look, up, size, depth, px, clear = false, staged = draw => draw(), maxWait = 30000 }: {
     at: readonly number[]; look: readonly number[]; up: readonly number[]; size: readonly [number, number]; depth: readonly [number, number]; px: number; clear?: boolean;
     staged?: (draw: () => void) => void; maxWait?: number;
   }): Promise<Blob | null> {
@@ -1477,7 +1508,7 @@ export class TilesViewer {
     tiles.setResolution(cam, W / perPx, H / perPx);
     this.needsUpdate = this.dirty = true;
     try {
-      await this.settle(maxWait);
+      await this.arrive(cam, maxWait);
       if (this.tiles !== tiles) return null;
       const r = this.renderer, pass = new OutlinePass(4), target = new WebGLRenderTarget(w, h), background = this.scene.background, pixels = new Uint8Array(w * h * 4);
       pass.setSize(w, h);

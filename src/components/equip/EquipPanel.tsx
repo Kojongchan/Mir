@@ -87,7 +87,7 @@ export function EquipPanel({ eq, canEdit, onLook, onSheet }: { eq: Equip; canEdi
       )}
       {(eq.note || eq.reading || eq.finding || eq.error) && (
         <p className={`equip-note${eq.error ? ' is-error' : ''}`} role={eq.error ? 'alert' : 'status'}>
-          {eq.error || <><i className="equip-spin" aria-hidden />{eq.note || (eq.reading ? '주변 지형·구조물 검토 중…' : fixed ? '설치 가능 위치 검토 중…' : `적정 크레인 검토 중…${eq.found.length ? ` ${eq.found.length}개 기종 완료` : ''}`)}</>}
+          {eq.error || <><i className="equip-spin" aria-hidden />{eq.note || (eq.reading ? `주변 지형·구조물 검토 중…${eq.left ? ` 상세 모델 ${eq.left}개 수신 대기` : ''}` : fixed ? '설치 가능 위치 검토 중…' : `적정 크레인 검토 중…${eq.found.length ? ` ${eq.found.length}개 기종 완료` : ''}`)}</>}
           {eq.error && <button type="button" className="ic-only" aria-label="알림 닫기" onClick={() => eq.setError('')}><UiIcon name="x" size={14} /></button>}
         </p>
       )}
@@ -182,6 +182,7 @@ function CheckStep({ eq, onLook }: { eq: Equip; onLook: (c: Check) => void }) {
   return (
     <div className="equip-step">
       <div className={`equip-verdict is-${grade}`}><b>{MARK[grade]}</b><div><strong>{grade === 'ok' ? '검토 결과: 적합' : grade === 'warn' ? '검토 결과: 주의' : `검토 결과: 부적합${many ? ' 부재 있음' : '(인양 불가)'}`}</strong><span className="tabular">{many ? `인양 부재 ${lifts.length}개 — 적합 ${count('ok')} · 주의 ${count('warn')} · 부적합 ${count('no')}` : reason(review!.checks) || `부하율 ${pct(review!.use ?? 0)}`}</span></div></div>
+      {eq.rough && <p className="equip-rough"><span>상세 모델 데이터를 일부 받지 못한 상태의 검토 결과입니다.</span><button type="button" className="btn btn--sm" disabled={eq.reading} onClick={eq.again}>다시 검토</button></p>}
       {many && <><LiftChips eq={eq} /><p className="equip-now"><b>{eq.cur + 1}번 부재 {eq.member?.name}</b>{own ? <span className={`equip-grade is-${own}`}>{GRADE_TEXT[own]}</span> : <span className="muted">부재 중량 미입력</span>}{own && reason(review.checks) && <small className="muted">{reason(review.checks)}</small>}</p></>}
       <ul className="equip-checks">
         {(review?.checks ?? []).map((c) => (

@@ -11299,6 +11299,9 @@ textarea.input {
 .equip-member strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .equip-hint { margin: -3px 0 0; font-size: 11.5px; line-height: 1.5; }
 .equip-hint a { color: var(--accent); text-underline-offset: 2px; }
+.equip-rough { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: #fef3c7; color: #78350f; font-size: 12px; line-height: 1.45; }
+.equip-rough .btn { flex: none; }
+[data-theme='dark'] .equip-rough { background: #422006; color: #fde68a; }
 .equip-num { display: grid; grid-template-columns: minmax(0, 1fr) 96px 22px; align-items: center; gap: 6px; }
 .equip-num input, .equip-num select { width: 100%; height: 28px; padding: 0 8px; text-align: right; }
 .equip-num select { grid-column: 2 / 4; text-align: left; }

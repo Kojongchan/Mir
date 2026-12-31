@@ -440,3 +440,31 @@ test('장비 기준: 작업계획서 — 가장 불리한 부재 기준의 1·2�
   assert.deepEqual(Plans.liftsOf(old), [{ guids: ['a'], name: 'G2', load: 76, how: '직접 입력', size: [30, 1, 2], place: jobs[1].place }]);
   assert.deepEqual(Plans.liftsOf({ ...old, way: 'crane', lifts: [{ guids: ['x'] }, { guids: ['a'] }] }).map((l) => l.guids[0]), ['x', 'a']);
 });
+
+// ── 상세 데이터가 다 온 뒤에만 잰다 ──────────────────────────────────────────────────────────────────────────────
+test('타일 기다리기: 이 구역에 필요한 정밀도의 형상이 그려져 있을 때까지', () => {
+  const { settled } = compile('src/viewer2/arrive.ts');
+  const tile = (geometricError, { shown = false, state = shown ? 4 : 0, leaf = shown, seen = true, list = false, content = true, refine = 'REPLACE' } = {}, children = []) => ({ geometricError, refine, children, internal: { loadingState: state, hasContent: content, hasUnrenderableContent: list }, traversal: { visible: shown, isLeaf: leaf }, engineData: { boundingVolume: { intersectsFrustum: () => seen } } });
+  const on = { shown: true }, ok = (t, most = 0.15) => settled(t, null, (e) => e <= most);
+  assert.equal(ok(null), false, '목록이 아직 없다');
+  // 거친 위 타일이 대신 그려져 있으면 아래 것이 이미 와 있어도 아직이다(하나라도 덜 오면 바꿔 그리지 않는다).
+  assert.equal(ok(tile(8, {}, [tile(2, on, [tile(0.1, { state: 4 }), tile(0.1, { state: 3 })])])), false);
+  assert.equal(ok(tile(8, {}, [tile(2, {}, [tile(0.1, on), tile(0.1, on)])])), true);
+  assert.equal(ok(tile(8, {}, [tile(2, {}, [tile(0.1, on), tile(0.1, { leaf: true })])])), false, '빈자리가 있다');
+  // 이 구역 밖의 것은 상관없다. 더 고운 단계가 없는 거친 타일은 그것이 가장 고운 것이다.
+  assert.equal(ok(tile(8, {}, [tile(2, {}, [tile(0.1, on), tile(0.1, { seen: false })])])), true); assert.equal(ok(tile(8, {}, [tile(1, on)])), true); assert.equal(ok(tile(8, {}, [tile(1, on, [tile(0.1, { seen: false })])])), true);
+  // 화면 쪽 카메라가 더 고운 것을 불러 구역 밖의 아래 타일로 바뀐 것은 기다리지 않고, 이 단계에서 그리려는데 아직 안 온 것은 기다린다.
+  assert.equal(ok(tile(8, {}, [tile(0.1, { leaf: false, state: 4 }, [tile(0.02, { seen: false, shown: true })])])), true); assert.equal(ok(tile(8, {}, [tile(0.1, { leaf: true, state: 2 }, [tile(0.02, { seen: false })])])), false);
+  // 거친 타일의 테두리만 걸치고 그 아래 것은 모두 구역 밖이면, 그릴 것이 없는 것이다.
+  assert.equal(ok(tile(8, {}, [tile(2, { leaf: true, state: 4 }, [tile(0.1, { seen: false })])])), true);
+  // 정밀도를 낮추면 위 단계로도 된다. 훑지 않은 아래 · 목록이 오지 않은 다른 타일셋은 모르는 것.
+  assert.equal(ok(tile(8, {}, [tile(2, on, [tile(0.1)])]), 3), true); assert.equal(ok(tile(8, {}, [{ geometricError: 0.1 }])), false);
+  assert.equal(ok(tile(8, {}, [tile(8, { list: true, state: 2 })])), false); assert.equal(ok(tile(8, {}, [tile(8, { list: true, state: 4 }, [tile(0.1, on)])])), true);
+  // 함께 그리는 타일(ADD)은 자기와 아래가 모두 있어야 한다.
+  assert.equal(ok(tile(8, { ...on, refine: 'ADD' }, [tile(0.1, on)])), true); assert.equal(ok(tile(8, { ...on, refine: 'ADD' }, [tile(0.1)])), false); assert.equal(ok(tile(8, { content: false, refine: 'ADD' }, [tile(0.1, on)])), true);
+});
+
+test('부재 규격: 원본의 상자와 다른 형상(거친 단계)은 쓰지 않는다', () => {
+  const box = [10, 20, 5, 40, 21, 7.2], corners = [10, 20, 5, 40, 21, 7.2, 25, 20.4, 6];
+  assert.equal(P.matches(corners, box, 0.05), true); assert.equal(P.matches(corners.map((v, i) => (i === 5 ? 8.2 : v)), box, 0.05), false); assert.equal(P.matches([], box, 0.05), false);
+});
