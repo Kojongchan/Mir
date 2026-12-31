@@ -20,7 +20,7 @@ export function EquipSheet({ eq, viewer, projectId, model, author, onClose }: { 
   const { plan, crane, review, map } = eq;
   const html = useMemo(() => (pics && plan && crane && review && map && eq.member ? sheetHtml({
     site, title: eq.title.trim() || `${eq.member.name} 양중`, day: eq.day, member: eq.member.name, depth: eq.member.depth, rise: eq.member.rise, weightHow: eq.how, crane, plan, limits: eq.limits, checks: review.checks, routes: review.routes, map,
-    planPic: pics.planPic, sidePic: pics.sidePic, view: pics.view, memo: eq.memo, model, credit: eq.credit, author,
+    planPic: pics.planPic, sidePic: pics.sidePic, view: pics.view, memo: eq.memo, model, credit: eq.credit.text, author,
   }) : ''), [pics, plan, crane, review, map, eq.member, eq.title, eq.day, eq.how, eq.limits, eq.memo, eq.credit, site, model, author]);
   // A4 가로가 창 폭에 맞게 보이도록 배율만(인쇄 크기는 그대로).
   const fit = useCallback(() => { const f = frame.current, root = f?.contentDocument?.documentElement; if (f && root) root.style.setProperty('--z', String(Math.min(1, (f.clientWidth - 30) / 1123))); }, []);

@@ -350,7 +350,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 간섭검토 starts with its own window only (the tree and properties stay one click away).
   // 태블릿(D45)도 3D 가 화면을 쓰게: 트리는 닫고, 4D/5D 에서는 오른쪽 창도 닫고 시작.
   const [treeOpen, setTreeOpen] = useState(() => !narrowScreen() && purpose !== 'clash' && currentDevice() === 'pc');
-  const [propsOpen, setPropsOpen] = useState(() => !narrowScreen() && purpose !== 'clash' && !(sim && currentDevice() !== 'pc'));
+  const [propsOpen, setPropsOpen] = useState(() => !narrowScreen() && purpose === 'model' && !(sim && currentDevice() !== 'pc'));
   // 새 배치의 창들: 왼쪽은 하나만(트리·묶음은 treeOpen, 찾기·이슈는 leftExtra), 오른쪽 부재 창은 고른 것이 있을 때만.
   const [leftExtra, setLeftExtra] = useState<'find' | 'issues' | null>(null);
   const [memberTab, setMemberTab] = useState<MemberTab>('work');

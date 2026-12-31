@@ -183,11 +183,12 @@ function CraneStep({ eq }: { eq: Equip }) {
             </label>
             <Num label="방향" title="차가 보는 쪽 — 3D 의 둥근 손잡이를 끌어도 됩니다" value={st.turn} unit="°" step={15} min={-360} max={360} onChange={(v) => eq.set.turn(who, v)} />
           </div>
+          <p className="muted equip-hint">{crane.chart.setup.ko ? `${crane.chart.setup.ko} — ` : ''}{crane.chart.url ? <a href={crane.chart.url} target="_blank" rel="noreferrer">{crane.chart.source}</a> : crane.chart.source}</p>
           <p className="equip-legend"><span><i className="is-0" />여유</span><span><i className="is-1" />보통</span><span><i className="is-2" />빠듯</span><span className="muted">색칠된 땅 = 이 크레인을 세울 수 있는 자리</span></p>
           <OwnChartBox eq={eq} />
         </>
       )}
-      <p className="muted equip-hint">{eq.credit.split(' https')[0]}</p>
+      {eq.credit.home && <p className="muted equip-hint">장비 모양과 하중표: <a href={eq.credit.home} target="_blank" rel="noreferrer">OpenAEC Library</a>(OpenAEC Foundation), <a href="https://creativecommons.org/licenses/by/4.0/deed.ko" target="_blank" rel="noreferrer">CC BY 4.0</a> — 모양은 삼각형을 줄여 바꿨습니다.</p>}
     </div>
   );
 }

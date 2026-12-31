@@ -62,6 +62,8 @@ export interface OwnChart { machine: string; name: string; columns: ChartColumn[
 
 /** 부재가 이보다 길어야 두 대로 드는 것을 생각한다 m. */
 const LONG = 8;
+/** 한 번에 묶어 들 수 있는 부재 수. */
+const MOST = 40;
 /** 트레일러 짐칸 높이, 바닥에 괸 받침목 높이 m. */
 const DECK = 1.55, BLOCK = 0.2;
 /** 높이 지도: 놓을 자리에서 이만큼, 한 칸 m. */
@@ -77,7 +79,7 @@ export function useEquip(host: EquipHost) {
   const { viewer, projectId, clicks, hiddenKey, selection } = host;
   const at = useRef(host);
   at.current = host;
-  const [machines, setMachines] = useState<Machine[]>([]), [credit, setCredit] = useState('');
+  const [machines, setMachines] = useState<Machine[]>([]), [credit, setCredit] = useState({ text: '', home: '' });
   const [note, setNote] = useState(''), [error, setError] = useState('');
   const [picking, setPicking] = useState<Picking>('member');
   const [member, setMember] = useState<Member | null>(null);
@@ -99,7 +101,7 @@ export function useEquip(host: EquipHost) {
   craneNow.current = { id: craneId, pair };
   const keepPlace = useCallback((v: boolean) => { kept.current.place = v; setMoved(v); }, []);
 
-  useEffect(() => { let alive = true; loadMachines().then((l) => { if (alive) { setMachines(l.machines); setCredit(l.credit); } }).catch((e) => { if (alive) setError(errMessage(e)); }); return () => { alive = false; }; }, []);
+  useEffect(() => { let alive = true; loadMachines().then((l) => { if (alive) { setMachines(l.machines); setCredit({ text: l.credit, home: l.home }); } }).catch((e) => { if (alive) setError(errMessage(e)); }); return () => { alive = false; }; }, []);
   useEffect(() => { const s = new EquipStage(viewer); setStage(s); return () => { setStage(null); s.dispose(); }; }, [viewer]);
   const reload = useCallback(() => { listPlans(projectId).then(setPlans).catch((e) => { setPlans([]); setError(`저장한 계획을 읽지 못했습니다: ${errMessage(e)}`); }); }, [projectId]);
   useEffect(reload, [reload]);
@@ -110,10 +112,11 @@ export function useEquip(host: EquipHost) {
   const readMember = useCallback(async (picked: readonly number[], keep?: SavedPlan): Promise<boolean> => {
     const { viewer: v, tree: t } = at.current, mine = ++seq.current;
     if (!picked.length) return false;
+    if (picked.length > MOST) { setError(`부재를 ${picked.length.toLocaleString()}개 골랐습니다. 한 번에 들 것만 고르세요(${MOST}개까지).`); return false; }
     setNote('부재의 크기와 무게를 읽는 중…'); setError('');
     try {
       const ids: number[] = [], rows: PropRow[][] = [];
-      for (const id of picked.slice(0, 40)) {
+      for (const id of picked) {
         // 형상 마디에는 재료만 있고 체적은 그 위 요소에 있다 — 가까운 것부터 올라가며 모은다.
         const own: PropRow[] = [];
         let element = id;
@@ -240,7 +243,7 @@ export function useEquip(host: EquipHost) {
 
   /** 크레인을 고른다 — 찾아 둔 자리가 있으면 거기, 없으면 이 크레인만 찾아보고, 그래도 없으면 부재 가까이에 세워 까닭을 보인다. */
   const chooseCrane = useCallback(async (id: string, two: boolean) => {
-    const c = cranes.find((x) => x.id === id), j = jobFor(two);
+    const c = cranes.find((x) => x.id === id), j = jobFor(two), mine = seq.current;
     if (!c) return;
     kept.current.crane = true; keepPlace(false); setDirty(true); setError(''); framed.current = false;
     let f = found.find((x) => x.crane.id === id && x.two === two);
@@ -248,6 +251,7 @@ export function useEquip(host: EquipHost) {
       setFinding(true);
       try { const got = f = await suggest(c, j, ground, drivable(ground.map, [[pick.at[0], pick.at[1]]]), limits); setFound((v) => [...v.filter((x) => x.crane.id !== id || x.two !== two), got]); }
       catch (e) { setError(errMessage(e)); } finally { setFinding(false); }
+      if (mine !== seq.current) return; // 그 사이 다른 부재로 넘어갔다
     }
     if (f?.best) { apply(f); return; }
     setCraneId(id); setPair(two); setActive(0); setTime(1); setPlaying(false);
@@ -453,15 +457,15 @@ export function useEquip(host: EquipHost) {
   const reset = useCallback(() => {
     seq.current++; kept.current = { crane: false, place: false }; setMoved(false);
     setMember(null); setMap(null); setOver([]); setFound(NONE); setStands([]); setCraneId(null); setYard(null); setChart(null); setLines([]); setPair(false); setPlaying(false);
-    setPlanId(null); setTitle(''); setDay(null); setMemo(''); setPicking('member'); setNote(''); setError(''); setDirty(false);
+    setPlanId(null); setTitle(''); setDay(null); setMemo(''); setPicking('member'); setNote(''); setError(''); setDirty(false); setReading(false);
     at.current.setSelection([]);
   }, []);
 
   return {
-    machines, cranes, credit, note, error, setError, reading, picking, setPicking,
-    member, load, gear, how, sling: pair ? slings.two : slings.one, over, hideAbove, onTruck, yard, pick, pair, limits, lines, map, drawings,
-    found, finding, crane, stands, chart, shown, moved, chooseCrane, backToBest,
-    plan, review, grade, play, moment, time, playing, frame, nameOf,
+    cranes, credit, note, error, setError, reading, picking, setPicking,
+    member, load, gear, how, sling: pair ? slings.two : slings.one, over, hideAbove, onTruck, yard, pair, limits, lines, map, drawings,
+    found, finding, crane, stands, chart, moved, chooseCrane, backToBest,
+    plan, review, grade, play, moment, time, playing, frame,
     setTime: (v: number) => { setPlaying(false); setTime(v); },
     setPlaying: (v: boolean) => { if (v) setTime((t) => (t >= 1 ? 0 : t)); setPlaying(v); },
     active, setActive, moveStand, moveYard, lineKv, setLineKv, lineHigh, setLineHigh, set, again: () => setAsked((n) => n + 1),
