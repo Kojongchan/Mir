@@ -42,12 +42,14 @@ export interface Boom {
   hookMin: number;
   /** 붐 중심선에서 위·아래·옆으로 가장 두꺼운 곳. */
   size: { up: number; down: number; side: number };
+  /** 사람이 넣은 하중표를 쓸 때: 그 붐 길이 번호 → 그릴 모양의 길이 번호(withChart). */
+  draw?: number[];
 }
 
 export interface ChartColumn { length: number; radii: number[]; loads: number[] }
 export interface LoadChart {
-  /** 하중표의 조건(무게추·받침). */
-  setup: { nl?: string; en?: string };
+  /** 하중표의 조건(무게추·받침) — ko 는 화면용, en·nl 은 원문. */
+  setup: { ko?: string; nl?: string; en?: string };
   source: string;
   url: string | null;
   consulted: string;

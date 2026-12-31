@@ -125,6 +125,8 @@ export default function App() {
             {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
             <Route path="4d5d" element={<FourDFiveDRoute />} />
             <Route path="lab" element={<LabModel />} />
+            {/* 장비 운용(시험, D57) — 통합모델 위에서 크레인 자리·하중·간섭 검토. */}
+            <Route path="equip" element={<ModelRoute key="equip" purpose="equip" />} />
             {/* 안전·TBM(시험, D43) — 다국어 TBM 작성·게시 */}
             <Route path="tbm" element={<Tbm />} />
             {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}

@@ -125,11 +125,16 @@ export class MachineModel {
   dispose(): void { this.wires?.dispose(); }
 }
 
+/** 들 부재의 색: 제 색에 파랑을 섞어 같은 색의 옆 부재와 가른다(선형 색). */
+const LOAD_TINT = [0.03, 0.2, 0.85], TINT = 0.6;
+
 /** 매달린 부재: 실제 형상(TilesViewer.objectMesh)을 밑면 가운데 기준으로, 없으면 상자. 훅까지 줄걸이 네 가닥. */
 export class LoadModel {
   readonly group = new Group();
   private readonly body: Mesh;
   private readonly wires: Wires;
+  /** 부재의 형상(밑면 가운데가 원점). */
+  get shape(): Mesh { return this.body; }
   private readonly rope = new Color(0.02, 0.02, 0.022);
 
   /** `base`: 형상이 놓인 자리(밑면 가운데)와 방향 ° — 그만큼 되돌려 원점에 둔다. `hooks`: 크레인 수(한 대 = 가운데, 두 대 = 양 끝). */
@@ -137,10 +142,12 @@ export class LoadModel {
     if (geometry) {
       const back = new Matrix4().makeRotationZ((-base.turn * Math.PI) / 180).multiply(new Matrix4().makeTranslation(-base.at[0], -base.at[1], -base.at[2]));
       geometry.applyMatrix4(back);
+      const colour = geometry.getAttribute('color');
+      if (colour) for (let i = 0; i < colour.count; i++) colour.setXYZ(i, ...([colour.getX(i), colour.getY(i), colour.getZ(i)].map((v, k) => v + (LOAD_TINT[k] - v) * TINT) as Vec3));
       this.body = new Mesh(geometry, material);
     } else {
       const [l, w, h] = size, g = new BufferGeometry(), p: number[] = [], c: number[] = [];
-      const q = (a: number[], b: number[], d: number[], e: number[]) => { for (const v of [a, b, d, a, d, e]) { p.push(...v); c.push(0.45, 0.47, 0.5); } };
+      const q = (a: number[], b: number[], d: number[], e: number[]) => { for (const v of [a, b, d, a, d, e]) { p.push(...v); c.push(0.2, 0.31, 0.71); } };
       const k = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(([x, y, z]) => [(x * l) / 2, (y * w) / 2, z * h]);
       q(k[4], k[5], k[6], k[7]); q(k[0], k[3], k[2], k[1]); q(k[0], k[1], k[5], k[4]); q(k[1], k[2], k[6], k[5]); q(k[2], k[3], k[7], k[6]); q(k[3], k[0], k[4], k[7]);
       g.setAttribute('position', new Float32BufferAttribute(p, 3)); g.setAttribute('color', new Float32BufferAttribute(c, 3)); g.computeVertexNormals();
@@ -184,8 +191,9 @@ export class GroundPaint {
 
   /** 원 띠(점선이면 `dash` 도마다 끊는다). 땅 높이를 따르고, 솟은 구조물 위로는 올라가지 않는다. */
   ring(map: HeightMap | null, at: Vec3, radius: number, width: number, rgb: readonly number[], dash = 0): void {
-    const n = Math.max(48, Math.ceil(radius * 6)), z = (x: number, y: number) => { const v = map ? heightAt(map, x, y) : NaN; return (Number.isNaN(v) || v > at[2] + 2.5 || v < at[2] - 6 ? at[2] : v) + 0.08; };
-    const edge = (i: number, r: number) => { const a = (i / n) * Math.PI * 2, x = at[0] + r * Math.cos(a), y = at[1] + r * Math.sin(a); return [x, y, z(x, y)]; };
+    // 띠의 안팎은 같은 높이(가운데 선의 땅 높이)로 — 비탈에서 뒤틀려 넓어 보이지 않게.
+    const n = Math.max(48, Math.ceil(radius * 6)), z = Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * Math.PI * 2, v = map ? heightAt(map, at[0] + radius * Math.cos(a), at[1] + radius * Math.sin(a)) : NaN; return (Number.isNaN(v) || v > at[2] + 2.5 || v < at[2] - 6 ? at[2] : v) + 0.08; });
+    const edge = (i: number, r: number) => { const a = (i / n) * Math.PI * 2; return [at[0] + r * Math.cos(a), at[1] + r * Math.sin(a), z[i]]; };
     for (let i = 0; i < n; i++) {
       if (dash && Math.floor(((i / n) * 360) / dash) % 2) continue;
       this.put(edge(i, radius - width / 2), edge(i + 1, radius - width / 2), edge(i + 1, radius + width / 2), edge(i, radius + width / 2), rgb);

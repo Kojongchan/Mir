@@ -3,6 +3,7 @@
  * 무게는 모델 속성으로: 무게 속성이 있으면 그것, 없으면 체적 × 단위 중량(Revit 재질의 값, 없으면 재료 이름으로 짐작).
  * 어떻게 구했는지를 함께 남겨 화면에 보이고, 사람이 고칠 수 있다.
  */
+import type { HeightMap } from './heights';
 import type { Vec3 } from './machines';
 
 export type PropRow = readonly [string, string, unknown, string?];
@@ -85,22 +86,77 @@ export function planBox(points: ArrayLike<number>): { at: Vec3; turn: number; si
   return { at: [mu * c - mv * s, mu * s + mv * c, low], turn: turn > 90 ? turn - 180 : turn, size: [Math.max(lu, lv), Math.min(lu, lv), high - low] };
 }
 
+/** 비탈지게 놓인 부재: 양 끝에서 잰 단면 높이와, 한쪽 끝에서 다른 쪽까지 오르는 높이(m). `size[2]` 는 둘을 합친 상자 높이다. */
+export function lieOf(points: ArrayLike<number>, box: { at: Vec3; turn: number; size: Vec3 }): { depth: number; rise: number } {
+  const c = Math.cos((box.turn * Math.PI) / 180), s = Math.sin((box.turn * Math.PI) / 180), half = box.size[0] / 2, zone = Math.max(0.05, box.size[0] * 0.03), ends = [[Infinity, -Infinity], [Infinity, -Infinity]];
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const u = (points[i] - box.at[0]) * c + (points[i + 1] - box.at[1]) * s, e = u < zone - half ? ends[0] : u > half - zone ? ends[1] : null;
+    if (e) { e[0] = Math.min(e[0], points[i + 2]); e[1] = Math.max(e[1], points[i + 2]); }
+  }
+  if (!ends.every((e) => e[1] > e[0])) return { depth: box.size[2], rise: 0 };
+  const rise = (ends[1][0] + ends[1][1] - ends[0][0] - ends[0][1]) / 2;
+  return { depth: Math.min(box.size[2], Math.max(...ends.map((e) => e[1] - e[0]))), rise };
+}
+
+type Grid = Pick<HeightMap, 'x0' | 'y0' | 'cell' | 'w' | 'h'>;
+/** 세모꼴(점 [x, y, z] × 3) 하나가 덮는 칸마다 그 높이를 알린다. 칸 가운데로 본다 — 곧추선 면은 건너뛴다. */
+function raster(points: ArrayLike<number>, t: number, { x0, y0, cell, w, h }: Grid, put: (k: number, z: number) => void): void {
+  const ax = points[t], ay = points[t + 1], az = points[t + 2], bx = points[t + 3], by = points[t + 4], bz = points[t + 5], cx = points[t + 6], cy = points[t + 7], cz = points[t + 8], area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+  if (Math.abs(area) < 1e-9) return;
+  const i0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - x0) / cell)), i1 = Math.min(w - 1, Math.floor((Math.max(ax, bx, cx) - x0) / cell)), j0 = Math.max(0, Math.floor((Math.min(ay, by, cy) - y0) / cell)), j1 = Math.min(h - 1, Math.floor((Math.max(ay, by, cy) - y0) / cell));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const x = x0 + (i + 0.5) * cell, y = y0 + (j + 0.5) * cell, u = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / area, v = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / area;
+    if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) put(j * w + i, az + u * (bz - az) + v * (cz - az));
+  }
+}
+
+/** 위에서 본 부재의 윗면: 지도의 칸마다 가장 높은 z. */
+export function topOf(points: ArrayLike<number>, grid: Grid): Map<number, number> {
+  const out = new Map<number, number>();
+  for (let t = 0; t + 8 < points.length; t += 9) raster(points, t, grid, (k, z) => { if (!(out.get(k)! >= z)) out.set(k, z); });
+  return out;
+}
+
+/** 형상: 세모꼴의 점과, 세모꼴마다의 객체 번호. */
+export interface Shapes { points: ArrayLike<number>; ids: ArrayLike<number> }
+
+/** 밑면이 부재(나 이미 찾은 것)의 윗면에서 이만큼 안이면 「이어서 놓이는 것」 m. */
+const NEXT = 1;
+
 /**
- * 아직 없는 것으로 볼 객체: 부재를 놓을 때 그 위를 덮고 있을 것(바닥판·궤도 …). 부재 네모와 위에서 겹치고, 밑면이 부재 윗면에 가깝거나 더 높은 것.
- * boxes 는 객체마다 [x0,y0,z0,x1,y1,z1](objects.bin).
+ * 부재 위에 놓일 것(바닥판·궤도·전주 …) — 부재를 놓을 때는 아직 없는 것. 위에서 보며 한 겹씩 벗겨 부재를 덮은 것을 모두 찾고
+ * (`look(빼고 볼 것)` = 부재 둘레의 높이 지도), 그 가운데 부재나 이미 찾은 것에 닿아 이어진 것만 고른다 — 닿는지는 지도 안 칸마다의 밑면으로
+ * 보므로 다리 전체가 한 객체인 바닥판도, 바닥판 가장자리에 서서 팔만 부재 위로 뻗은 전주도 되고, 저 위를 따로 지나는 다리는 그대로 둔다.
  */
-export function above(boxes: ArrayLike<number>, member: { at: Vec3; turn: number; size: Vec3 }, own: ReadonlySet<number>, slack = 0.3): number[] {
-  const [L, W, H] = member.size, a = (member.turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), top = member.at[2] + H, out: number[] = [];
-  const half = [Math.max(0.1, L / 2 - 0.3), Math.max(0.05, W / 2 - 0.1)];
-  // 부재 네모 안의 점 몇 개가 객체 상자에 드는지로 본다(비스듬한 다리의 큰 상자는 겹치기 쉬워 가운데 줄로).
-  const probes: [number, number][] = [];
-  for (const u of [-0.9, -0.5, 0, 0.5, 0.9]) for (const v of [-0.6, 0, 0.6]) probes.push([member.at[0] + u * half[0] * c - v * half[1] * s, member.at[1] + u * half[0] * s + v * half[1] * c]);
-  for (let id = 1; id * 6 + 5 < boxes.length; id++) {
-    const o = id * 6, z0 = boxes[o + 2];
-    if (!(z0 >= top - slack) || own.has(id)) continue;
-    let hit = 0;
-    for (const [x, y] of probes) if (x >= boxes[o] && x <= boxes[o + 3] && y >= boxes[o + 1] && y <= boxes[o + 4]) hit++;
-    if (hit) out.push(id);
+export function stackOn(points: ArrayLike<number>, own: ReadonlySet<number>, look: (without: Iterable<number>) => HeightMap, shapesOf: (ids: ReadonlySet<number>) => Shapes | null, rounds = 20): number[] {
+  const seen = new Set<number>();
+  let top: Map<number, number> | null = null, grid: HeightMap | null = null;
+  for (let r = 0; r < rounds; r++) {
+    grid = look(seen);
+    const before = seen.size;
+    top ??= topOf(points, grid);
+    for (const [k, z] of top) if (grid.z[k] > z + 0.05 && grid.id[k] > 0 && !own.has(grid.id[k])) seen.add(grid.id[k]);
+    if (seen.size === before) break;
+  }
+  const shapes = seen.size ? shapesOf(seen) : null;
+  if (!shapes || !top || !grid) return [];
+  /** 객체마다 칸의 밑면·윗면. */
+  const sides = new Map<number, { low: Map<number, number>; high: Map<number, number> }>();
+  for (let t = 0; t + 8 < shapes.points.length; t += 9) {
+    const id = shapes.ids[t / 9];
+    let s = sides.get(id);
+    if (!s) sides.set(id, s = { low: new Map(), high: new Map() });
+    const { low, high } = s;
+    raster(shapes.points, t, grid, (k, z) => { if (!(low.get(k)! <= z)) low.set(k, z); if (!(high.get(k)! >= z)) high.set(k, z); });
+  }
+  const reach = new Map(top), out: number[] = [];
+  for (let again = true; again;) {
+    again = false;
+    for (const [id, { low, high }] of sides) {
+      if (![...low].some(([k, z]) => z <= reach.get(k)! + NEXT)) continue;
+      sides.delete(id); out.push(id); again = true;
+      for (const [k, z] of high) if (!(reach.get(k)! >= z)) reach.set(k, z);
+    }
   }
   return out;
 }

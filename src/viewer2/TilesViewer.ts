@@ -1374,11 +1374,12 @@ export class TilesViewer {
   /**
    * 위에서 곧게 내려다본 구역 [x0, y0, x1, y1](모델 좌표): 칸(`cell` m)마다 가장 위 표면의 높이와 객체 번호(0 = 지형) — 장비 운용(D57)의
    * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
-   * `photo` 면 같은 구역의 그림(JPEG, 한 칸 `photo` m)도.
+   * `peel` 이면 그 네모(모델 좌표)를 여러 번 읽어 뺄 것을 더 찾고(`find` 가 돌려준 객체 — peeled), 마지막 지도에서도 뺀다.
    */
-  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], photo, maxWait = 12000, signal }: {
-    detail?: number; without?: Iterable<number>; photo?: number; maxWait?: number; signal?: AbortSignal;
-  } = {}): Promise<{ map: HeightMap; photo: Blob | null } | null> {
+  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], peel, maxWait = 12000, signal }: {
+    detail?: number; without?: Iterable<number>; maxWait?: number; signal?: AbortSignal;
+    peel?: { area: readonly [number, number, number, number]; find: (look: (without: Iterable<number>) => HeightMap) => number[] };
+  } = {}): Promise<{ map: HeightMap; peeled: number[] } | null> {
     const tiles = this.tiles;
     if (!tiles || !this.pickMaterial || !this.state) return null;
     const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell)), W = w * cell, H = h * cell;
@@ -1396,62 +1397,103 @@ export class TilesViewer {
     try {
       await this.settle(maxWait);
       if (signal?.aborted || this.tiles !== tiles || !this.pickMaterial) return null;
-      const r = this.renderer, target = new WebGLRenderTarget(w, h, { depthBuffer: true, stencilBuffer: true }), background = this.scene.background;
-      const read = (mode: number) => {
-        this.pickMaterial!.uniforms.mode.value = mode;
-        this.pickMaterial!.uniforms.far.value = reach;
-        r.setRenderTarget(target);
-        r.setClearColor(0x000000, 0);
-        r.clear();
-        r.render(this.scene, cam);
-        const out = new Uint8Array(w * h * 4);
-        r.readRenderTargetPixels(target, 0, 0, w, h, out);
-        return out;
+      const r = this.renderer;
+      /** 지도의 칸 네모(왼쪽 아래 i, j 와 칸 수)만 그려 읽는다. */
+      const read = (skip: Iterable<number>, i = 0, j = 0, n = w, m = h): HeightMap => {
+        const target = new WebGLRenderTarget(n, m, { depthBuffer: true, stencilBuffer: true }), background = this.scene.background;
+        const pass = (mode: number) => {
+          this.pickMaterial!.uniforms.mode.value = mode;
+          this.pickMaterial!.uniforms.far.value = reach;
+          r.setRenderTarget(target);
+          r.setClearColor(0x000000, 0);
+          r.clear();
+          r.render(this.scene, cam);
+          const out = new Uint8Array(n * m * 4);
+          r.readRenderTargetPixels(target, 0, 0, n, m, out);
+          return out;
+        };
+        let ids!: Uint8Array, depth!: Uint8Array;
+        cam.setViewOffset(w, h, i, h - j - m, n, m);
+        try {
+          this.scene.background = null;
+          this.scene.overrideMaterial = this.pickMaterial;
+          this.state!.without(skip, () => { ids = pass(0); depth = pass(1); });
+        } finally { this.scene.overrideMaterial = null; this.scene.background = background; r.setRenderTarget(null); target.dispose(); cam.clearViewOffset(); }
+        const map: HeightMap = { x0: x0 + i * cell, y0: y0 + j * cell, cell, w: n, h: m, z: new Float32Array(n * m), id: new Uint32Array(n * m) };
+        for (let k = 0; k < n * m; k++) {
+          const o = k * 4, none = !depth[o] && !depth[o + 1] && !depth[o + 2] && !depth[o + 3];
+          map.z[k] = none ? NaN : top - unpackDepth(depth, o) * reach;
+          map.id[k] = none ? 0 : (ids[o] << 16) | (ids[o + 1] << 8) | ids[o + 2];
+        }
+        return map;
       };
-      let ids!: Uint8Array, depth!: Uint8Array;
-      try {
-        this.scene.background = null;
-        this.scene.overrideMaterial = this.pickMaterial;
-        this.state!.without(without, () => { ids = read(0); depth = read(1); });
-      } finally { this.scene.overrideMaterial = null; this.scene.background = background; r.setRenderTarget(null); target.dispose(); }
-      const map: HeightMap = { x0, y0, cell, w, h, z: new Float32Array(w * h), id: new Uint32Array(w * h) };
-      for (let k = 0; k < w * h; k++) {
-        const o = k * 4, none = !depth[o] && !depth[o + 1] && !depth[o + 2] && !depth[o + 3];
-        map.z[k] = none ? NaN : top - unpackDepth(depth, o) * reach;
-        map.id[k] = none ? 0 : (ids[o] << 16) | (ids[o + 1] << 8) | ids[o + 2];
+      const fixed = [...without];
+      let peeled: number[] = [];
+      if (peel) {
+        const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v)), i0 = clamp(Math.floor((peel.area[0] - x0) / cell), w - 1), j0 = clamp(Math.floor((peel.area[1] - y0) / cell), h - 1);
+        const n = Math.max(1, clamp(Math.ceil((peel.area[2] - x0) / cell), w) - i0), m = Math.max(1, clamp(Math.ceil((peel.area[3] - y0) / cell), h) - j0);
+        peeled = peel.find(more => read([...fixed, ...more], i0, j0, n, m));
       }
-      return { map, photo: photo ? await this.photoDown(cam, Math.min(2400, Math.round(W / photo)), Math.min(2400, Math.round(H / photo))) : null };
+      return { map: read([...fixed, ...peeled]), peeled };
     } finally {
       tiles.deleteCamera(cam);
       this.needsUpdate = this.dirty = true;
     }
   }
 
-  /** lookDown 의 그림: 같은 카메라로 모델만(장비·칠은 빼고). */
-  private async photoDown(cam: OrthographicCamera, w: number, h: number): Promise<Blob | null> {
-    const r = this.renderer, target = new WebGLRenderTarget(w, h, { depthBuffer: true, stencilBuffer: true, samples: 4 }), background = this.scene.background;
-    target.texture.colorSpace = SRGBColorSpace;
-    const pixels = new Uint8Array(w * h * 4);
+  /**
+   * 작업계획서의 그림(D57): 곧은(직교) 카메라로 본 `size` m — 얹은 것(장비·부재)과 외곽선까지, 그 크기에 맞는 타일을 받아 둔 뒤 그린다.
+   * JPEG, `clear` 면 빈 곳이 비치는 PNG.
+   * `at` 그림 가운데 · `look` 보는 방향 · `up` 그림의 위쪽(모델 좌표), `depth` 가운데에서 [앞, 뒤]로 그릴 깊이 m, `px` 그림 폭 화소.
+   * `staged` 는 그리는 동안만 장비를 알맞은 자세로 두는 일.
+   */
+  async drawing({ at, look, up, size, depth, px, clear = false, staged = draw => draw(), maxWait = 12000 }: {
+    at: readonly number[]; look: readonly number[]; up: readonly number[]; size: readonly [number, number]; depth: readonly [number, number]; px: number; clear?: boolean;
+    staged?: (draw: () => void) => void; maxWait?: number;
+  }): Promise<Blob | null> {
+    const tiles = this.tiles, [W, H] = size, w = Math.max(1, Math.round(px)), h = Math.max(1, Math.round((px * H) / W));
+    if (!tiles) return null;
+    const cam = new OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.05, depth[0] + depth[1]), eye = at.map((v, i) => v - look[i] * depth[0]), scene = (p: readonly number[]) => this.modelToScene(p[0], p[1], p[2]);
+    cam.position.copy(scene(eye));
+    cam.up.copy(scene(eye.map((v, i) => v + up[i])).sub(cam.position));
+    cam.lookAt(scene(at));
+    cam.updateMatrixWorld();
+    cam.layers.enable(EXTRA_LAYER);
+    // 그림의 한 화소 반만큼 자세하게.
+    const perPx = Math.max(0.03, (W / w) * 1.5) / Math.max(tiles.errorTarget, 0.5);
+    tiles.setCamera(cam);
+    tiles.setResolution(cam, W / perPx, H / perPx);
+    this.needsUpdate = this.dirty = true;
     try {
-      this.scene.background = new Color(0xffffff);
-      r.setRenderTarget(target);
-      r.render(this.scene, cam);
-      r.readRenderTargetPixels(target, 0, 0, w, h, pixels);
-    } finally { this.scene.background = background; r.setRenderTarget(null); target.dispose(); }
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const g = canvas.getContext('2d');
-    if (!g) return null;
-    const image = g.createImageData(w, h);
-    for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
-    g.putImageData(image, 0, 0);
-    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+      await this.settle(maxWait);
+      if (this.tiles !== tiles) return null;
+      const r = this.renderer, pass = new OutlinePass(4), target = new WebGLRenderTarget(w, h), background = this.scene.background, pixels = new Uint8Array(w * h * 4);
+      pass.setSize(w, h);
+      target.texture.colorSpace = SRGBColorSpace;
+      try {
+        this.scene.background = clear ? null : new Color(0xffffff);
+        r.setClearColor(0xffffff, 0);
+        staged(() => pass.render(r, this.scene, cam, undefined, target));
+        r.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+      } finally { this.scene.background = background; r.setRenderTarget(null); target.dispose(); pass.dispose(); }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const g = canvas.getContext('2d');
+      if (!g) return null;
+      const image = g.createImageData(w, h);
+      for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      g.putImageData(image, 0, 0);
+      return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, clear ? 'image/png' : 'image/jpeg', 0.9));
+    } finally {
+      tiles.deleteCamera(cam);
+      this.needsUpdate = this.dirty = true;
+    }
   }
 
-  /** 화면에 받아 둔 타일에서 그 객체들의 형상만(모델 좌표, 색 포함) — 크레인에 매달 부재. 받은 것이 없으면 null. */
+  /** 화면에 받아 둔 타일에서 그 객체들의 형상만(모델 좌표, 색 포함, userData.ids = 세모꼴마다 객체 번호) — 크레인에 매달 부재. 받은 것이 없으면 null. */
   objectMesh(ids: ReadonlySet<number>): BufferGeometry | null {
     if (!this.tiles) return null;
-    const pos: number[] = [], col: number[] = [], p = new Vector3(), toModel = this.world.matrixWorld.clone().invert(), m = new Matrix4();
+    const pos: number[] = [], col: number[] = [], of: number[] = [], p = new Vector3(), toModel = this.world.matrixWorld.clone().invert(), m = new Matrix4();
     this.tiles.group.updateMatrixWorld(true);
     this.tiles.group.traverseVisible(o => {
       const mesh = o as Mesh;
@@ -1460,7 +1502,9 @@ export class TilesViewer {
       const position = mesh.geometry.getAttribute('position'), colour = mesh.geometry.getAttribute('color'), index = mesh.geometry.index;
       m.multiplyMatrices(toModel, mesh.matrixWorld);
       for (let i = 0; i < index.count; i += 3) {
-        if (!ids.has(Math.round(feature.getX(index.getX(i))))) continue;
+        const id = Math.round(feature.getX(index.getX(i)));
+        if (!ids.has(id)) continue;
+        of.push(id);
         for (let k = 0; k < 3; k++) {
           const v = index.getX(i + k);
           p.fromBufferAttribute(position, v).applyMatrix4(m);
@@ -1474,6 +1518,7 @@ export class TilesViewer {
     geometry.setAttribute('position', new Float32BufferAttribute(pos, 3));
     geometry.setAttribute('color', new Float32BufferAttribute(col, 3));
     geometry.computeVertexNormals();
+    geometry.userData.ids = of;
     return geometry;
   }
 

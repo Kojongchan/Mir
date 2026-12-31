@@ -53,6 +53,15 @@ export function restingAt(m: HeightMap, x: number, y: number, r: number): number
   return all[Math.floor(all.length / 2)];
 }
 
+/** 길쭉한 부재(길이 × 폭, 방향 °)를 내려놓을 높이: 그 네모 안 바닥의 높은 쪽(위 10 % 는 풀·돌로 보고 뺀다). 바닥이 없으면 NaN. */
+export function layingAt(m: HeightMap, x: number, y: number, turn: number, length: number, width: number): number {
+  const a = (turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), all: number[] = [], du = Math.max(m.cell, length / 24), dv = Math.max(m.cell, width / 4);
+  for (let u = -length / 2; u <= length / 2 + 1e-6; u += du) for (let v = -width / 2; v <= width / 2 + 1e-6; v += dv) { const z = heightAt(m, x + u * c - v * s, y + u * s + v * c); if (!Number.isNaN(z)) all.push(z); }
+  if (!all.length) return NaN;
+  all.sort((p, q) => p - q);
+  return all[Math.floor((all.length - 1) * 0.9)];
+}
+
 /**
  * 칸마다 둘레 `r` m 안에서 가장 높은 곳 — 붐·부재의 폭만큼 넓혀 두면 한 점만 보고도 옆이 닿는지 안다.
  * 가로·세로로 나눠 훑는다(네모꼴이라 모서리 쪽은 조금 더 넓게 — 안전한 쪽). `at` 은 그 높은 곳의 칸.

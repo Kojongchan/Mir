@@ -11,6 +11,7 @@ export type IconName =
   | 'model-3d'
   | 'schedule-4d'
   | 'clash'
+  | 'crane'
   | 'qto'
   | 'drawing'
   | 'daily-report'
@@ -71,6 +72,15 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="9" cy="12" r="6" />
       <circle cx="15" cy="12" r="6" />
       <circle cx="12" cy="12" r="1.6" fill={DOT} stroke="none" />
+    </>
+  ),
+  crane: (
+    <>
+      <path d="M3 15H15V19H3Z" fill="currentColor" fillOpacity="0.12" />
+      <path d="M3 15H15V19H3Z M6 15V11H11L20 3 M20 3V9" />
+      <circle cx="6" cy="20" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="20" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="20" cy="11" r="1.8" fill={DOT} stroke="none" />
     </>
   ),
   qto: (

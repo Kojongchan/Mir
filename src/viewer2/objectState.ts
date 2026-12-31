@@ -90,7 +90,8 @@ export class ObjectStateTexture {
     const kept: [number, number][] = [];
     for (const id of ids) if (id > 0 && id < this.capacity) { kept.push([id, this.data[id * 4 + 3]]); this.data[id * 4 + 3] = 1; }
     this.texture.needsUpdate = true;
-    try { draw(); } finally { for (const [id, a] of kept) this.data[id * 4 + 3] = a; this.texture.needsUpdate = true; }
+    // Put back in reverse: an object named twice gets its first (real) value again.
+    try { draw(); } finally { for (const [id, a] of kept.reverse()) this.data[id * 4 + 3] = a; this.texture.needsUpdate = true; }
   }
 
   /** Recompute every texel from the sets (precedence: hidden > selected > highlighted > paint). */
@@ -275,7 +276,8 @@ export const MACHINE_ID = 0xfffffc;
 
 /** Material of placed machines (equipLayer.ts): vertex colours with smooth normals, outlined as one shape. */
 export function createMachineMaterial(): MeshLambertMaterial {
-  const material = new MeshLambertMaterial({ vertexColors: true });
+  // Stencil 2 where a machine shows: the ground paint, drawn as if nearer than it is, stays off it (surfaces mark 1).
+  const material = new MeshLambertMaterial({ vertexColors: true, stencilWrite: true, stencilRef: 2, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp });
   material.onBeforeCompile = shader => {
     shader.vertexShader = withIdVaryings(shader.vertexShader, String(MACHINE_ID));
     shader.fragmentShader = ID_OUTPUT + shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  writeOutlineId(vOutlineId);');
@@ -285,13 +287,14 @@ export function createMachineMaterial(): MeshLambertMaterial {
 }
 
 /**
- * Paint laid on the ground (장비 운용: 자리 칠하기 · 하중 원): blended, no depth write, a little nearer than what it lies
- * on. The outline ids under it stay (alpha 0 in the second output with normal blending), so it draws no lines.
+ * Paint laid on the ground (장비 운용: 자리 칠하기 · 하중 원): blended, no depth write, depth-tested as if 1.5 m + 2 % of the
+ * distance nearer — the ground on screen may be a coarser level than the one its height was read from, and buried it.
+ * The outline ids under it stay (alpha 0 in the second output with normal blending), so it draws no lines.
  */
 export function createDecalMaterial(opacity: number): MeshBasicMaterial {
-  const material = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, side: DoubleSide });
+  const material = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, side: DoubleSide, stencilWrite: true, stencilRef: 2, stencilFunc: NotEqualStencilFunc });
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position = projectionMatrix * vec4(mvPosition.xyz * 0.998, 1.0);\n  mvPosition.xyz *= 0.998;');
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  float mirFar = length(mvPosition.xyz);\n  mvPosition.xyz *= 1.0 - min(0.3, (1.5 + mirFar * 0.02) / mirFar);\n  gl_Position = projectionMatrix * mvPosition;');
     shader.fragmentShader = 'layout(location = 1) out highp vec4 mirOutlineId;\n' + shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  mirOutlineId = vec4(0.0);');
   };
   material.customProgramCacheKey = () => 'mir-decal';

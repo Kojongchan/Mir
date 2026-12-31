@@ -1,0 +1,28 @@
+import { useCallback, useEffect, useState } from 'react';
+import { spotOf, type Check } from '../../lib/equip/lift';
+import { EquipPanel } from './EquipPanel';
+import { EquipPins, EquipPlayer } from './EquipOverlay';
+import { EquipSheet } from './EquipSheet';
+import { useEquip, type EquipHost } from './useEquip';
+
+/** 「장비 운용 (시험)」(D57): 통합모델 화면 위에 창·손잡이·재생을 얹는다. 통합모델 화면은 필요한 것만 빌려 준다(EquipHost). */
+export default function EquipMode({ host, canEdit, model }: { host: EquipHost; canEdit: boolean; model: string }) {
+  const eq = useEquip(host), [sheet, setSheet] = useState(false), { viewer } = host, { map } = eq;
+  // 재생 막대가 덮는 만큼 3D 가운데를 위로.
+  const player = !!eq.play;
+  useEffect(() => { viewer.setBottomInset(player ? 76 : 0); return () => viewer.setBottomInset(0); }, [viewer, player]);
+  /** 걸리는 곳을 가까이. */
+  const look = useCallback((c: Check) => {
+    const p = map && c.cell !== undefined ? spotOf(map, c.cell) : null;
+    if (p) viewer.frameBox([p[0] - 9, p[1] - 9, p[2] - 7, p[0] + 9, p[1] + 9, p[2] + 9]);
+  }, [map, viewer]);
+  return (
+    <>
+      <EquipPins eq={eq} viewer={viewer} onLook={look} />
+      <EquipPanel eq={eq} canEdit={canEdit} onLook={look} onSheet={() => setSheet(true)} />
+      <EquipPlayer eq={eq} />
+      {eq.picking && eq.picking !== 'member' && <p className="equip-ask">{eq.picking === 'line' ? '전선이 지나는 곳의 땅을 두 번 누르세요' : eq.picking === 'yard' ? '부재를 내려놓을 땅을 누르세요' : '크레인을 세울 땅을 누르세요'} <span className="muted">Esc 그만</span></p>}
+      {sheet && <EquipSheet eq={eq} viewer={viewer} projectId={host.projectId} model={model} author={host.author} onClose={() => setSheet(false)} />}
+    </>
+  );
+}

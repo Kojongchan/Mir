@@ -2,7 +2,7 @@
  * 장비 운용의 3D 무대(D57): 크레인(한 대·두 대)·부재·트레일러·자리 칠·하중 원을 통합모델 위에 올리고, 때에 맞는 자세로 맞춘다.
  * 무엇을 어디에 둘지는 lib/equip 이 정한다. 화면(React)은 바뀐 것만 알려 준다.
  */
-import type { BufferGeometry } from 'three';
+import { Mesh, type BufferGeometry } from 'three';
 import { reachOf, rings } from '../../lib/equip/chart';
 import type { HeightMap } from '../../lib/equip/heights';
 import { needOf, type LiftPlan, type Limits, type Moment, type Route, type Spot } from '../../lib/equip/lift';
@@ -25,6 +25,7 @@ export class EquipStage {
   private readonly marks: GroundPaint;
   private seq = 0;
   private gone = false;
+  private shown: [LiftPlan | null, Crane | null, Moment | null] = [null, null, null];
 
   constructor(host: ExtraHost) {
     this.layer = new EquipLayer(host);
@@ -93,15 +94,25 @@ export class EquipStage {
     this.layer.redraw();
   }
 
+  /** 작업계획서의 그림 한 장: `draw` 하는 동안만 그 자세로 두고 땅의 칠은 감춘다. `parked` 면 드는 자리에도 부재를 하나 더 놓는다. */
+  still(plan: LiftPlan, crane: Crane, m: Moment, parked: boolean, draw: () => void): void {
+    const before = this.shown, paint = [this.heat.mesh, this.marks.mesh], twin = parked && this.load ? new Mesh(this.load.shape.geometry, this.load.shape.material) : null;
+    if (twin) { twin.position.set(...plan.pick.at); twin.rotation.set(0, 0, rad(plan.pick.turn)); this.layer.add(twin); }
+    for (const p of paint) p.visible = false;
+    this.pose(plan, crane, m);
+    try { draw(); } finally { if (twin) this.layer.remove(twin); for (const p of paint) p.visible = true; this.pose(...before); }
+  }
+
   /** 때에 맞는 자세: 크레인·훅·부재. `m` 이 null 이면 감춘다. */
   pose(plan: LiftPlan | null, crane: Crane | null, m: Moment | null): void {
+    this.shown = [plan, crane, m];
     this.cranes.forEach((model, i) => {
       const s = plan?.stands[i], c = m?.cranes[i];
       model.group.visible = !!s && !!crane;
       if (!s || !crane) return;
       const angle = c?.angle ?? (crane.boom.angle[0] + crane.boom.angle[1]) / 2, head = headAt(crane, s.length, angle);
       model.stand(s.at, s.turn);
-      model.pose(cranePlaces(crane, { length: s.length, angle, slew: (c?.azimuth ?? s.turn) - s.turn, drop: Math.max(crane.boom.hookMin, m ? s.at[2] + head.height - m.hook : 6) }), s.length);
+      model.pose(cranePlaces(crane, { length: s.length, angle, slew: (c?.azimuth ?? s.turn) - s.turn, drop: Math.max(crane.boom.hookMin, m ? s.at[2] + head.height - m.hook : 6) }), crane.boom.draw?.[s.length] ?? s.length);
     });
     if (this.load) {
       this.load.group.visible = !!plan && !!m;

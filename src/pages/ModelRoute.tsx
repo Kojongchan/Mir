@@ -3,6 +3,7 @@ import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
 import { getProjectViewer, type ViewerEngine } from '../lib/api';
+import { EmptyState } from '../components/EmptyState';
 import { RouteFallback } from '../components/RouteFallback';
 import type { ViewerUnavailable } from './ThreeDTest2';
 import { isMirView } from '../components/model/MirIssueLayer';
@@ -23,7 +24,7 @@ const FALLBACK_NOTE: Record<ViewerUnavailable, string> = {
  * 통합모델(3D): the viewer the system admin chose for this project (0043 viewer_engine) — the own engine
  * (three.js + 3D Tiles) by default, the Autodesk viewer when set to 'aps' or when the own engine has nothing to show.
  */
-export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' } = {}) {
+export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' | 'equip' } = {}) {
   const { projectId = '' } = useParams();
   const { profile } = useAuth();
   const { canManage } = useProjectRole(projectId);
@@ -48,6 +49,10 @@ export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' 
 
   if (!engine) return <RouteFallback />;
   const clash = purpose === 'clash';
+  // 장비 운용(D57)은 자체 엔진의 통합모델 위에서만 된다 — 기존 뷰어로 대신하지 않고 까닭을 알린다.
+  if (purpose === 'equip' && (engine === 'aps' || fallback)) {
+    return <EmptyState title="장비 운용은 자체 엔진 통합모델에서 됩니다" desc={engine === 'aps' ? '이 현장의 통합모델은 Autodesk 뷰어로 설정되어 있습니다. 시스템 관리자가 뷰어를 자체 엔진으로 바꾸면 쓸 수 있습니다.' : '통합모델(3D)에 지정한 모델이 아직 없거나 자체 엔진용 타일이 만들어지지 않았습니다. 통합모델(3D) 메뉴에서 먼저 준비해 주세요.'} />;
+  }
   if (engine === 'aps' || apsLink) return <AccModels key={`aps-${purpose}-${projectId}`} autoClash={clash} />;
   if (fallback) {
     const note = canManage || profile?.is_admin ? FALLBACK_NOTE[fallback].replace('통합모델(3D)', clash ? '간섭검토' : '통합모델(3D)') : undefined;

@@ -47,6 +47,16 @@ const linear = (c) => Math.round(255 * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) 
 
 // ── 부품 → 몸체별 메시 ──────────────────────────────────────────────────────────────────────────────────────
 /** 부품 하나: 같은 자리 점을 합치고 줄인다. null = 뺄 것. */
+/** 하중표 조건을 우리말로(화면·계획서). 모르는 말이 남으면 멈춘다 — 새 장비를 더할 때 여기도 더한다. */
+function inKorean(en) {
+  const out = en.replace(/(\d),(\d)/g, '$1.$2').split(/,\s*/).map((t) => t
+    .replace(/^([\d.]+) t rear and ([\d.]+) t carbody counterweight$/, '무게추 뒤 $1 t + 차체 $2 t')
+    .replace(/^([\d.]+) t counterweight$/, '무게추 $1 t').replace(/^on full outriggers$/, '받침 모두 폄').replace(/^360°$/, '360° 선회')
+    .replace(/^to (DIN\/ISO|EN 13000)$/, '$1 기준').replace(/^(\d+) %$/, '전도 하중의 $1 %'));
+  if (!out[0] || out.some((t) => /[a-z]{3}/.test(t))) throw new Error(`하중표 조건을 옮기지 못했습니다: ${en}`);
+  return out.join(' · ');
+}
+
 function lighter(part) {
   if (FINE.test(part.solid.id)) return null;
   const { points, faces } = bodyMesh(part);
@@ -240,7 +250,7 @@ function build(spec) {
       hookMin: m(fam.parameters.find((p) => p.name === 'hk').minimum),
     };
     out.chart = {
-      setup: { nl: chart.setup.find((t) => t.language === 'nl')?.text, en: chart.setup.find((t) => t.language === 'en')?.text }, source: chart.source, url: chart.url, consulted: chart.consulted,
+      setup: { ko: inKorean(chart.setup.find((t) => t.language === 'en')?.text ?? ''), nl: chart.setup.find((t) => t.language === 'nl')?.text, en: chart.setup.find((t) => t.language === 'en')?.text }, source: chart.source, url: chart.url, consulted: chart.consulted,
       columns: chart.columns.map((c) => ({ length: c.length, radii: c.radii, loads: c.loads })),
     };
     // 메시: 길이에 따라 모양이 바뀌는 부품(크롤러 붐 중간)은 길이마다 따로.

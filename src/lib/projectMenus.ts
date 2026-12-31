@@ -41,6 +41,8 @@ export const PROJECT_MENUS: readonly ProjectMenu[] = [
   { key: 'lab', path: 'lab', label: '3D 시험 (신엔진)', icon: 'model-3d', optIn: true },
   // 안전·TBM 시험(D43): 오늘 작업·날씨로 TBM 을 만들고 외국인 근로자 언어로 번역·읽어주기(QR, 로그인 없음).
   { key: 'tbm', path: 'tbm', label: '안전·TBM (시험)', icon: 'issue-safety', optIn: true },
+  // 장비 운용 시험(D57): 통합모델에서 부재를 고르면 맞는 크레인·세울 자리·하중·간섭을 찾아 돌려 보고 작업계획서까지.
+  { key: 'equip', path: 'equip', label: '장비 운용 (시험)', icon: 'crane', optIn: true },
 ];
 
 const OPT_IN = new Set(PROJECT_MENUS.filter((m) => m.optIn).map((m) => m.key));
@@ -66,7 +68,7 @@ export function visibleMenus(enabled: EnabledMenus, canManage: boolean): Project
 /** 왼쪽 메뉴 묶음(D50): 매일 보는 것 → 모델 → 공무 → 자료·관리. 메뉴를 더하면 여기에도 넣는다(테스트가 빠진 것을 잡는다). */
 export const MENU_GROUPS: readonly { key: string; label: string; menus: readonly string[] }[] = [
   { key: 'today', label: '오늘', menus: ['dashboard', 'tbm', 'logs', 'issues'] },
-  { key: 'model', label: '모델', menus: ['model', 'viewer', 'clash', 'drawings', 'lab'] },
+  { key: 'model', label: '모델', menus: ['model', 'viewer', 'clash', 'equip', 'drawings', 'lab'] },
   { key: 'office', label: '공무', menus: ['schedule', 'billing'] },
   { key: 'files', label: '자료·관리', menus: ['docs', 'board', 'members'] },
 ];

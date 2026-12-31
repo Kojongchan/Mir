@@ -1,5 +1,5 @@
 import { Vector3, type Box3 } from 'three';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { listIssues, createIssue, logIssueEvent, type Issue } from '../lib/issues';
@@ -129,6 +129,9 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
   return `최신 버전(${v(latest.versionNumber)})은 자체 엔진 타일 준비 전이라 ${v(opened.versionNumber)}을 표시합니다`;
 }
 
+/** 장비 운용(D57) — 그 메뉴에서만 받는다. */
+const EquipMode = lazy(() => import('../components/equip/EquipMode'));
+
 /**
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has
  * tiles), without the test notes; `onUnavailable` when there is nothing to show here.
@@ -150,11 +153,13 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   variant?: 'svf'; project?: boolean;
   /** 공정·공사비(4D/5D) 화면: 단계 시트 + 하단 도크(공정표·차트·5D 내역·물량·연결). 이 화면의 상태는 이 화면 안에만 있다. */
   sim?: boolean;
-  /** Which designated model a project page opens: 통합모델(3D) (acc_default) or 간섭검토 (acc_clash, with the clash panel). */
-  purpose?: 'model' | 'clash';
+  /** Which designated model a project page opens: 통합모델(3D) (acc_default) or 간섭검토 (acc_clash, with the clash panel); 장비 운용 opens the 통합모델. */
+  purpose?: 'model' | 'clash' | 'equip';
   onUnavailable?: (why: ViewerUnavailable) => void;
 } = {}) {
   const { projectId = '' } = useParams();
+  /** 장비 운용(D57): 통합모델 그대로 위에 장비 창 — 홈뷰·관측점·지난번 연 버전은 통합모델 것을 함께 쓴다. */
+  const equip = project && purpose === 'equip', scope = purpose === 'clash' ? 'clash' : 'model';
   const [tilesVariant] = useState(() => (variant === 'svf' ? svfTiles() : variant));
   const tilesQuery = tilesVariant ? `tiles3d=1&variant=${tilesVariant}` : 'tiles3d=1';
   const tilesName = project ? '자체 엔진용 타일' : variant ? '3차 화면용(SVF 정밀) 타일' : '2차 화면용 타일';
@@ -327,7 +332,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // 부재 카드(1단계 시험 — TBM 시험 메뉴를 켠 현장만): 오른쪽 창의 첫 탭. 「속성」은 옆 탭에 그대로.
   const { enabled: menusOn } = useProjectMenus(projectId);
   // 새 배치(D55 — 시험 메뉴 현장의 PC, 통합모델·4D/5D): 막대 한 줄, 왼쪽 떠 있는 단추, 부재를 고를 때만 오른쪽 창, 시간 막대와 공정표 자리 고르기.
-  const layout = useViewLayout((project || sim) && purpose !== 'clash' && isMenuOn(menusOn, 'tbm')), slim = layout.on;
+  const layout = useViewLayout((project || sim) && purpose !== 'clash' && (equip || isMenuOn(menusOn, 'tbm'))), slim = layout.on;
   /** 측정·단면·이슈 같은 모델 도구를 쓰는 화면(예전 배치의 4D/5D 에는 없었다). */
   const full = project || slim;
   const cardOn = (project || (sim && slim)) && purpose === 'model' && isMenuOn(menusOn, 'tbm');
@@ -439,12 +444,16 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     if (!sim || !tree || !simFourD || !paintLinks.size) return null;
     return slim && simBook ? statusPaint(simBook, paintLinks, simTime, tree.n, simHideFuture) : fourDState(simActs, paintLinks, simTime, tree.n, { hideFuture: simHideFuture });
   }, [sim, tree, simFourD, paintLinks, simActs, simTime, simHideFuture, slim, simBook]);
+  /** 장비 운용이 「아직 없는 것」으로 보는 부재와, 장비 창이 3D 의 다음 클릭을 가져가는 길. */
+  const [equipHidden, setEquipHidden] = useState<number[]>([]);
+  const equipClicks = useRef<((x: number, y: number) => boolean) | null>(null);
   const hidden = useMemo(() => {
     const out = expand(hiddenNodes);
     if (fourD) for (const id of fourD.hidden) out.push(id);
+    for (const id of equipHidden) out.push(id);
     for (const id of excludedIds) out.push(id);
     return out;
-  }, [hiddenNodes, expand, fourD, excludedIds]);
+  }, [hiddenNodes, expand, fourD, excludedIds, equipHidden]);
   useEffect(() => { viewerRef.current?.setStates(selected, highlighted, hidden); }, [selected, highlighted, hidden]);
   // Colour mode → per-object paint under the states (again for each opened model: its tree arrives after the tiles).
   const painted = useMemo(() => (tree ? paintFor(tree, colorMode) : null), [tree, colorMode]);
@@ -664,6 +673,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
         if (!viewerRef.current?.startWalkAt(e.clientX - rect.left, e.clientY - rect.top)) setStatus('그곳에는 설 곳이 없습니다 — 모델 위를 클릭하세요.');
         return;
       }
+      if (equipClicks.current?.(e.clientX - rect.left, e.clientY - rect.top)) return;
       const hit = viewerRef.current?.pick(e.clientX - rect.left, e.clientY - rect.top);
       const id = hit?.dbId || null, additive = e.ctrlKey || e.metaKey || e.shiftKey;
       setSelection(prev => choose(prev, id, additive));
@@ -827,7 +837,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
     let cancelled = false;
     void (async () => {
       // 현장 공유 홈뷰는 ACC 지정 조회와 함께 받아 둔다(열 때 시작 시점).
-      const homeP = linkedViewRef.current ? Promise.resolve(null) : loadHomeView(projectId, purpose);
+      const homeP = linkedViewRef.current ? Promise.resolve(null) : loadHomeView(projectId, scope);
       const acc = await getProjectAcc(projectId);
       if (cancelled) return;
       const clash = purpose === 'clash';
@@ -837,7 +847,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
       if (!acc.acc_project_id || !pinnedUrn) { unavailable.current?.(acc.acc_project_id ? 'no-model' : 'no-mapping'); return; }
       // ACC 버전 확인(≈4초)과 타일 열기(≈3초)를 차례로 하던 것을 함께: 지난번에 연 버전(처음이면 지정 버전)을 바로 열고,
       // 버전 목록이 오면 그보다 새 버전에 타일이 있을 때만 바꿔 연다(로딩 측정 12-08: 첫 화면 ≈12초 중 7초가 이 둘).
-      const lastKey = `mir.viewer2.lastOpened:${projectId}:${purpose}`;
+      const lastKey = `mir.viewer2.lastOpened:${projectId}:${scope}`;
       let last: string | null = null;
       try { last = localStorage.getItem(lastKey); } catch { /* private mode */ }
       const pinnedOnly: OpenCandidate[] = [{ urn: pinnedUrn, versionNumber: null }];
@@ -902,7 +912,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
   // global_id → dbId of the open model, and its object boxes (for the pins), resolved once the view has settled.
   const [anchors, setAnchors] = useState<ReadonlyMap<string, number>>(new Map());
   const [pinBoxes, setPinBoxes] = useState<Float32Array | null>(null);
-  const [pinsOn, setPinsOn] = useState(!sim); // 4D 색 위에서는 핀을 켤 때만
+  const [pinsOn, setPinsOn] = useState(!sim && !equip); // 4D 색·장비 위에서는 핀을 켤 때만
   const [popIssue, setPopIssue] = useState<Issue | null>(null);
   const [issueFormOpen, setIssueFormOpen] = useState(false);
   const reloadIssues = useCallback(() => { listIssues(projectId).then(setIssues).catch(() => {}); }, [projectId]);
@@ -1011,7 +1021,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
 
   /** 위치 보기: the issue's object (both, for a clash issue) selected and in view. */
   const today = sim && simTime ? fmtDay(simTime) : todayISO(); // 4D 에서는 기준일의 상태(색과 같게)
-  const cardShown = slim && !!tree && selection.length > 0 && !bimPick && !vpOpen;
+  const cardShown = slim && !!tree && selection.length > 0 && !bimPick && !vpOpen && !equip;
   // 구조물 하나를 통째로 고르면 부재가 수만 개 — 카드 계산에는 같은 뜻의 적은 가지로.
   const cardSelection = useMemo(() => (tree && selection.length > 500 ? tree.compress(selection) : selection), [tree, selection]);
   const member = useMemberCard({ on: cardOn && (slim ? cardShown && !folded && memberTab !== 'props' : propsOpen && sideTab === 'card'), projectId, tree, selection: cardSelection, issues, today, lookupValues, findExternal: findExternalKept });
@@ -1781,7 +1791,7 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
             <MirMeasureLayer viewer={viewerRef.current} measures={measures} pending={measurePts.map(x => x.p)} kind={measureKind} hover={measuring ? measureHover : null} />
           )}
           {full && vpOpen && viewerRef.current && (
-            <MirViewpointPanel viewer={viewerRef.current} projectId={projectId} scope={purpose} canEdit={canEdit} canSetHome={canEdit && project} authorName={authorName} onClose={() => setVpOpen(false)} onStatus={setStatus} />
+            <MirViewpointPanel viewer={viewerRef.current} projectId={projectId} scope={scope} canEdit={canEdit} canSetHome={canEdit && project} authorName={authorName} onClose={() => setVpOpen(false)} onStatus={setStatus} />
           )}
           {zoomBox && (
             <div className="mir-zoombox" aria-label="영역 줌: 확대할 부분을 끌어서 그리세요"
@@ -1807,8 +1817,15 @@ export function ThreeDTest2({ variant, project = false, purpose = 'model', onUna
               sets={setsOn ? objectSets.sets : null} resolveSet={resolveSet}
               onIssueCreated={reloadIssues} onClose={() => { setClashOpen(false); setClashView(null); }} />
           )}
+          {equip && tree && viewerReady && viewerRef.current && (
+            <Suspense fallback={null}>
+              <EquipMode canEdit={canEdit} model={[modelName, pinnedNote].filter(Boolean).join(' · ')} host={{
+                viewer: viewerRef.current, tree, projectId, author: authorName ?? '', selection, setSelection, boxes: loadBoxes, loadProps: index.loadProps, externalOf: index.externalOf,
+                findExternal: findExternalKept, onHide: setEquipHidden, onMark: setHighlightIds, hiddenKey: hiddenNodes, clicks: equipClicks }} />
+            </Suspense>
+          )}
           {/* Top centre: what is selected / hidden and what to do with it, then the colour legend. */}
-          <div className={`threed-test2__top${tree && (treeOpen || leftExtra) ? ' has-left' : ''}${tree && (slim ? cardShown || vpOpen : propsOpen) ? ' has-right' : ''}`}>
+          <div className={`threed-test2__top${tree && (treeOpen || leftExtra) ? ' has-left' : ''}${tree && (slim ? cardShown || vpOpen || equip : propsOpen) ? ' has-right' : ''}`}>
             {benchOpen && benchOn && viewerRef.current && (
               <ViewBench host={viewerRef.current} engine="model" projectId={projectId} boxes={loadBoxes} ready={benchReady} facts={benchFacts} onClose={() => setBenchOpen(false)} />
             )}

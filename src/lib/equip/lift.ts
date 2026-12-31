@@ -87,6 +87,31 @@ export function rectGap(cx: number, cy: number, turn: number, L: number, W: numb
   const c = Math.cos(rad(turn)), s = Math.sin(rad(turn)), u = Math.abs((x - cx) * c + (y - cy) * s) - L / 2, v = Math.abs(-(x - cx) * s + (y - cy) * c) - W / 2;
   return Math.hypot(Math.max(0, u), Math.max(0, v));
 }
+/** 위에서 본 네모: 가운데, 길이 방향 °, 길이, 폭. */
+export interface Rect { x: number; y: number; turn: number; L: number; W: number }
+/** 두 네모 사이의 틈(네 방향으로 재어 가장 벌어진 쪽) — 겹치면 음수. */
+export function boxGap(a: Rect, b: Rect): number {
+  let gap = -Infinity;
+  for (const deg of [a.turn, a.turn + 90, b.turn, b.turn + 90]) {
+    const c = Math.cos(rad(deg)), s = Math.sin(rad(deg)), half = (r: Rect) => Math.abs(Math.cos(rad(r.turn - deg))) * (r.L / 2) + Math.abs(Math.sin(rad(r.turn - deg))) * (r.W / 2);
+    gap = Math.max(gap, Math.abs((b.x - a.x) * c + (b.y - a.y) * s) - half(a) - half(b));
+  }
+  return gap;
+}
+/** 크레인이 차지하는 땅: 차체와 받침 네모. */
+export function groundRects(crane: Crane, x: number, y: number, turn: number): Rect[] {
+  const c = Math.cos(rad(turn)), s = Math.sin(rad(turn)), put = (x0: number, y0: number, x1: number, y1: number): Rect => { const u = (x0 + x1) / 2, v = (y0 + y1) / 2; return { x: x + u * c - v * s, y: y + u * s + v * c, turn, L: x1 - x0, W: y1 - y0 }; };
+  const { lo, hi } = crane.body, feet = crane.feet ?? [], out = [put(lo[0], lo[1], hi[0], hi[1])], r = (f: { d: number }) => f.d / 2;
+  if (feet.length) out.push(put(Math.min(...feet.map((f) => f.x - r(f))), Math.min(...feet.map((f) => f.y - r(f))), Math.max(...feet.map((f) => f.x + r(f))), Math.max(...feet.map((f) => f.y + r(f)))));
+  return out;
+}
+/** 바닥(트레일러)에 놓인 부재의 네모 — 폭은 트레일러만큼은 본다. */
+export const pickRect = (job: Job): Rect => ({ x: job.pick.at[0], y: job.pick.at[1], turn: job.pick.turn, L: job.size[0], W: Math.max(job.size[1], 2.6) });
+/** 바닥에 놓인 부재와 크레인 사이: 무게추가 도는 원, 차체·받침 가운데 가까운 쪽. */
+export function yardGap(crane: Crane, job: Job, x: number, y: number, turn: number): { gap: number; tail: boolean } {
+  const p = pickRect(job), tail = rectGap(p.x, p.y, p.turn, p.L, p.W, x, y) - (crane.tail ?? 0), body = Math.min(...groundRects(crane, x, y, turn).map((r) => boxGap(r, p)));
+  return tail < body ? { gap: tail, tail: true } : { gap: body, tail: false };
+}
 /** 부재 네모 안의 점에서 `dir` ° 쪽으로 나갈 때 네모를 벗어나는 거리. */
 function exit(cx: number, cy: number, turn: number, L: number, W: number, x: number, y: number, dir: number): number {
   const c = Math.cos(rad(turn)), s = Math.sin(rad(turn)), u = (x - cx) * c + (y - cy) * s, v = -(x - cx) * s + (y - cy) * c, du = Math.cos(rad(dir - turn)), dv = Math.sin(rad(dir - turn));
@@ -259,7 +284,7 @@ export function routesFor(crane: Crane, plan: Job & { stands: readonly Stand[] }
 }
 
 export type Grade = 'ok' | 'warn' | 'no';
-export type CheckKey = 'load' | 'room' | 'boom' | 'loadBoom' | 'near' | 'level' | 'body' | 'tail' | 'line' | 'pair';
+export type CheckKey = 'load' | 'cover' | 'room' | 'boom' | 'loadBoom' | 'near' | 'level' | 'body' | 'tail' | 'line' | 'pair';
 export interface Check {
   key: CheckKey;
   grade: Grade;
@@ -272,10 +297,10 @@ export interface Check {
   who?: number;
 }
 export const CHECK_NAME: Record<CheckKey, string> = {
-  load: '하중', room: '올릴 높이', boom: '붐과 구조물', loadBoom: '붐과 부재', near: '바닥의 부재와 크레인', level: '받침 자리 높이 차', body: '차가 설 자리', tail: '뒤쪽(무게추) 회전', line: '전선 이격', pair: '두 크레인 사이',
+  load: '하중', cover: '들고 놓을 자리 위', room: '올릴 높이', boom: '붐과 구조물', loadBoom: '붐과 부재', near: '바닥의 부재와 크레인', level: '받침 자리 높이 차', body: '차가 설 자리', tail: '뒤쪽(무게추) 회전', line: '전선 이격', pair: '두 크레인 사이',
 };
 const RANK: Record<Grade, number> = { ok: 0, warn: 1, no: 2 };
-const m1 = (v: number) => `${v.toFixed(1)} m`;
+const m1 = (v: number) => `${v.toFixed(v > 0 && v < 0.1 ? 2 : 1)} m`;
 
 /** 받침 자리: 네 곳의 높이와 크레인을 세울 높이(가장 높은 곳에 맞춰 수평을 잡는다). */
 export function footing(crane: Crane, x: number, y: number, turn: number, map: HeightMap): { z: number; spread: number; feet: Vec3[] } | null {
@@ -293,6 +318,17 @@ export function blocked(crane: Crane, x: number, y: number, z: number, turn: num
   for (let a = lo[0]; a <= hi[0] + 1e-6; a += step) for (let b = lo[1]; b <= hi[1] + 1e-6; b += step) {
     const k = cellAt(map, x + a * c - b * s, y + a * s + b * c);
     if (k >= 0 && map.z[k] > z + 0.4 && (!worst || map.z[k] > worst.z)) worst = { z: map.z[k], cell: k };
+  }
+  return worst;
+}
+
+/** 들거나 놓을 자리를 위에서 덮은 것(부재 윗면보다 0.3 m 넘게 높은 곳 가운데 가장 높은 것). 가장자리에 걸친 것은 빼고 본다. */
+export function covered(map: HeightMap, spot: Spot, size: Vec3): { z: number; cell: number } | null {
+  const c = Math.cos(rad(spot.turn)), s = Math.sin(rad(spot.turn)), a = Math.max(0, size[0] / 2 - 0.5), b = Math.max(0, size[1] / 2 - 0.3), step = Math.max(map.cell, 0.3), top = spot.at[2] + size[2] + 0.3;
+  let worst: { z: number; cell: number } | null = null;
+  for (let u = -a; u <= a + 1e-6; u += step) for (let v = -b; v <= b + 1e-6; v += step) {
+    const k = cellAt(map, spot.at[0] + u * c - v * s, spot.at[1] + u * s + v * c);
+    if (k >= 0 && map.z[k] > top && (!worst || map.z[k] > worst.z)) worst = { z: map.z[k], cell: k };
   }
   return worst;
 }
@@ -315,9 +351,10 @@ function tailRoom(crane: Crane, stand: Stand, route: Route, map: HeightMap): { g
   return best;
 }
 
-/** 두 크레인: 붐끼리, 무게추 도는 원끼리 가장 가까울 때. */
+/** 두 크레인: 붐끼리, 바닥에서(무게추 도는 원·차체·받침) 가장 가까울 때. */
 export function pairGap(crane: Crane, stands: readonly Stand[], routes: readonly (Route | null)[]): { boom: number; tail: number } {
-  const [a, b] = stands, [ra, rb] = routes, tail = flat(a.at, b.at) - 2 * (crane.tail ?? 0);
+  const [a, b] = stands, [ra, rb] = routes, onGround = (s: Stand) => groundRects(crane, s.at[0], s.at[1], s.turn);
+  const tail = Math.min(flat(a.at, b.at) - 2 * (crane.tail ?? 0), ...onGround(a).flatMap((p) => onGround(b).map((q) => boxGap(p, q))));
   let boom = Infinity;
   if (ra && rb) for (let i = 0; i < Math.min(ra.frames.length, rb.frames.length); i++) boom = Math.min(boom, segmentGap(...boomLine(crane, a.at, a.length, ra.frames[i].azimuth, ra.angles[i]), ...boomLine(crane, b.at, b.length, rb.frames[i].azimuth, rb.angles[i])));
   return { boom, tail };
@@ -329,16 +366,21 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
   const at = (cell: number) => (cell < 0 ? '' : map.id[cell] ? nameOf(map.id[cell]) : '지형');
   const by = (gap: number, limit: number): Grade => (gap < limit / 2 ? 'no' : gap < limit ? 'warn' : 'ok');
   let use: number | null = 0;
+  for (const [spot, name] of [[plan.place, '놓을'], [plan.pick, '드는']] as const) {
+    const c = covered(map, spot, plan.size);
+    if (c) found.push(map.id[c.cell] ? { key: 'cover', grade: 'no', value: `${name} 자리가 덮임`, note: `${at(c.cell)} — 아직 없는 것이면 3D 에서 골라 숨기세요(H).`, cell: c.cell } : { key: 'cover', grade: 'warn', value: `${name} 자리가 땅속`, note: '굴착한 뒤에 놓는 것으로 봅니다.', cell: c.cell });
+  }
+  if (!found.length) found.push({ key: 'cover', grade: 'ok', value: '열려 있음' });
   plan.stands.forEach((stand, i) => {
     const add = (c: Check) => found.push(two ? { ...c, who: i + 1 } : c), route = routes[i], col = crane.chart.columns[stand.length];
     if (!route || route.load.use === null || route.load.can === null) {
       const r = route ? route.load.radius : Math.max(flat(stand.at, plan.pick.at), flat(stand.at, plan.place.at));
       use = null;
-      add({ key: 'load', grade: 'no', value: `반경 ${m1(r)} — 붐 ${m1(col.length)} 하중표 밖`, note: r < col.radii[0] ? '너무 가깝습니다. 붐을 줄이거나 크레인을 물리세요.' : '너무 멉니다. 붐을 늘리거나 가까이 세우세요.' });
+      add({ key: 'load', grade: 'no', value: '하중표 밖', note: `붐 ${m1(col.length)} 로 반경 ${m1(r)} — ${r < col.radii[0] ? '너무 가깝습니다. 붐을 줄이거나 크레인을 물리세요.' : '너무 멉니다. 붐을 늘리거나 가까이 세우세요.'}` });
     } else {
       const u = route.load.use;
       if (use !== null) use = Math.max(use, u);
-      add({ key: 'load', grade: u > 1 ? 'no' : u > limits.use ? 'warn' : 'ok', value: `${Math.round(u * 100)} % (${need.toFixed(1)} / ${route.load.can.toFixed(1)} t · 반경 ${m1(route.load.radius)})`, note: u > 1 ? '하중표보다 무겁습니다.' : u > limits.use ? `기준 ${Math.round(limits.use * 100)} % 를 넘습니다.` : undefined });
+      add({ key: 'load', grade: u > 1 ? 'no' : u > limits.use ? 'warn' : 'ok', value: `${Math.round(u * 100)} %`, note: `${need.toFixed(1)} t / 하중표 ${route.load.can.toFixed(1)} t · 반경 ${m1(route.load.radius)}${u > 1 ? ' — 하중표보다 무겁습니다' : u > limits.use ? ` — 기준 ${Math.round(limits.use * 100)} % 를 넘습니다` : ''}` });
     }
     if (route) {
       add({ key: 'room', grade: route.room < 0 ? 'no' : route.room < 0.5 ? 'warn' : 'ok', value: route.room < 0 ? `${m1(-route.room)} 모자람` : `여유 ${m1(route.room)}`, note: `부재 밑면을 ${m1(Math.max(0, route.travel - plan.pick.at[2]))} 들어 옮깁니다${route.over.cell >= 0 && map.id[route.over.cell] ? `(${at(route.over.cell)} 위로)` : ''}.`, cell: route.over.cell });
@@ -349,8 +391,8 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
     }
     // 바닥에 놓인 부재가 차체·무게추 자리를 파고드나.
     if (Math.abs(plan.pick.at[2] - stand.at[2]) < 4) {
-      const free = rectGap(plan.pick.at[0], plan.pick.at[1], plan.pick.turn, plan.size[0], plan.size[1], stand.at[0], stand.at[1]) - (crane.tail ?? 0);
-      add({ key: 'near', grade: free < 0 ? 'no' : free < 0.5 ? 'warn' : 'ok', value: free < 0 ? '무게추 자리를 막음' : `무게추까지 ${m1(free)}` });
+      const { gap, tail } = yardGap(crane, plan, stand.at[0], stand.at[1], stand.turn);
+      add({ key: 'near', grade: gap < 0 ? 'no' : gap < 0.5 ? 'warn' : 'ok', value: gap < 0 ? (tail ? '무게추가 닿음' : '차체·받침과 겹침') : `${tail ? '무게추' : '차체·받침'}까지 ${m1(gap)}` });
     }
     const base = footing(crane, stand.at[0], stand.at[1], stand.turn, map);
     if (!base) add({ key: 'level', grade: 'no', value: '받침이 놓일 바닥이 없음' });
@@ -362,7 +404,7 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
       add(!t ? { key: 'tail', grade: 'ok', value: `반경 ${m1(crane.tail)} 안 비어 있음` } : { key: 'tail', grade: t.gap < 0 ? 'no' : t.gap < 0.5 ? 'warn' : 'ok', value: t.gap < 0 ? '닿음' : `여유 ${m1(t.gap)}`, note: at(t.cell), cell: t.cell });
     }
   });
-  if (two) { const g = pairGap(crane, plan.stands, routes), v = Math.min(g.boom, g.tail); found.push({ key: 'pair', grade: g.tail < 0 || g.boom < PAIR_GAP / 2 ? 'no' : g.boom < PAIR_GAP || g.tail < 1 ? 'warn' : 'ok', value: `최소 ${m1(Math.max(0, v))}`, note: g.tail < g.boom ? '무게추 도는 자리끼리' : '붐끼리' }); }
+  if (two) { const g = pairGap(crane, plan.stands, routes), v = Math.min(g.boom, g.tail); found.push({ key: 'pair', grade: g.tail < 0 || g.boom < PAIR_GAP / 2 ? 'no' : g.boom < PAIR_GAP || g.tail < 1 ? 'warn' : 'ok', value: `최소 ${m1(Math.max(0, v))}`, note: g.tail < g.boom ? '바닥에서(무게추·차체·받침)' : '붐끼리' }); }
   // 항목마다 가장 나쁜 것 하나.
   const checks: Check[] = [];
   for (const key of Object.keys(CHECK_NAME) as CheckKey[]) {

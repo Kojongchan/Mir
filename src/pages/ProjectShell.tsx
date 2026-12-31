@@ -16,7 +16,7 @@ import { warmProjectModel } from '../viewer2/warmModel';
 
 const RAIL_KEY = 'mir.sidebar.collapsed';
 /** 3D 를 넓게 쓰는 화면(D55 — 시험 메뉴 현장): 여기서는 옆 메뉴가 저절로 아이콘만. 펼치면 이 화면들에서만 따로 기억한다. */
-const MODEL_RAIL_KEY = 'mir.sidebar.model', MODEL_MENUS = new Set(['model', 'viewer', 'clash']);
+const MODEL_RAIL_KEY = 'mir.sidebar.model', MODEL_MENUS = new Set(['model', 'viewer', 'clash', 'equip']);
 
 /**
  * Portal layout for a project: top chrome + left module rail + routed content

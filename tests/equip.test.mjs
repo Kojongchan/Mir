@@ -15,6 +15,7 @@ const C = compile('src/lib/equip/chart.ts', { './machines': M });
 const H = compile('src/lib/equip/heights.ts');
 const R = compile('src/lib/equip/rig.ts', { './machines': M });
 const L = compile('src/lib/equip/lift.ts', { './chart': C, './heights': H, './machines': M, './rig': R });
+const Sheet = compile('src/lib/equip/sheet.ts', { './chart': C, './heights': H, './lift': L, './rig': R });
 const S = compile('src/lib/equip/suggest.ts', { './chart': C, './heights': H, './lift': L, './machines': M, './rig': R });
 const P = compile('src/lib/equip/member.ts', { './machines': M });
 const list = JSON.parse(fs.readFileSync('public/equipment/machines.json', 'utf8')).machines;
@@ -232,8 +233,61 @@ test('부재 크기: 비스듬한 부재의 길이·폭·방향', () => {
   assert.equal(P.planBox([]), null);
 });
 
-test('위에 놓일 것: 부재 위를 덮는 것만, 옆 부재와 아래는 빼고', () => {
-  const member = { at: [0, 0, 8], turn: 0, size: [30, 1.2, 2] }, box = (...b) => b;
-  const boxes = Float32Array.from([box(0, 0, 0, 0, 0, 0), box(-15, -0.6, 8, 15, 0.6, 10), box(-16, -6, 10, 16, 6, 10.3), box(-15, 2, 8, 15, 3.2, 10), box(-16, -6, 0, -14, 6, 8), box(NaN, NaN, NaN, NaN, NaN, NaN)].flat());
-  assert.deepEqual(P.above(boxes, member, new Set([1])), [2]);
+/** 네모 상자들을 위에서 본 높이 지도(빼고 볼 것을 뺀다). */
+const looker = (list, x0, y0, w, h, cell = 0.5) => (without) => {
+  const skip = new Set(without), z = new Float32Array(w * h), id = new Uint32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const x = x0 + (i + 0.5) * cell, y = y0 + (j + 0.5) * cell; for (const [n, a, b, , d, e, f] of list) if (!skip.has(n) && x >= a && x <= d && y >= b && y <= e && f > z[j * w + i]) { z[j * w + i] = f; id[j * w + i] = n; } }
+  return { x0, y0, cell, w, h, z, id };
+};
+/** 상자들의 윗면·밑면 세모꼴. */
+const shapesOf = (list) => (ids) => {
+  const points = [], of = [];
+  for (const [n, x0, y0, z0, x1, y1, z1] of list) if (ids.has(n)) for (const z of [z0, z1]) { points.push(x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z); of.push(n, n); }
+  return { points, ids: of };
+};
+test('위에 놓일 것: 겹겹이 벗겨 부재에 이어진 것만 — 옆 부재와 저 위를 지나는 다른 다리는 그대로', () => {
+  // 1 부재 · 2 바닥판(비탈진 긴 다리라 상자는 저 아래부터) · 3 궤도 · 4 전주 · 5 옆 부재 · 6 위를 지나는 다리
+  // 7 바닥판 가장자리에 선 전주(기둥 + 부재 위로 뻗은 팔 — 한 객체).
+  const list = [[1, -15, -0.6, 8, 15, 0.6, 10], [2, -16, -6, 9.8, 16, 6, 10.3], [3, -16, -2, 10.3, 16, 2, 10.9], [4, 0, -0.2, 10.9, 0.6, 0.6, 16], [5, -15, 2, 8, 15, 3.2, 10], [6, -4, -40, 24, 4, 40, 26], [7, 8, 4, 10.3, 9, 5, 18], [7, 8, -1, 17, 9, 5, 18]];
+  const { points } = shapesOf(list)(new Set([1]));
+  assert.deepEqual(P.stackOn(points, new Set([1]), looker(list, -20, -8, 80, 32), shapesOf(list)).sort(), [2, 3, 4, 7]);
+});
+
+test('비탈진 부재: 단면 높이와 오르는 높이를 따로', () => {
+  const pts = []; for (const u of [-15, 15]) for (const v of [-0.5, 0.5]) for (const z of [0, 1.9]) pts.push(u, v, z + (u + 15) * 0.04);
+  const b = P.planBox(pts), l = P.lieOf(pts, b);
+  near(b.size[2], 3.1, 1e-6); near(l.depth, 1.9, 1e-6); near(Math.abs(l.rise), 1.2, 1e-6);
+});
+
+test('들고 놓을 자리가 덮여 있으면 안 된다고 하고, 무엇이 덮는지 알린다', () => {
+  const m = crane('mobile-100'), open = site(120), deck = site(120, [[-20, 6, 20, 12, 9, 77]]), plan = { ...task, machine: m.id, stands: [{ at: [0, -4, 0], turn: 0, length: 4 }] };
+  const place = { at: [0, 9, 4], turn: 0 }, check = (map) => byKey(L.checkLift(m, { ...plan, place }, L.groundOf(map, 1), limits, (id) => `객체 ${id}`)).cover;
+  assert.equal(check(open).grade, 'ok');
+  assert.equal(check(deck).grade, 'no'); assert.match(check(deck).note, /객체 77/);
+});
+
+test('바닥의 부재와 크레인: 차체·받침이 트레일러와 겹치지 않게 세우고, 겹치면 안 된다고 한다', () => {
+  assert.ok(L.boxGap({ x: 0, y: 0, turn: 0, L: 10, W: 2 }, { x: 0, y: 5, turn: 0, L: 4, W: 2 }) > 2.99);
+  assert.ok(L.boxGap({ x: 0, y: 0, turn: 0, L: 10, W: 2 }, { x: 4, y: 3, turn: 45, L: 8, W: 1 }) < 0);
+  const m = crane('mobile-200'), ground = L.groundOf(site(140), 1.1), job = { load: 20, gear: 2, size: [30, 1.1, 2], sling: 8, pick: { at: [0, 0, 1.5], turn: 0 }, place: { at: [0, 18, 6], turn: 0 } };
+  const over = { ...job, machine: m.id, stands: [{ at: [0, 9, 0], turn: -90, length: 5 }] }, near = byKey(L.checkLift(m, over, ground, limits, () => '')).near;
+  assert.equal(near.grade, 'no'); assert.match(near.value, /차체·받침과 겹침/);
+  assert.ok(L.yardGap(m, job, 0, 9, 0).gap > L.yardGap(m, job, 0, 9, -90).gap);
+});
+
+test('작업계획서: 평면도·입면도·검토표가 들어가고, 글은 안전하게 적는다', () => {
+  const m = crane('mobile-100'), map = site(120, [[-20, 13, 20, 15, 8, 5]]), ground = L.groundOf(map, task.size[1]), plan = { ...one(m.id), lines: [{ a: [30, -20, 10], b: [30, 20, 10], kv: 22.9 }] }, { checks, routes } = L.checkLift(m, plan, ground, limits, (id) => `부재 ${id}`);
+  const html = Sheet.sheetHtml({ site: '시험 <현장>', title: 'G1 "양중"', day: '2027-01-05', member: 'G1', depth: 1.2, rise: 0, weightHow: '직접 입력', crane: m, plan, limits, checks, routes, map, planPic: null, sidePic: null, view: null, memo: '<script>1</script>', model: '모델', credit: '출처', author: '' });
+  assert.equal((html.match(/<section class="page">/g) ?? []).length, 2); assert.equal((html.match(/<svg /g) ?? []).length, 2);
+  assert.match(html, /시험 &lt;현장&gt;/); assert.match(html, /2027년 1월 5일/); assert.ok(!html.includes('<script>')); assert.ok(!/NaN|undefined|Infinity/.test(html), html.match(/.{40}(NaN|undefined|Infinity).{40}/)?.[0]);
+  assert.match(html, /감전/); assert.match(html, /작업 반경/);
+  const out = Math.max(...routes[0].frames.map((f) => f.radius)); near(Sheet.clearRadius(plan, routes[0]), out + Math.hypot(10, 1.5) / 2 + 1, 1e-9);
+});
+
+test('넣은 하중표: 붐 길이는 표대로, 모양은 가장 가까운 길이로', () => {
+  const m = crane('mobile-100'), own = C.withChart(m, '협력사 장비', [{ length: 12, radii: [3, 5], loads: [90, 60] }, { length: 30, radii: [6, 10], loads: [40, 25] }]);
+  assert.deepEqual(own.boom.lengths, [12, 30]); assert.deepEqual(own.boom.draw, [0, 5]);
+  near(own.boom.head[1][0], m.boom.head[5][0] + 30 - m.boom.lengths[5], 1e-9);
+  assert.equal(C.ratedAt(own.chart.columns[1], 9), 25);
+  assert.ok(own.bodies.filter((b) => b.slide).every((b) => b.slide.length === 2));
 });

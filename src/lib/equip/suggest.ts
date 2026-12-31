@@ -5,7 +5,7 @@
  */
 import { farthest, ratedAt } from './chart';
 import { cellAt, type HeightMap } from './heights';
-import { PAIR_ORDERS, bestSwing, blocked, flat, follow, footing, halfTurn, ledFrames, needOf, pairGap, pairOf, pairRoutes, rectGap, routeClear, sweep, type Ground, type Job, type Limits, type Route, type Stand } from './lift';
+import { PAIR_ORDERS, bestSwing, blocked, flat, follow, footing, halfTurn, ledFrames, needOf, pairGap, pairOf, pairRoutes, rectGap, routeClear, sweep, yardGap, type Ground, type Job, type Limits, type Route, type Stand } from './lift';
 import { isCrane, maxLoad, type Crane, type Machine } from './machines';
 import { angleFor, headAt, rad } from './rig';
 
@@ -20,6 +20,8 @@ export interface Place extends Stand {
 
 export interface Found {
   crane: Crane;
+  /** 두 대로 드는 것인가. */
+  two: boolean;
   /** 되는 자리 — 한 대면 목록 하나, 두 대면 부재 +끝·−끝을 드는 자리 목록 둘. */
   places: Place[][];
   /** 고른 자리(한 대 또는 두 대). */
@@ -31,7 +33,7 @@ export interface Found {
 export type Why = 'load' | 'height' | 'boom' | 'ground' | 'pair';
 export const WHY_TEXT: Record<Why, string> = { load: '하중 부족', height: '올릴 높이 부족', boom: '붐이 구조물에 걸림', ground: '세울 자리 없음', pair: '두 대가 서로 걸림' };
 
-const HEADINGS = [0, 30, 60, 90, 120, 150];
+const HEADINGS = Array.from({ length: 12 }, (_, i) => i * 30);
 type Led = { side: 1 | -1; order: 'turn' | 'move' | 'both' };
 
 /** 낮을수록 좋다: 하중 여유 > 바닥 고르기 > 짧은 붐. */
@@ -46,7 +48,8 @@ export function tryStand(crane: Crane, job: Job, x: number, y: number, z: number
   // 부재의 앞뒤는 가까운 쪽으로 돈다: 놓을 때의 방향을 들 때에서 이어 잰다.
   const p = endOf(job.pick, arm), q = endOf({ at: job.place.at, turn: job.pick.turn + halfTurn(job.place.turn - job.pick.turn) }, arm), rp = flat([x, y], p), rq = flat([x, y], q);
   // 바닥에 놓인 부재가 무게추 자리를 막으면 안 된다.
-  if (Math.abs(job.pick.at[2] - z) < 4 && rectGap(job.pick.at[0], job.pick.at[1], job.pick.turn, job.size[0], job.size[1], x, y) < (crane.tail ?? 0) + 0.5) return 'ground';
+  const onGround = Math.abs(job.pick.at[2] - z) < 4;
+  if (onGround && rectGap(job.pick.at[0], job.pick.at[1], job.pick.turn, job.size[0], job.size[1], x, y) < (crane.tail ?? 0) + 0.5) return 'ground';
   let why: Why = 'load', tries = 0;
   for (let i = 0; i < crane.boom.lengths.length && tries < 3; i++) {
     const col = crane.chart.columns[i], a = ratedAt(col, rp), b = ratedAt(col, rq);
@@ -61,6 +64,7 @@ export function tryStand(crane: Crane, job: Job, x: number, y: number, z: number
     // 차 방향: 바닥이 가장 고른 쪽.
     let best: Place | null = null;
     for (const turn of HEADINGS) {
+      if (onGround && yardGap(crane, job, x, y, turn).gap < 0.5) continue;
       const f = footing(crane, x, y, turn, ground.map);
       if (!f || f.spread > 0.8 || (best && f.spread >= best.spread) || blocked(crane, x, y, f.z, turn, ground.map)) continue;
       best = { at: [x, y, f.z], turn, length: i, use: route.load.use!, spread: f.spread, gap: route.boom.gap };
@@ -104,16 +108,16 @@ const most = (why: Record<Why, number>): Why => { const k = (Object.keys(why) as
 /** 이 크레인으로 되는 자리와 가장 좋은 자리. */
 export async function suggest(crane: Crane, job: Job, ground: Ground, ok: Uint8Array, limits: Limits, opts: SuggestOptions = {}): Promise<Found> {
   const stride = Math.max(opts.stride ?? 2, ground.map.cell);
-  if (farthest(crane, needOf(job) / limits.use) <= 0) return { crane, places: pairOf(job) ? [[], []] : [[]], best: null, stride, why: 'load' };
+  if (farthest(crane, needOf(job) / limits.use) <= 0) return { crane, two: pairOf(job), places: pairOf(job) ? [[], []] : [[]], best: null, stride, why: 'load' };
   if (!pairOf(job)) {
     const { places, why } = await scan(crane, job, ground, ok, limits, stride, opts), best = ranked(places, crane, stride)[0];
-    return { crane, places: [places], best: best ? [best] : null, stride, why: best ? null : most(why) };
+    return { crane, two: false, places: [places], best: best ? [best] : null, stride, why: best ? null : most(why) };
   }
   let kept: Found | null = null;
   for (const order of PAIR_ORDERS) {
     const a = await scan(crane, job, ground, ok, limits, stride, opts, { side: 1, order }), b = await scan(crane, job, ground, ok, limits, stride, opts, { side: -1, order });
     const why = Object.fromEntries((Object.keys(a.why) as Why[]).map((k) => [k, (a.places.length ? 0 : a.why[k]) + (b.places.length ? 0 : b.why[k])])) as Record<Why, number>;
-    const found: Found = { crane, places: [a.places, b.places], best: null, stride, why: a.places.length && b.places.length ? 'pair' : most(why) };
+    const found: Found = { crane, two: true, places: [a.places, b.places], best: null, stride, why: a.places.length && b.places.length ? 'pair' : most(why) };
     // 좋은 자리끼리 짝지어, 붐과 무게추가 서로 떨어진 첫 짝.
     const [A, B] = [ranked(a.places, crane, stride).slice(0, 60), ranked(b.places, crane, stride).slice(0, 60)], pairs: { v: number; p: Place[] }[] = [];
     A.forEach((s, i) => B.forEach((t, j) => { if (flat(s.at, t.at) > 2 * (crane.tail ?? 0) + 1) pairs.push({ v: i + j, p: [s, t] }); }));

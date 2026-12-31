@@ -1,15 +1,18 @@
 /**
  * 장비 운용(D57)의 흐름: 부재를 고르면 → 무게·크기를 모델에서 읽고 → 둘레를 위에서 내려다본 높이 지도를 만들고 → 들어 올릴 자리를 잡고
  * → 작은 크레인부터 세울 자리를 찾아(한 대로 안 되면 두 대로) → 가장 좋은 것을 세워 검토한다. 사람은 그다음 옮기고 바꾸면 된다.
- * 바뀔 때마다 앞의 계산은 그만두고 새로 한다.
+ * 바뀔 때마다 앞의 계산은 그만두고 새로 하되, 사람이 고른 크레인과 옮긴 자리는 그대로 둔다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { BimView } from '../../lib/bimView';
-import { drivable, type HeightMap } from '../../lib/equip/heights';
-import { LIMITS, checkLift, footing, groundOf, slingFor, timeline, worst, type Ground, type Limits, type LiftPlan, type PowerLine, type Spot, type Stand } from '../../lib/equip/lift';
+import { withChart } from '../../lib/equip/chart';
+import { drivable, layingAt, type HeightMap } from '../../lib/equip/heights';
+import { LIMITS, checkLift, flat, footing, groundOf, slingFor, timeline, worst, type Ground, type Limits, type LiftPlan, type PowerLine, type Spot, type Stand } from '../../lib/equip/lift';
 import { isCrane, loadMachines, type ChartColumn, type Crane, type Machine, type Vec3 } from '../../lib/equip/machines';
-import { above, planBox, weightOf, type PropRow, type Weight } from '../../lib/equip/member';
+import { lieOf, planBox, stackOn, weightOf, type PropRow, type Weight } from '../../lib/equip/member';
 import { getPlan, listPlans, removePlan, savePlan, type PlanHead, type SavedPlan } from '../../lib/equip/plans';
+import { headAt, rad } from '../../lib/equip/rig';
+import { PLAN_MM, SIDE_MM, heaviest, planFrame, sideFrame } from '../../lib/equip/sheet';
 import { areaFor, findYard, suggest, suggestCranes, type Found } from '../../lib/equip/suggest';
 import { errMessage } from '../../lib/errors';
 import type { ModelTree } from '../../viewer/ModelTree';
@@ -17,9 +20,10 @@ import type { TilesViewer } from '../../viewer2/TilesViewer';
 import type { ObjectProps } from '../model/PropertyPanel';
 import { EquipStage } from './stage';
 
+/** 통합모델 화면이 빌려 주는 것. */
 export interface EquipHost {
-  viewer: TilesViewer | null;
-  tree: ModelTree | null;
+  viewer: TilesViewer;
+  tree: ModelTree;
   projectId: string;
   author: string;
   selection: readonly number[];
@@ -28,9 +32,13 @@ export interface EquipHost {
   loadProps: (id: number) => Promise<ObjectProps | null>;
   externalOf: (id: number) => Promise<string | null>;
   findExternal: (ids: string[]) => Promise<ReadonlyMap<string, number>>;
-  /** 아직 없는 것으로 볼 객체(화면에서 숨긴다). */
+  /** 아직 없는 것으로 볼 객체 — 화면에서 숨긴다. */
   onHide: (ids: number[]) => void;
-  /** 다음 클릭을 가져간다(3D 위 한 점) — 처리했으면 true. */
+  /** 짚어 보일 객체(고른 부재). */
+  onMark: (ids: number[] | null) => void;
+  /** 사람이 숨긴 것이 바뀌면 달라지는 값 — 둘레를 다시 읽는다(보이는 것만 있는 것으로 본다). */
+  hiddenKey: unknown;
+  /** 3D 위의 다음 클릭을 가져간다 — 처리했으면 true. */
   clicks: MutableRefObject<((x: number, y: number) => boolean) | null>;
 }
 
@@ -43,203 +51,222 @@ export interface Member {
   size: Vec3;
   place: Spot;
   weight: Weight | null;
-  /** 부재 위에 놓일 것(바닥판·궤도 …). */
-  over: number[];
+  /** 단면 높이와, 길이 방향으로 오르는 높이 m(비탈지게 놓인 부재 — size[2] 는 둘을 합친 높이). */
+  depth: number;
+  rise: number;
 }
 
 /** 지금 3D 에서 무엇을 찍는 중인가. */
 export type Picking = 'member' | 'yard' | 'stand' | 'line' | null;
-export type PairMode = 'auto' | 'one' | 'two';
+export interface OwnChart { machine: string; name: string; columns: ChartColumn[] }
 
-/** 부재 하나가 이보다 길어야 두 대로 드는 것을 생각한다 m. */
+/** 부재가 이보다 길어야 두 대로 드는 것을 생각한다 m. */
 const LONG = 8;
-/** 트레일러 짐칸 높이 m. */
-const DECK = 1.55;
+/** 트레일러 짐칸 높이, 바닥에 괸 받침목 높이 m. */
+const DECK = 1.55, BLOCK = 0.2;
+/** 높이 지도: 놓을 자리에서 이만큼, 한 칸 m. */
 const REACH = 72, CELL = 0.3;
+/** 오른쪽 창 폭의 반만큼 장면을 왼쪽으로. */
+const SHIFT = 185;
+const NONE: Found[] = [];
 const round1 = (v: number) => Math.round(v * 10) / 10;
+/** 두 대로 들 때 달기점: 가운데에서(길이의 42 %). */
+const armOf = (m: Member) => round1(m.size[0] * 0.42);
 
 export function useEquip(host: EquipHost) {
-  const { viewer, tree, projectId } = host;
+  const { viewer, projectId, clicks, hiddenKey, selection } = host;
   const at = useRef(host);
   at.current = host;
-  const [machines, setMachines] = useState<Machine[]>([]);
-  const [credit, setCredit] = useState('');
+  const [machines, setMachines] = useState<Machine[]>([]), [credit, setCredit] = useState('');
   const [note, setNote] = useState(''), [error, setError] = useState('');
   const [picking, setPicking] = useState<Picking>('member');
   const [member, setMember] = useState<Member | null>(null);
-  const [load, setLoad] = useState(0), [gear, setGear] = useState(1), [sling, setSling] = useState(3), [how, setHow] = useState('');
-  const [hideAbove, setHideAbove] = useState(true), [onTruck, setOnTruck] = useState(true);
-  const [yard, setYard] = useState<Spot | null>(null);
-  const [pairMode, setPairMode] = useState<PairMode>('auto'), [pair, setPair] = useState(false);
-  const [limits, setLimits] = useState<Limits>(LIMITS);
-  const [lines, setLines] = useState<PowerLine[]>([]);
-  const [map, setMap] = useState<HeightMap | null>(null), [photo, setPhoto] = useState<Blob | null>(null);
-  const [found, setFound] = useState<Found[]>([]), [finding, setFinding] = useState(false), [asked, setAsked] = useState(0);
-  const [craneId, setCraneId] = useState<string | null>(null), [stands, setStands] = useState<Stand[]>([]);
-  const [chart, setChart] = useState<{ name: string; columns: ChartColumn[] } | null>(null);
+  const [load, setLoad] = useState(0), [gear, setGear] = useState(1), [how, setHow] = useState(''), [slings, setSlings] = useState({ one: 3, two: 2 });
+  /** 부재 위에 놓일 것(바닥판·궤도 …) — 아직 없는 것으로 보고 숨긴다. */
+  const [over, setOver] = useState<number[]>([]), [hideAbove, setHideAbove] = useState(true), [onTruck, setOnTruck] = useState(true), [yard, setYard] = useState<Spot | null>(null);
+  const [limits, setLimits] = useState<Limits>(LIMITS), [lines, setLines] = useState<PowerLine[]>([]);
+  const [map, setMap] = useState<HeightMap | null>(null), [reading, setReading] = useState(false), [asked, setAsked] = useState(0);
+  const [found, setFound] = useState(NONE), [finding, setFinding] = useState(false);
+  const [craneId, setCraneId] = useState<string | null>(null), [pair, setPair] = useState(false), [stands, setStands] = useState<Stand[]>([]), [chart, setChart] = useState<OwnChart | null>(null);
   const [time, setTime] = useState(1), [playing, setPlaying] = useState(false);
-  const [plans, setPlans] = useState<PlanHead[]>([]), [planId, setPlanId] = useState<string | null>(null), [title, setTitle] = useState(''), [day, setDay] = useState<string | null>(null), [memo, setMemo] = useState('');
+  const [plans, setPlans] = useState<PlanHead[] | null>(null), [planId, setPlanId] = useState<string | null>(null), [title, setTitle] = useState(''), [day, setDay] = useState<string | null>(null), [memo, setMemo] = useState('');
   const [saving, setSaving] = useState(false), [dirty, setDirty] = useState(false);
-  const stage = useRef<EquipStage | null>(null);
-  const [stageOn, setStageOn] = useState(false);
-  /** 사람이 크레인을 고르거나 옮겼다 — 자리 찾기가 끝나도 그대로 둔다. */
-  const mine = useRef(false);
+  const [stage, setStage] = useState<EquipStage | null>(null);
+  /** 사람이 정한 것 — 크레인을 골랐나, 자리를 옮겼나. 자리 찾기가 끝나도 그대로 둔다. */
+  const kept = useRef({ crane: false, place: false });
+  const [moved, setMoved] = useState(false);
+  const craneNow = useRef({ id: craneId, pair });
+  craneNow.current = { id: craneId, pair };
+  const keepPlace = useCallback((v: boolean) => { kept.current.place = v; setMoved(v); }, []);
 
   useEffect(() => { let alive = true; loadMachines().then((l) => { if (alive) { setMachines(l.machines); setCredit(l.credit); } }).catch((e) => { if (alive) setError(errMessage(e)); }); return () => { alive = false; }; }, []);
-  useEffect(() => {
-    if (!viewer) return;
-    const s = new EquipStage(viewer);
-    stage.current = s; setStageOn(true);
-    return () => { stage.current = null; setStageOn(false); s.dispose(); };
-  }, [viewer]);
-  const reload = useCallback(() => { listPlans(projectId).then(setPlans).catch((e) => setError(`저장한 계획을 읽지 못했습니다: ${errMessage(e)}`)); }, [projectId]);
+  useEffect(() => { const s = new EquipStage(viewer); setStage(s); return () => { setStage(null); s.dispose(); }; }, [viewer]);
+  const reload = useCallback(() => { listPlans(projectId).then(setPlans).catch((e) => { setPlans([]); setError(`저장한 계획을 읽지 못했습니다: ${errMessage(e)}`); }); }, [projectId]);
   useEffect(reload, [reload]);
 
   // ── ① 부재 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  const reading = useRef(0);
-  /** 3D 에서 고른 것 → 속성이 있는 부재로 올라가 이름·크기·무게를 읽는다. */
-  const readMember = useCallback(async (picked: readonly number[], keep?: SavedPlan) => {
-    const { viewer: v, tree: t } = at.current, seq = ++reading.current;
-    if (!v || !t || !picked.length) return;
+  const seq = useRef(0), framed = useRef(false);
+  /** 3D 에서 고른 것 → 속성이 있는 부재로 올라가 이름·크기·무게를 읽는다. `keep` 은 여는 중인 저장한 계획. */
+  const readMember = useCallback(async (picked: readonly number[], keep?: SavedPlan): Promise<boolean> => {
+    const { viewer: v, tree: t } = at.current, mine = ++seq.current;
+    if (!picked.length) return false;
     setNote('부재의 크기와 무게를 읽는 중…'); setError('');
     try {
       const ids: number[] = [], rows: PropRow[][] = [];
       for (const id of picked.slice(0, 40)) {
         // 형상 마디에는 재료만 있고 체적은 그 위 요소에 있다 — 가까운 것부터 올라가며 모은다.
-        const chain = [...t.path(id)].reverse(), own: PropRow[] = [];
+        const own: PropRow[] = [];
         let element = id;
-        for (const n of chain.slice(0, 5)) {
-          const p = await at.current.loadProps(n);
-          own.push(...((p?.p ?? []) as PropRow[]));
-          if ((p?.p ?? []).some(([, l]) => /^(체적|volume)$/i.test(l) || /^IfcGUID$/i.test(l))) { element = n; break; }
+        for (const n of [...t.path(id)].reverse().slice(0, 5)) {
+          const p = ((await at.current.loadProps(n))?.p ?? []) as PropRow[];
+          own.push(...p);
+          if (p.some(([, l]) => /^(체적|volume|IfcGUID)$/i.test(l.trim()))) { element = n; break; }
         }
         if (!ids.includes(element)) { ids.push(element); rows.push(own); }
       }
-      if (seq !== reading.current) return;
       const all = new Set(ids.flatMap((id) => Array.from(t.subtree(id))));
+      // 막 옮겨 온 화면이면 그 부재의 타일이 올 때까지 기다린다.
       let geo = v.objectMesh(all);
-      if (!geo) { await v.settle(6000); geo = v.objectMesh(all); }
-      if (seq !== reading.current) return;
-      const boxes = await at.current.boxes();
+      for (let i = 0; !geo && i < 4 && mine === seq.current; i++) { await v.settle(6000); geo = v.objectMesh(all); }
+      const boxes = geo || keep ? null : await at.current.boxes();
+      if (mine !== seq.current) { geo?.dispose(); return false; }
       let points: ArrayLike<number> | null = geo ? geo.getAttribute('position').array : null;
       geo?.dispose();
+      // 형상을 아직 못 받았으면 객체 상자로 어림한다.
       if (!points && boxes) { const out: number[] = []; for (const id of all) { const b = boxes.subarray(id * 6, id * 6 + 6); if (b.length === 6 && Number.isFinite(b[0])) for (const x of [0, 3]) for (const y of [1, 4]) for (const z of [2, 5]) out.push(b[x], b[y], b[z]); } points = out; }
-      const box = points ? planBox(points) : null;
-      if (!box) throw new Error('이 부재의 위치를 읽지 못했습니다.');
+      const was = keep && { at: keep.job.place.at, turn: keep.job.place.turn, size: keep.job.size }, now = points ? planBox(points) : null, box = now ?? was, lie = now ? lieOf(points!, now) : box && { depth: box.size[2], rise: 0 };
+      if (was && now && Math.hypot(...was.at.map((x, i) => x - now.at[i])) > 0.3) setError('저장한 뒤 모델에서 이 부재의 자리가 바뀌었습니다. 검토를 다시 확인하세요.');
+      if (!box || !lie) throw new Error('이 부재의 위치를 읽지 못했습니다.');
       const weights = rows.map((r) => weightOf(r)), known = weights.filter((w): w is Weight => !!w);
       const weight: Weight | null = known.length ? { t: known.reduce((s, w) => s + w.t, 0), how: ids.length === 1 ? known[0].how : `부재 ${ids.length}개 합계${known.length < ids.length ? ` — ${ids.length - known.length}개는 체적이 없어 빠짐` : ''}` } : null;
       const size: Vec3 = [Math.max(0.1, box.size[0]), Math.max(0.1, box.size[1]), Math.max(0.1, box.size[2])], place: Spot = { at: box.at, turn: box.turn };
-      const next: Member = { ids, all, name: `${t.name(ids[0])}${ids.length > 1 ? ` 외 ${ids.length - 1}개` : ''}`, size, place, weight, over: boxes ? above(boxes, { ...place, size }, all) : [] };
-      setMember(next);
-      setMap(null); setPhoto(null); setFound([]); setChart(keep?.chart ?? null);
-      if (keep) return;
-      mine.current = false;
-      setYard(null); setStands([]); setCraneId(null); setPlanId(null); setTitle(''); setDirty(false); setMemo(''); setLines([]);
-      setPair(false); setPairMode('auto');
-      setLoad(weight ? round1(weight.t) : 0); setHow(weight?.how ?? '');
-      setGear(weight ? Math.max(0.5, round1(weight.t * 0.05)) : 1);
-      setSling(slingFor(size[0], false));
-      setPicking(null);
-    } catch (e) { if (seq === reading.current) setError(errMessage(e)); }
-    finally { if (seq === reading.current) setNote(''); }
+      setMember({ ids, all, name: `${t.name(ids[0])}${ids.length > 1 ? ` 외 ${ids.length - 1}개` : ''}`, size, place, weight, depth: lie.depth, rise: lie.rise });
+      setMap(null); setOver([]); setFound(NONE); setPicking(null); setPlaying(false); setTime(1);
+      framed.current = !!keep;
+      if (keep) return true;
+      kept.current = { crane: false, place: false }; setMoved(false);
+      setYard(null); setStands([]); setCraneId(null); setChart(null); setLines([]); setPair(false);
+      setPlanId(null); setTitle(''); setDay(null); setMemo(''); setDirty(false);
+      setLoad(weight ? round1(weight.t) : 0); setHow(weight?.how ?? ''); setGear(weight ? Math.max(0.5, round1(weight.t * 0.05)) : 1);
+      setSlings({ one: slingFor(size[0], false), two: slingFor(size[0], true) });
+      return true;
+    } catch (e) { if (mine === seq.current) setError(errMessage(e)); return false; }
+    finally { if (mine === seq.current) setNote(''); }
   }, []);
   // 부재를 고르는 중에는 3D 에서 누른 것이 곧 들 부재다.
-  const lastPick = useRef<readonly number[]>([]);
   useEffect(() => {
-    if (picking !== 'member' || !host.selection.length || host.selection === lastPick.current) return;
-    lastPick.current = host.selection;
-    void readMember(host.selection);
-  }, [picking, host.selection, readMember]);
+    if (picking !== 'member' || !selection.length) return;
+    at.current.setSelection([]);
+    void readMember(selection);
+  }, [picking, selection, readMember]);
 
-  // 부재 위에 놓일 것은 아직 없는 것으로(끄면 다시 보인다). 옮기는 모습을 볼 때는 제자리의 부재도 감춘다.
-  const moving = !!member && stands.length > 0 && time < 1;
-  useEffect(() => { at.current.onHide([...(member && hideAbove ? member.over : []), ...(moving && member ? member.all : [])]); }, [member, hideAbove, moving]);
-  useEffect(() => () => at.current.onHide([]), []);
-
-  // ── ② 둘레 읽기(높이 지도) ─────────────────────────────────────────────────────────────────────────────────────
+  // 둘레 읽기가 쓰는 구역: 들 자리가 가까우면 놓을 자리 둘레 하나로 — 조금 옮길 때마다 다시 읽지 않게.
   const area = useMemo(() => {
     if (!member) return null;
-    const p = yard?.at ?? member.place.at;
-    // 들 자리가 가까우면 놓을 자리 둘레 하나로 충분하다 — 조금 옮길 때마다 다시 읽지 않게.
-    const far = Math.max(Math.abs(p[0] - member.place.at[0]), Math.abs(p[1] - member.place.at[1])) > REACH - 24;
+    const p = yard?.at ?? member.place.at, far = Math.max(Math.abs(p[0] - member.place.at[0]), Math.abs(p[1] - member.place.at[1])) > REACH - 24;
     return areaFor(far ? p : member.place.at, member.place.at, REACH);
   }, [member, yard]);
-  const areaKey = area ? area.map((v) => v.toFixed(1)).join() : '';
+  const areaKey = area?.map((v) => v.toFixed(1)).join() ?? '';
+  // ── 둘레 읽기(높이 지도): 숨긴 것·놓을 부재·그 위에 올 것은 빼고 ──────────────────────────────────────────────
   useEffect(() => {
-    if (!viewer || !area || !member) return;
+    if (!area || !member) return;
     const stop = new AbortController();
-    setNote('둘레의 땅과 구조물을 읽는 중…');
+    setReading(true);
     void (async () => {
-      // 숨김이 화면에 먼저 적용된 뒤에.
-      await new Promise((r) => { setTimeout(r, 60); });
-      const d = await viewer.lookDown(area, CELL, { without: member.all, photo: 0.1, signal: stop.signal });
+      await new Promise((r) => { setTimeout(r, 200); });
       if (stop.signal.aborted) return;
-      if (!d) { setNote(''); setError('둘레를 읽지 못했습니다. 잠시 뒤 다시 해 보세요.'); return; }
-      setMap(d.map); setPhoto(d.photo); setNote('');
-    })().catch((e) => { if (!stop.signal.aborted) { setNote(''); setError(errMessage(e)); } });
+      const { at: [cx, cy], turn } = member.place, half = member.size[0] / 2 + 1, hx = Math.abs(Math.cos(rad(turn))) * half + 6, hy = Math.abs(Math.sin(rad(turn))) * half + 6;
+      const shapes = (ids: ReadonlySet<number>) => { const g = viewer.objectMesh(ids); if (!g) return null; g.dispose(); return { points: g.getAttribute('position').array, ids: g.userData.ids as number[] }; };
+      const d = await viewer.lookDown(area, CELL, {
+        without: member.all, signal: stop.signal,
+        peel: hideAbove ? { area: [cx - hx, cy - hy, cx + hx, cy + hy], find: (look) => { const own = shapes(member.all); return own ? stackOn(own.points, member.all, look, shapes) : []; } } : undefined,
+      });
+      if (stop.signal.aborted) return;
+      if (d) { setMap(d.map); setOver(d.peeled); } else setError('둘레를 읽지 못했습니다. 「둘레 다시 읽기」를 눌러 보세요.');
+    })().catch((e) => { if (!stop.signal.aborted) setError(errMessage(e)); }).finally(() => { if (!stop.signal.aborted) setReading(false); });
     return () => stop.abort();
+    // area 는 값이 같으면 다시 읽지 않는다(areaKey).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewer, areaKey, member, hideAbove, asked]);
+  }, [viewer, areaKey, member, hideAbove, asked, hiddenKey]);
   const width = member?.size[1] ?? 1;
   const ground = useMemo<Ground | null>(() => (map ? groundOf(map, width) : null), [map, width]);
   // 들어 올릴 자리: 처음에는 가까운 고른 땅으로.
   useEffect(() => {
     if (!map || !member || yard) return;
     const y = findYard(map, member.place, member.size);
-    if (y) setYard(y); else { setNote(''); setError('부재를 내려놓을 고른 땅을 가까이에서 찾지 못했습니다. 「들어 올릴 자리」를 직접 찍어 주세요.'); }
+    if (y) setYard(y); else setError('부재를 내려놓을 고른 땅을 가까이에서 찾지 못했습니다. 「들어 올릴 자리」를 3D 에서 직접 찍어 주세요.');
   }, [map, member, yard]);
 
-  // ── ③ 크레인 찾기 ─────────────────────────────────────────────────────────────────────────────────────────────
-  const pick = useMemo<Spot | null>(() => (yard ? { at: [yard.at[0], yard.at[1], yard.at[2] + (onTruck ? DECK : 0.2)], turn: yard.turn } : null), [yard, onTruck]);
-  const arm = pair && member ? round1(member.size[0] * 0.42) : undefined;
-  const cranes = useMemo(() => machines.filter(isCrane), [machines]);
-  const crane = useMemo<Crane | null>(() => {
-    const c = cranes.find((m) => m.id === craneId) ?? null;
-    if (!c || !chart) return c;
-    // 사람이 넣은 하중표: 같은 붐 길이가 없으면 가장 가까운 길이의 붐 모양을 쓴다.
-    const idx = chart.columns.map((x) => c.boom.lengths.reduce((b, l, i) => (Math.abs(l - x.length) < Math.abs(c.boom.lengths[b] - x.length) ? i : b), 0));
-    const pickBy = <T,>(a: readonly T[]) => idx.map((i) => a[i]);
-    return { ...c, boom: { ...c.boom, lengths: chart.columns.map((x) => x.length), head: pickBy(c.boom.head).map((h, i) => [h[0] + chart.columns[i].length - c.boom.lengths[idx[i]], h[1]] as [number, number]) }, bodies: c.bodies.map((b) => (b.slide ? { ...b, slide: pickBy(b.slide) } : b)), chart: { ...c.chart, columns: chart.columns, source: chart.name, url: null } };
-  }, [cranes, craneId, chart]);
-  const job = useMemo(() => (member && pick && load > 0 ? { load, gear, size: member.size, sling, pick, place: member.place, arm, lines } : null), [member, pick, load, gear, sling, arm, lines]);
+  // ── ② 크레인 찾기 ─────────────────────────────────────────────────────────────────────────────────────────────
+  const pick = useMemo<Spot | null>(() => (yard ? { at: [yard.at[0], yard.at[1], yard.at[2] + (onTruck ? DECK : BLOCK)], turn: yard.turn } : null), [yard, onTruck]);
+  const cranes = useMemo(() => machines.filter(isCrane).map((c) => (chart?.machine === c.id ? withChart(c, chart.name, chart.columns) : c)), [machines, chart]);
+  const crane = useMemo<Crane | null>(() => cranes.find((m) => m.id === craneId) ?? null, [cranes, craneId]);
+  const jobFor = useCallback((two: boolean) => (member && pick && load > 0 ? { load, gear, size: member.size, sling: two ? slings.two : slings.one, pick, place: member.place, arm: two ? armOf(member) : undefined, lines } : null), [member, pick, load, gear, slings, lines]);
+  const job = useMemo(() => jobFor(pair), [jobFor, pair]);
   const plan = useMemo<LiftPlan | null>(() => (job && crane && stands.length === (job.arm ? 2 : 1) ? { ...job, machine: crane.id, stands } : null), [job, crane, stands]);
-  const applyFound = useCallback((f: Found) => { if (!f.best) return; setCraneId(f.crane.id); setStands(f.best.map((s) => ({ at: s.at, turn: s.turn, length: s.length }))); setTime(1); setPlaying(false); }, []);
-
+  const apply = useCallback((f: Found) => {
+    if (!f.best) return;
+    setPair(f.two); setCraneId(f.crane.id); setStands(f.best.map((s) => ({ at: s.at, turn: s.turn, length: s.length }))); setActive(0); setTime(1); setPlaying(false);
+  }, []);
+  // 한 대로 되는 크레인을 작은 것부터, 긴 부재면 두 대로 드는 것도 이어서 — 둘을 견줄 수 있게.
   useEffect(() => {
-    if (!member || !pick || !ground || !(load > 0) || !cranes.length) { setFound([]); return; }
-    const stop = new AbortController(), ok = drivable(ground.map, [[pick.at[0], pick.at[1]]]);
-    setFinding(true); setFound([]);
+    if (!jobFor(false) || !member || !pick || !ground || !cranes.length) { setFound(NONE); return; }
+    const stop = new AbortController();
+    setFinding(true);
     void (async () => {
       // 값을 고치는 중에는 기다린다.
-      await new Promise((r) => { setTimeout(r, 350); });
+      await new Promise((r) => { setTimeout(r, 300); });
       if (stop.signal.aborted) return;
-      const base = { load, gear, size: member.size, sling, pick, place: member.place, lines };
-      const run = async (two: boolean) => {
-        let first = true;
-        const list = await suggestCranes(cranes, two ? { ...base, arm: round1(member.size[0] * 0.42), sling: slingFor(member.size[0], true) } : base, ground, ok, limits, (f) => {
+      setFound(NONE);
+      const ok = drivable(ground.map, [[pick.at[0], pick.at[1]]]);
+      let done = kept.current.place;
+      const mine = (f: Found) => f.crane.id === craneNow.current.id && f.two === craneNow.current.pair;
+      for (const two of member.size[0] >= LONG ? [false, true] : [false]) {
+        const j = jobFor(two)!, opts = { signal: stop.signal, enough: two ? 2 : 3 };
+        const show = (f: Found) => {
           if (stop.signal.aborted) return;
-          setFound((prev) => [...prev, f]);
-          if (f.best && first && !mine.current) { first = false; if (two) { setPair(true); setSling(slingFor(member.size[0], true)); } applyFound(f); }
-        }, { signal: stop.signal });
-        return list.some((f) => f.best);
-      };
-      const two = pairMode === 'two' || (pairMode === 'auto' && pair);
-      const done = await run(two);
-      if (!done && pairMode === 'auto' && !two && member.size[0] >= LONG && !stop.signal.aborted) { setFound([]); await run(true); }
+          setFound((v) => [...v, f]);
+          if (f.best && !done && (!kept.current.crane || mine(f))) { done = true; apply(f); }
+        };
+        const list = await suggestCranes(cranes, j, ground, ok, limits, show, opts);
+        // 사람이 고른 크레인이 거기 없으면(더 큰 것) 그것도 본다.
+        const own = kept.current.crane && craneNow.current.pair === two && !list.some(mine) ? cranes.find((c) => c.id === craneNow.current.id) : undefined;
+        if (own) show(await suggest(own, j, ground, ok, limits, opts));
+      }
     })().catch((e) => { if (!stop.signal.aborted) setError(errMessage(e)); }).finally(() => { if (!stop.signal.aborted) setFinding(false); });
-    return () => stop.abort();
-    // pair 는 찾는 중에 바뀌므로(한 대 → 두 대) 여기서 보지 않는다 — 다시 찾기는 pairMode 로.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [member, pick, ground, load, gear, sling === slingFor(member?.size[0] ?? 0, true) ? 'pair' : sling, limits, lines, cranes, pairMode, applyFound]);
+    return () => { stop.abort(); setFinding(false); };
+  }, [jobFor, member, pick, ground, cranes, limits, apply]);
+  const shown = useMemo(() => found.find((f) => f.crane.id === craneId && f.two === pair) ?? null, [found, pair, craneId]);
 
-  const shown = useMemo(() => found.find((f) => f.crane.id === craneId) ?? null, [found, craneId]);
+  /** 크레인을 고른다 — 찾아 둔 자리가 있으면 거기, 없으면 이 크레인만 찾아보고, 그래도 없으면 부재 가까이에 세워 까닭을 보인다. */
+  const chooseCrane = useCallback(async (id: string, two: boolean) => {
+    const c = cranes.find((x) => x.id === id), j = jobFor(two);
+    if (!c) return;
+    kept.current.crane = true; keepPlace(false); setDirty(true); setError(''); framed.current = false;
+    let f = found.find((x) => x.crane.id === id && x.two === two);
+    if (!f && j && ground && pick) {
+      setFinding(true);
+      try { const got = f = await suggest(c, j, ground, drivable(ground.map, [[pick.at[0], pick.at[1]]]), limits); setFound((v) => [...v.filter((x) => x.crane.id !== id || x.two !== two), got]); }
+      catch (e) { setError(errMessage(e)); } finally { setFinding(false); }
+    }
+    if (f?.best) { apply(f); return; }
+    setCraneId(id); setPair(two); setActive(0); setTime(1); setPlaying(false);
+    if (!member || !yard || !map) return;
+    const side = (k: number): Stand => {
+      const a = rad(yard.turn + 90), d = (c.tail ?? 4) + 4, x = yard.at[0] + Math.cos(a) * d + k * armOf(member) * Math.cos(rad(yard.turn)), y = yard.at[1] + Math.sin(a) * d + k * armOf(member) * Math.sin(rad(yard.turn));
+      return { at: [x, y, footing(c, x, y, yard.turn, map)?.z ?? yard.at[2]], turn: yard.turn, length: Math.min(c.boom.lengths.length - 1, Math.floor(c.boom.lengths.length / 2)) };
+    };
+    setStands((prev) => (prev.length === (two ? 2 : 1) ? prev.map((s) => ({ ...s, length: Math.min(s.length, c.boom.lengths.length - 1) })) : two ? [side(1), side(-1)] : [side(0)]));
+  }, [cranes, found, jobFor, ground, pick, limits, apply, member, yard, map, keepPlace]);
+  // 고른 크레인에 맞는 자리가 하나도 없을 때(하중표를 바꾼 뒤 등)도 세워 두고 까닭을 보인다.
+  useEffect(() => { if (!finding && craneId && !stands.length && shown && !shown.best) void chooseCrane(craneId, pair); }, [finding, craneId, pair, stands, shown, chooseCrane]);
+  /** 추천 자리로 되돌리기. */
+  const backToBest = useCallback(() => { keepPlace(false); if (shown?.best) apply(shown); else if (craneId) void chooseCrane(craneId, pair); }, [shown, pair, craneId, apply, chooseCrane, keepPlace]);
 
-  // ── ④ 검토 ────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── ③ 검토 ────────────────────────────────────────────────────────────────────────────────────────────────────
   const nameOf = useCallback((id: number) => {
-    const t = at.current.tree;
-    if (!t) return '구조물';
     // 형상 마디의 이름은 재료뿐이라(「@콘크리트」) 그 위 부재 이름으로.
-    const chain = [...t.path(id)].reverse(), good = chain.find((n) => !/^[#@]|^솔리드$|콘크리트|강철|^\d+$/.test(t.name(n)));
+    const t = at.current.tree, good = [...t.path(id)].reverse().find((n) => !/^[#@]|^솔리드$|^\d+$/.test(t.name(n)));
     return t.name(good ?? id);
   }, []);
   const review = useMemo(() => (plan && crane && ground ? checkLift(crane, plan, ground, limits, nameOf) : null), [plan, crane, ground, limits, nameOf]);
@@ -248,44 +275,74 @@ export function useEquip(host: EquipHost) {
   const grade = review ? worst(review.checks) : null;
 
   // ── 3D 무대 ───────────────────────────────────────────────────────────────────────────────────────────────────
+  // 매단 부재를 그리는 동안 제자리의 부재는 감춘다(겹쳐 떨리지 않게). 부재 위에 올 것도 아직 없는 것으로.
+  const lifted = !!moment;
+  useEffect(() => { at.current.onHide(member ? [...over, ...(lifted ? member.all : [])] : []); }, [member, over, lifted]);
+  useEffect(() => { at.current.onMark(member && !lifted ? [...member.all] : null); }, [member, lifted]);
+  useEffect(() => () => { at.current.onHide([]); at.current.onMark(null); }, []);
   const [ready, setReady] = useState(0);
-  const count = plan?.stands.length ?? 0, baseCrane = useMemo(() => cranes.find((m) => m.id === craneId) ?? null, [cranes, craneId]);
-  useEffect(() => { let alive = true; void stage.current?.setCrane(count ? baseCrane : null, count).then((done) => { if (alive && done) setReady((n) => n + 1); }).catch((e) => setError(`장비 모양을 받지 못했습니다: ${errMessage(e)}`)); return () => { alive = false; }; }, [baseCrane, count, stageOn]);
-  useEffect(() => { const s = stage.current; if (!s || !viewer) return; if (!member) { s.clearLoad(); return; } s.setLoad(viewer.objectMesh(member.all), member.size, member.place, pair ? 2 : 1); }, [viewer, member, pair, stageOn, map]);
-  useEffect(() => { void stage.current?.setTrailer(machines.find((m) => m.id === 'trailer') ?? null, onTruck ? yard : null).catch(() => {}); }, [machines, yard, onTruck, stageOn]);
-  useEffect(() => { stage.current?.setHeat(shown, map, limits); }, [shown, map, limits, stageOn]);
-  useEffect(() => { stage.current?.setMarks(plan, crane, review?.routes ?? [], map); }, [plan, crane, review, map, stageOn]);
-  useEffect(() => { stage.current?.pose(plan, crane, moment); }, [plan, crane, moment, ready, stageOn, member, pair, map]);
+  const count = plan?.stands.length ?? 0, shape = useMemo(() => machines.filter(isCrane).find((m) => m.id === craneId) ?? null, [machines, craneId]);
+  useEffect(() => {
+    if (!stage) return;
+    let alive = true;
+    stage.setCrane(count ? shape : null, count).then((done) => { if (alive && done) setReady((n) => n + 1); }).catch((e) => { if (alive) setError(`장비 모양을 받지 못했습니다: ${errMessage(e)}`); });
+    return () => { alive = false; };
+  }, [stage, shape, count]);
+  // 둘레를 읽고 나면 더 고운 형상이 들어와 있다 — 그때 다시 떼어 온다.
+  useEffect(() => { if (!stage) return; if (member) stage.setLoad(viewer.objectMesh(member.all), member.size, member.place, pair ? 2 : 1); else stage.clearLoad(); }, [stage, viewer, member, pair, map]);
+  useEffect(() => { stage?.setTrailer(machines.find((m) => m.id === 'trailer') ?? null, onTruck && member ? yard : null).catch(() => { /* 트레일러 모양이 없어도 검토는 된다 */ }); }, [stage, machines, yard, onTruck, member]);
+  useEffect(() => { stage?.setHeat(shown, map, limits); }, [stage, shown, map, limits]);
+  useEffect(() => { stage?.setMarks(plan, crane, review?.routes ?? [], map); }, [stage, plan, crane, review, map]);
+  useEffect(() => { stage?.pose(plan, crane, moment); }, [stage, plan, crane, moment, ready, member, pair, map]);
   useEffect(() => {
     if (!playing || !play) return;
-    // 실제 시간의 12배로, 길어도 24초.
+    // 실제 시간의 12배쯤, 8~24초.
     const span = Math.min(24, Math.max(8, play.seconds / 12)) * 1000;
     let raf = 0, last = performance.now();
     const step = (now: number) => {
       const dt = now - last; last = now;
-      setTime((t) => { const n = Math.min(1, t + dt / span); if (n >= 1) setPlaying(false); return n; });
+      setTime((t) => Math.min(1, t + dt / span));
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [playing, play]);
+  useEffect(() => { if (playing && time >= 1) setPlaying(false); }, [playing, time]);
+
+  /** 크레인·부재·들 자리가 한 화면에 — 붐을 옆에서. */
+  const frame = useCallback(() => {
+    if (!member) return;
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], add = (x: number, y: number, z: number) => [x, y, z].forEach((v, i) => { box[i] = Math.min(box[i], v); box[i + 3] = Math.max(box[i + 3], v); });
+    const ends = (s: Spot) => { for (const k of [1, -1]) add(s.at[0] + (k * member.size[0] * Math.cos(rad(s.turn))) / 2, s.at[1] + (k * member.size[0] * Math.sin(rad(s.turn))) / 2, s.at[2] + (k > 0 ? member.size[2] : 0)); };
+    ends(member.place); if (pick) ends(pick);
+    let axis: [number, number] = [Math.cos(rad(member.place.turn)), Math.sin(rad(member.place.turn))];
+    if (plan && crane) for (const [i, s] of plan.stands.entries()) {
+      const p = play?.at(1).cranes[i], top = headAt(crane, s.length, p?.angle ?? 60);
+      add(s.at[0] - 5, s.at[1] - 5, s.at[2]); add(s.at[0] + 5, s.at[1] + 5, s.at[2] + top.height);
+      if (plan.stands.length === 1) { const d = flat(s.at, member.place.at) || 1; axis = [(member.place.at[0] - s.at[0]) / d, (member.place.at[1] - s.at[1]) / d]; }
+    }
+    viewer.frameSide(box, axis, 24, null, true, SHIFT);
+  }, [viewer, member, pick, plan, crane, play]);
+  // 처음 자리를 찾았을 때 한 번(그 뒤에는 보던 화면을 두고, 단추로).
+  useEffect(() => { if (!framed.current && plan && play) { framed.current = true; frame(); } }, [plan, play, frame]);
 
   // ── 3D 에서 찍기 ──────────────────────────────────────────────────────────────────────────────────────────────
   const [active, setActive] = useState(0);
-  const lineStart = useRef<Vec3 | null>(null);
-  const [lineKv, setLineKv] = useState(22.9), [lineHigh, setLineHigh] = useState(10);
+  const lineStart = useRef<Vec3 | null>(null), [lineKv, setLineKv] = useState(22.9), [lineHigh, setLineHigh] = useState(10);
   /** 크레인을 그 자리로 — 받침 높이에 맞춰 세운다. */
   const moveStand = useCallback((i: number, x: number, y: number, turn?: number) => {
     if (!map || !crane) return;
-    mine.current = true; setDirty(true);
-    setStands((prev) => prev.map((s, k) => { if (k !== i) return s; const t = turn ?? s.turn, f = footing(crane, x, y, t, map); return { ...s, at: [x, y, f?.z ?? s.at[2]], turn: t }; }));
-  }, [map, crane]);
-  const moveYard = useCallback((x: number, y: number, z: number, turn?: number) => { setDirty(true); mine.current = false; setYard((prev) => ({ at: [x, y, z], turn: turn ?? prev?.turn ?? member?.place.turn ?? 0 })); }, [member]);
+    keepPlace(true); kept.current.crane = true; setDirty(true);
+    setStands((prev) => prev.map((s, k) => { if (k !== i) return s; const t = turn ?? s.turn; return { ...s, at: [x, y, footing(crane, x, y, t, map)?.z ?? s.at[2]], turn: t }; }));
+  }, [map, crane, keepPlace]);
+  const moveYard = useCallback((x: number, y: number, z: number, turn?: number) => {
+    setDirty(true);
+    setYard((prev) => { const t = turn ?? prev?.turn ?? member?.place.turn ?? 0, low = map && member ? layingAt(map, x, y, t, member.size[0], Math.max(2.5, member.size[1])) : NaN; return { at: [x, y, Number.isNaN(low) || Math.abs(low - z) > 3 ? z : low], turn: t }; });
+  }, [map, member]);
   useEffect(() => {
-    const ref = host.clicks;
-    ref.current = picking && picking !== 'member' ? (x, y) => {
-      const v = at.current.viewer, hit = v?.pick(x, y);
-      if (!v || !hit) return true;
+    clicks.current = picking && picking !== 'member' ? (x, y) => {
+      const v = at.current.viewer, hit = v.pick(x, y);
+      if (!hit) return true;
       const p = v.sceneToModel(hit.point.x, hit.point.y, hit.point.z);
       if (picking === 'yard') { moveYard(p[0], p[1], p[2]); setPicking(null); }
       else if (picking === 'stand') { moveStand(active, p[0], p[1]); setPicking(null); }
@@ -296,104 +353,109 @@ export function useEquip(host: EquipHost) {
       }
       return true;
     } : null;
-    return () => { ref.current = null; };
-  }, [host.clicks, picking, active, moveStand, moveYard, lineKv, lineHigh]);
-  useEffect(() => { if (picking !== 'line') lineStart.current = null; }, [picking]);
+    return () => { clicks.current = null; };
+  }, [clicks, picking, active, moveStand, moveYard, lineKv, lineHigh]);
+  useEffect(() => { if (picking !== 'line' && lineStart.current) { lineStart.current = null; setNote(''); } }, [picking]);
+  // Esc: 찍기를 그만둔다(통합모델의 「선택 해제」보다 먼저).
+  useEffect(() => {
+    if (!picking || (picking === 'member' && !member)) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setPicking(null); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [picking, member]);
+
+  // ── 값 바꾸기 ─────────────────────────────────────────────────────────────────────────────────────────────────
+  const change = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => { setDirty(true); fn(...a); };
+  const set = {
+    load: change((v: number) => { setLoad(v); setHow('직접 입력'); }),
+    gear: change(setGear),
+    sling: change((v: number) => setSlings((s) => (pair ? { ...s, two: v } : { ...s, one: v }))),
+    limits: change(setLimits),
+    length: change((i: number, n: number) => { keepPlace(true); kept.current.crane = true; setStands((prev) => prev.map((s, k) => (k === i ? { ...s, length: n } : s))); }),
+    turn: (i: number, d: number) => { const s = stands[i]; if (s) moveStand(i, s.at[0], s.at[1], d); },
+    yardTurn: (d: number) => { if (yard) moveYard(yard.at[0], yard.at[1], yard.at[2], d); },
+    chart: change((c: OwnChart | null) => { kept.current.crane = true; keepPlace(false); setChart(c); setStands([]); }),
+    onTruck: change(setOnTruck),
+    hideAbove: change(setHideAbove),
+    title: change(setTitle), day: change(setDay), memo: change(setMemo),
+    dropLine: change((i: number) => setLines((l) => l.filter((_, k) => k !== i))),
+  };
+
+  /** 작업계획서의 그림 두 장: 부재를 놓는 순간을 위에서, 붐 옆에서 — 3D 에 놓인 크레인과 부재 그대로. */
+  const drawings = useCallback(async (): Promise<{ planPic: string | null; sidePic: string | null }> => {
+    const v = at.current.viewer, end = play?.at(1);
+    if (!stage || !plan || !crane || !review || !map || !end) return { planPic: null, sidePic: null };
+    const d = { crane, plan, routes: review.routes, map }, top = planFrame(d, ...PLAN_MM), side = sideFrame(d, heaviest(review.routes), ...SIDE_MM), url = async (b: Blob | null) => (b ? readUrl(b) : null);
+    const planPic = await v.drawing({ at: [top.cx, top.cy, plan.stands[0].at[2]], look: [0, 0, -1], up: [0, 1, 0], size: top.size, depth: [400, 200], px: PLAN_MM[0] * 9, staged: (draw) => stage.still(plan, crane, end, true, draw) }).then(url).catch(() => null);
+    const sidePic = side && await v.drawing({ at: side.at, look: side.look, up: [0, 0, 1], size: side.size, depth: side.depth, px: SIDE_MM[0] * 12, clear: true, staged: (draw) => stage.still(plan, crane, end, false, draw) }).then(url).catch(() => null);
+    return { planPic, sidePic };
+  }, [stage, plan, crane, review, map, play]);
 
   // ── 저장·열기 ─────────────────────────────────────────────────────────────────────────────────────────────────
-  const setters = {
-    load: (v: number) => { setLoad(v); setHow('직접 입력'); setDirty(true); mine.current = false; },
-    gear: (v: number) => { setGear(v); setDirty(true); mine.current = false; },
-    sling: (v: number) => { setSling(v); setDirty(true); mine.current = false; },
-    limits: (v: Limits) => { setLimits(v); setDirty(true); },
-    crane: (id: string) => {
-      setDirty(true); mine.current = true;
-      const f = found.find((x) => x.crane.id === id);
-      if (f?.best) { applyFound(f); return; }
-      const next = cranes.find((c) => c.id === id);
-      if (!next) return;
-      // 찾은 자리가 없는 크레인도 세워 볼 수 있다: 지금 자리나 부재 곁에.
-      setCraneId(id); setTime(1);
-      setStands((prev): Stand[] => (prev.length ? prev : pair && member ? [1, -1].map((k) => ({ at: [member.place.at[0], member.place.at[1] + k * 12, yard?.at[2] ?? 0] as Vec3, turn: 0, length: 0 })) : [{ at: (yard ? [yard.at[0] + 12, yard.at[1], yard.at[2]] : [0, 0, 0]) as Vec3, turn: 0, length: 0 }]).map((s) => ({ ...s, length: Math.min(s.length, next.boom.lengths.length - 1) })));
-    },
-    length: (i: number, n: number) => { mine.current = true; setDirty(true); setStands((prev) => prev.map((s, k) => (k === i ? { ...s, length: n } : s))); },
-    turn: (i: number, d: number) => { const s = stands[i]; if (s) moveStand(i, s.at[0], s.at[1], d); },
-    yardTurn: (d: number) => { mine.current = false; setDirty(true); setYard((prev) => prev && { ...prev, turn: d }); },
-    pair: (m: PairMode) => { mine.current = false; setDirty(true); setPairMode(m); const two = m === 'two'; setPair(two); setStands([]); setCraneId(null); if (member) setSling(slingFor(member.size[0], two)); },
-    chart: (c: { name: string; columns: ChartColumn[] } | null) => { mine.current = true; setDirty(true); setChart(c); setStands((prev) => prev.map((s) => ({ ...s, length: 0 }))); },
-    onTruck: (v: boolean) => { mine.current = false; setDirty(true); setOnTruck(v); },
-    hideAbove: (v: boolean) => { setDirty(true); setHideAbove(v); },
-    title: (v: string) => { setTitle(v); setDirty(true); }, day: (v: string | null) => { setDay(v); setDirty(true); }, memo: (v: string) => { setMemo(v); setDirty(true); },
-    dropLine: (i: number) => { setDirty(true); setLines((l) => l.filter((_, k) => k !== i)); },
-  };
-  /** 이 크레인으로만 다시 찾기(다른 붐·자리로 되돌리기). */
-  const refind = useCallback(async () => {
-    if (!job || !crane || !ground || !pick) return;
-    setFinding(true);
-    try {
-      const f = await suggest(crane, job, ground, drivable(ground.map, [[pick.at[0], pick.at[1]]]), limits);
-      setFound((prev) => [...prev.filter((x) => x.crane.id !== crane.id), f]);
-      if (f.best) { mine.current = false; applyFound(f); } else setError('이 크레인으로는 세울 자리를 찾지 못했습니다.');
-    } catch (e) { setError(errMessage(e)); } finally { setFinding(false); }
-  }, [job, crane, ground, pick, limits, applyFound]);
-
-  /** 지금 화면의 사진(데이터 주소, 저장 크기 안). */
-  const picture = useCallback(async (width = 1280): Promise<string | null> => {
-    const v = at.current.viewer;
-    if (!v) return null;
-    for (const w of [width, 880, 640]) {
-      const blob = await v.snapshot(w), url = await new Promise<string>((ok, no) => { const f = new FileReader(); f.onload = () => ok(String(f.result)); f.onerror = () => no(new Error('사진 변환 실패')); f.readAsDataURL(blob); });
+  /** 지금 화면의 사진(데이터 주소, 저장할 수 있는 크기 안). */
+  const picture = useCallback(async (): Promise<string | null> => {
+    for (const w of [1280, 880, 640]) {
+      const blob = await at.current.viewer.snapshot(w), url = await readUrl(blob);
       if (url.length <= 560_000) return url;
     }
     return null;
   }, []);
   const save = useCallback(async (): Promise<string | null> => {
     const { viewer: v, externalOf, author } = at.current;
-    if (!member || !plan || !review || !v || saving) return null;
+    if (!member || !plan || !review || saving) return null;
     setSaving(true); setError('');
     try {
       const guids = (await Promise.all(member.ids.map((id) => externalOf(id).catch(() => null)))).filter((x): x is string => !!x);
-      const seen = v.getView(), view: BimView = { engine: 'mir', ...seen, objects: guids, names: [member.name], count: member.ids.length, at: new Date().toISOString() };
-      const name = title.trim() || `${member.name} 양중`;
-      const id = await savePlan(projectId, {
-        id: planId, title: name.slice(0, 120), work_date: day, view, image: await picture(), author,
-        plan: { member: { guids, name: member.name }, job: { load: plan.load, gear: plan.gear, size: plan.size, sling: plan.sling, pick: plan.pick, place: plan.place, arm: plan.arm, lines: plan.lines }, weightHow: how, machine: plan.machine, stands: plan.stands, limits, hideAbove, chart, note: memo },
-        result: { checks: review.checks.map(({ key, grade: g, value, note: n, who }) => ({ key, grade: g, value, note: n, who })), use: review.use },
-      });
+      const view: BimView = { engine: 'mir', ...v.getView(), objects: guids, names: [member.name], count: member.ids.length, at: new Date().toISOString() };
+      const name = (title.trim() || `${member.name} 양중`).slice(0, 120);
+      const body: SavedPlan = {
+        member: { guids, name: member.name }, weightHow: how, machine: plan.machine, stands: plan.stands, limits, hideAbove, note: memo || undefined,
+        job: { load: plan.load, gear: plan.gear, size: plan.size, sling: plan.sling, pick: plan.pick, place: plan.place, arm: plan.arm, lines: plan.lines },
+        chart: chart ? { name: chart.name, columns: chart.columns } : null,
+      };
+      const id = await savePlan(projectId, { id: planId, title: name, work_date: day, view, image: await picture(), author, plan: body, result: { checks: review.checks.map(({ key, grade: g, value, note: n, who }) => ({ key, grade: g, value, note: n, who })), use: review.use } });
       setPlanId(id); setTitle(name); setDirty(false); reload();
       return id;
-    } catch (e) { setError(`저장 실패: ${errMessage(e)}`); return null; }
+    } catch (e) { setError(`저장하지 못했습니다: ${errMessage(e)}`); return null; }
     finally { setSaving(false); }
   }, [member, plan, review, saving, title, day, planId, projectId, how, limits, hideAbove, chart, memo, picture, reload]);
-
   const open = useCallback(async (id: string) => {
-    const { viewer: v, findExternal, setSelection } = at.current;
-    if (!v) return;
     setNote('계획을 여는 중…'); setError('');
     try {
-      const row = await getPlan(id), p = row.plan, ids = [...(await findExternal(p.member.guids)).values()];
+      const row = await getPlan(id), p = row.plan, ids = [...(await at.current.findExternal(p.member.guids)).values()];
       if (!ids.length) throw new Error('이 계획의 부재가 지금 모델에 없습니다.');
-      mine.current = true;
-      setPicking(null); setSelection([]);
-      if (row.view) v.setView(row.view, true);
-      await readMember(ids, p);
-      const truck = p.job.pick.at[2] - (p.stands[0]?.at[2] ?? 0) > 0.8;
-      setLoad(p.job.load); setGear(p.job.gear); setSling(p.job.sling); setHow(p.weightHow); setLimits({ ...LIMITS, ...p.limits }); setLines(p.job.lines ?? []); setHideAbove(p.hideAbove); setOnTruck(truck);
-      setYard({ at: [p.job.pick.at[0], p.job.pick.at[1], p.job.pick.at[2] - (truck ? DECK : 0.2)], turn: p.job.pick.turn });
-      setPair(!!p.job.arm); setPairMode(p.job.arm ? 'two' : 'one'); setChart(p.chart ?? null); setCraneId(p.machine); setStands(p.stands); setTime(1); setPlaying(false);
+      at.current.setSelection([]);
+      if (row.view) at.current.viewer.setView(row.view, true);
+      if (!(await readMember(ids, p))) return;
+      const base = p.stands[0]?.at[2] ?? p.job.pick.at[2], truck = p.job.pick.at[2] - base > 0.8, two = !!p.job.arm;
+      kept.current = { crane: true, place: true }; setMoved(false);
+      setLoad(p.job.load); setGear(p.job.gear); setHow(p.weightHow); setLimits({ ...LIMITS, ...p.limits }); setLines(p.job.lines ?? []); setHideAbove(p.hideAbove); setOnTruck(truck);
+      setSlings(two ? { one: slingFor(p.job.size[0], false), two: p.job.sling } : { one: p.job.sling, two: slingFor(p.job.size[0], true) });
+      setYard({ at: [p.job.pick.at[0], p.job.pick.at[1], p.job.pick.at[2] - (truck ? DECK : BLOCK)], turn: p.job.pick.turn });
+      setPair(two); setChart(p.chart ? { machine: p.machine, ...p.chart } : null); setCraneId(p.machine); setStands(p.stands); setActive(0);
       setPlanId(row.id); setTitle(row.title); setDay(row.work_date); setMemo(p.note ?? ''); setDirty(false);
-      mine.current = true;
     } catch (e) { setError(errMessage(e)); } finally { setNote(''); }
   }, [readMember]);
-  const remove = useCallback(async (id: string) => { try { await removePlan(id); setPlans((l) => l.filter((x) => x.id !== id)); setPlanId((v) => (v === id ? null : v)); } catch (e) { setError(`지우지 못했습니다: ${errMessage(e)}`); } }, []);
-  /** 처음부터: 부재 고르기로. */
-  const reset = useCallback(() => { reading.current++; lastPick.current = at.current.selection; mine.current = false; setMember(null); setMap(null); setFound([]); setStands([]); setCraneId(null); setYard(null); setPlanId(null); setTitle(''); setDay(null); setMemo(''); setChart(null); setLines([]); setPair(false); setPairMode('auto'); setPicking('member'); setNote(''); setError(''); setDirty(false); at.current.setSelection([]); }, []);
+  const remove = useCallback(async (id: string) => { try { await removePlan(id); setPlans((l) => l?.filter((x) => x.id !== id) ?? l); setPlanId((v) => (v === id ? null : v)); } catch (e) { setError(`지우지 못했습니다: ${errMessage(e)}`); } }, []);
+  /** 처음(부재 고르기)으로. */
+  const reset = useCallback(() => {
+    seq.current++; kept.current = { crane: false, place: false }; setMoved(false);
+    setMember(null); setMap(null); setOver([]); setFound(NONE); setStands([]); setCraneId(null); setYard(null); setChart(null); setLines([]); setPair(false); setPlaying(false);
+    setPlanId(null); setTitle(''); setDay(null); setMemo(''); setPicking('member'); setNote(''); setError(''); setDirty(false);
+    at.current.setSelection([]);
+  }, []);
 
   return {
-    machines, cranes, credit, note, error, setError, picking, setPicking, member, load, gear, sling, how, hideAbove, onTruck, yard, pick, pairMode, pair, limits, lines, map, photo, found, finding, crane, baseCrane, stands, chart,
-    plan, review, grade, play, moment, time, setTime: (v: number) => { setPlaying(false); setTime(v); }, playing, setPlaying: (v: boolean) => { if (v) setTime((t) => (t >= 1 ? 0 : t)); setPlaying(v); },
-    active, setActive, moveStand, moveYard, lineKv, setLineKv, lineHigh, setLineHigh, set: setters, refind, again: () => setAsked((n) => n + 1),
-    plans, planId, title, day, memo, dirty, saving, save, open, remove, reset, picture, tree,
+    machines, cranes, credit, note, error, setError, reading, picking, setPicking,
+    member, load, gear, how, sling: pair ? slings.two : slings.one, over, hideAbove, onTruck, yard, pick, pair, limits, lines, map, drawings,
+    found, finding, crane, stands, chart, shown, moved, chooseCrane, backToBest,
+    plan, review, grade, play, moment, time, playing, frame, nameOf,
+    setTime: (v: number) => { setPlaying(false); setTime(v); },
+    setPlaying: (v: boolean) => { if (v) setTime((t) => (t >= 1 ? 0 : t)); setPlaying(v); },
+    active, setActive, moveStand, moveYard, lineKv, setLineKv, lineHigh, setLineHigh, set, again: () => setAsked((n) => n + 1),
+    plans, planId, title, day, memo, dirty, saving, save, open, remove, reset,
   };
 }
 export type Equip = ReturnType<typeof useEquip>;
+
+export const readUrl = (blob: Blob): Promise<string> => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(String(f.result)); f.onerror = () => no(new Error('그림을 읽지 못했습니다.')); f.readAsDataURL(blob); });

@@ -39,6 +39,17 @@ export function rings(col: ChartColumn, need: number, gap: number): { radius: nu
   return out;
 }
 
+/** 실제로 들어오는 장비의 하중표를 끼운 크레인: 붐 길이는 넣은 표대로, 모양과 붐 끝은 가장 가까운 길이의 것에 길이 차이만 더한다. */
+export function withChart(m: Crane, name: string, columns: ChartColumn[]): Crane {
+  const near = columns.map((c) => m.boom.lengths.reduce((b, l, i) => (Math.abs(l - c.length) < Math.abs(m.boom.lengths[b] - c.length) ? i : b), 0));
+  return {
+    ...m,
+    boom: { ...m.boom, lengths: columns.map((c) => c.length), draw: near, head: near.map((k, i) => [m.boom.head[k][0] + columns[i].length - m.boom.lengths[k], m.boom.head[k][1]]) },
+    bodies: m.bodies.map((b) => (b.slide ? { ...b, slide: near.map((k) => b.slide![k]) } : b)),
+    chart: { setup: {}, source: name, url: null, consulted: '', columns },
+  };
+}
+
 /**
  * 사람이 넣은 하중표(엑셀에서 붙여 넣기): 첫 줄은 붐 길이, 첫 칸은 작업 반경. 숫자가 아닌 칸(–, 빈칸)은 「없음」.
  * 실제로 들어오는 장비의 하중표로 바꿔 검토할 때 쓴다. 읽지 못하면 이유를 던진다.
