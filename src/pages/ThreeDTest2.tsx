@@ -60,6 +60,7 @@ import { VIEW_MODES, useViewLayout } from '../components/model/useViewLayout';
 import { IssueListPanel, ModelRail, type RailKey } from '../components/model/ModelRail';
 import { MemberPanel, type MemberTab } from '../components/model/MemberPanel';
 import { StatusToast } from '../components/model/StatusToast';
+import { loadPage } from '../components/loadPage';
 import { BillingExport } from '../components/sim45d/BillingExport';
 import type { ModelQtySource } from '../components/sim45d/ModelQty';
 import { keepQuantities } from '../lib/sim45d/modelQty';
@@ -130,7 +131,7 @@ function versionNote(opened: OpenCandidate, latest: OpenCandidate | undefined): 
 }
 
 /** 장비 운용(D57) — 그 메뉴에서만 받는다. */
-const EquipMode = lazy(() => import('../components/equip/EquipMode'));
+const EquipMode = lazy(() => loadPage(import('../components/equip/EquipMode'), 'default'));
 
 /**
  * `project`: the project's 통합모델(3D) page — opens the model the admin designated (its newest version that has

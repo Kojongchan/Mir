@@ -1,43 +1,42 @@
-import { lazy, Suspense, type ComponentType, type ReactElement } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { UiIconSprite } from './components/icons/UiIcon';
 import { DialogHost } from './components/DialogHost';
 import { RouteFallback } from './components/RouteFallback';
+import { loadPage } from './components/loadPage';
 // 셸/경량 페이지는 즉시 로드(첫 진입 지연 최소화).
 import { Login } from './pages/Login';
 import { ProjectSelect } from './pages/ProjectSelect';
 import { ProjectShell } from './pages/ProjectShell';
 
 // Q1 코드 스플리팅 — 무거운 의존성(APS 뷰어·web-ifc·pdfjs·mammoth/xlsx·recharts)을 안은
-// 페이지는 지연 로드해 초기 번들에서 분리한다. named export → default 로 감싼다.
-const named = <T extends string>(p: Promise<Record<T, ComponentType<any>>>, key: T) =>
-  p.then((m) => ({ default: m[key] }));
+// 페이지는 지연 로드해 초기 번들에서 분리한다.
 // 포털 화면도 지연 로드: 사업개요·공정·기성(recharts), 이슈(xlsx 내보내기·pdf 미리보기)가 로그인 화면 번들에
 // 끌려오지 않게(전에는 첫 화면이 charts·pdf·docs 청크 ≈1.1MB 를 함께 받음).
-const Dashboard = lazy(() => named(import('./pages/Dashboard'), 'Dashboard'));
-const Schedule = lazy(() => named(import('./pages/Schedule'), 'Schedule'));
-const DailyLogs = lazy(() => named(import('./pages/DailyLogs'), 'DailyLogs'));
-const Issues = lazy(() => named(import('./pages/Issues'), 'Issues'));
-const Billing = lazy(() => named(import('./pages/Billing'), 'Billing'));
-const Board = lazy(() => named(import('./pages/Board'), 'Board'));
-const ProjectMembers = lazy(() => named(import('./pages/ProjectMembers'), 'ProjectMembers'));
-const DocumentManager = lazy(() => named(import('./pages/DocumentManager'), 'DocumentManager'));
-const Drawings = lazy(() => named(import('./pages/Drawings'), 'Drawings'));
-const Quantities = lazy(() => named(import('./pages/Quantities'), 'Quantities'));
-const Admin = lazy(() => named(import('./pages/Admin'), 'Admin'));
-const FileViewer = lazy(() => named(import('./pages/FileViewer'), 'FileViewer'));
-const StyleGuide = lazy(() => named(import('./pages/StyleGuide'), 'StyleGuide'));
+const Dashboard = lazy(() => loadPage(import('./pages/Dashboard'), 'Dashboard'));
+const Schedule = lazy(() => loadPage(import('./pages/Schedule'), 'Schedule'));
+const DailyLogs = lazy(() => loadPage(import('./pages/DailyLogs'), 'DailyLogs'));
+const Issues = lazy(() => loadPage(import('./pages/Issues'), 'Issues'));
+const Billing = lazy(() => loadPage(import('./pages/Billing'), 'Billing'));
+const Board = lazy(() => loadPage(import('./pages/Board'), 'Board'));
+const ProjectMembers = lazy(() => loadPage(import('./pages/ProjectMembers'), 'ProjectMembers'));
+const DocumentManager = lazy(() => loadPage(import('./pages/DocumentManager'), 'DocumentManager'));
+const Drawings = lazy(() => loadPage(import('./pages/Drawings'), 'Drawings'));
+const Quantities = lazy(() => loadPage(import('./pages/Quantities'), 'Quantities'));
+const Admin = lazy(() => loadPage(import('./pages/Admin'), 'Admin'));
+const FileViewer = lazy(() => loadPage(import('./pages/FileViewer'), 'FileViewer'));
+const StyleGuide = lazy(() => loadPage(import('./pages/StyleGuide'), 'StyleGuide'));
 // 3D뷰(신규 테스트) — 자체 뷰어 엔진(Three.js+web-ifc)을 네이티브 메뉴로 검증.
-const ThreeDTest = lazy(() => named(import('./pages/ThreeDTest'), 'ThreeDTest'));
+const ThreeDTest = lazy(() => loadPage(import('./pages/ThreeDTest'), 'ThreeDTest'));
 // 3D뷰(신규 테스트 2차) — 표준 3D Tiles + three.js 엔진 시제품(D23). 기존 화면과 비교용.
-const ThreeDTest2 = lazy(() => named(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
-const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'));
-const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
+const ThreeDTest2 = lazy(() => loadPage(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
+const ModelRoute = lazy(() => loadPage(import('./pages/ModelRoute'), 'ModelRoute'));
+const FourDFiveDRoute = lazy(() => loadPage(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
 // 신엔진 시험(D41): 시험 메뉴를 켠 현장에만(메뉴 설정 'lab'). 기존 통합모델(3D)과 코드·상태·데이터가 따로.
-const LabModel = lazy(() => named(import('./pages/LabModel'), 'LabModel'));
-const Tbm = lazy(() => named(import('./pages/Tbm'), 'Tbm'));
-const TbmPublic = lazy(() => named(import('./pages/TbmPublic'), 'TbmPublic'));
+const LabModel = lazy(() => loadPage(import('./pages/LabModel'), 'LabModel'));
+const Tbm = lazy(() => loadPage(import('./pages/Tbm'), 'Tbm'));
+const TbmPublic = lazy(() => loadPage(import('./pages/TbmPublic'), 'TbmPublic'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();

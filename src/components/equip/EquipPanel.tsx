@@ -175,7 +175,7 @@ function CraneStep({ eq }: { eq: Equip }) {
           <h4>자리 {stands.length > 1 && <span className="mir-seg">{stands.map((_, i) => <button key={i} type="button" className={`btn btn--sm${active === i ? ' btn--primary' : ''}`} aria-pressed={active === i} onClick={() => eq.setActive(i)}>{i + 1}호</button>)}</span>}</h4>
           <div className="equip-row">
             <button type="button" className={`btn btn--sm${eq.picking === 'stand' ? ' btn--primary' : ''}`} aria-pressed={eq.picking === 'stand'} onClick={() => eq.setPicking(eq.picking === 'stand' ? null : 'stand')}><UiIcon name="pin" size={14} /> {eq.picking === 'stand' ? '땅을 누르세요' : '3D 에서 찍기'}</button>
-            {eq.moved && <button type="button" className="btn btn--sm" onClick={eq.backToBest}>추천 자리로</button>}
+            {eq.moved && <button type="button" className="btn btn--sm" title="하중 여유와 장애물을 보고 찾은 자리로 되돌립니다" onClick={eq.backToBest}>추천 자리로({pct(bestUse(eq.shown!))})</button>}
           </div>
           <div className="equip-pairfields equip-place">
             <label className="equip-num"><span>붐</span>

@@ -16,16 +16,11 @@ import { VideoViewer } from '../components/viewers/VideoViewer';
 import { AudioViewer } from '../components/viewers/AudioViewer';
 import { TextViewer } from '../components/viewers/TextViewer';
 import { DownloadFallback } from '../components/viewers/DownloadFallback';
+import { loadPage } from '../components/loadPage';
 
-const PdfViewer = lazy(() =>
-  import('../components/viewers/PdfViewer').then((m) => ({ default: m.PdfViewer })),
-);
-const SheetViewer = lazy(() =>
-  import('../components/viewers/SheetViewer').then((m) => ({ default: m.SheetViewer })),
-);
-const OfficeViewer = lazy(() =>
-  import('../components/viewers/OfficeViewer').then((m) => ({ default: m.OfficeViewer })),
-);
+const PdfViewer = lazy(() => loadPage(import('../components/viewers/PdfViewer'), 'PdfViewer'));
+const SheetViewer = lazy(() => loadPage(import('../components/viewers/SheetViewer'), 'SheetViewer'));
+const OfficeViewer = lazy(() => loadPage(import('../components/viewers/OfficeViewer'), 'OfficeViewer'));
 
 type State =
   | { phase: 'loading' }

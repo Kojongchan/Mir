@@ -1,17 +1,16 @@
-import { lazy, useEffect, useState, type ComponentType } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
 import { getProjectViewer, type ViewerEngine } from '../lib/api';
 import { EmptyState } from '../components/EmptyState';
 import { RouteFallback } from '../components/RouteFallback';
+import { loadPage } from '../components/loadPage';
 import type { ViewerUnavailable } from './ThreeDTest2';
 import { isMirView } from '../components/model/MirIssueLayer';
 
-const named = <T extends string>(p: Promise<Record<T, ComponentType<any>>>, key: T) =>
-  p.then((m) => ({ default: m[key] }));
-const AccModels = lazy(() => named(import('./AccModels'), 'AccModels'));
-const ThreeDTest2 = lazy(() => named(import('./ThreeDTest2'), 'ThreeDTest2'));
+const AccModels = lazy(() => loadPage(import('./AccModels'), 'AccModels'));
+const ThreeDTest2 = lazy(() => loadPage(import('./ThreeDTest2'), 'ThreeDTest2'));
 
 /** Why 통합모델(3D) opened in the Autodesk viewer although the project uses the own engine (managers only). */
 const FALLBACK_NOTE: Record<ViewerUnavailable, string> = {

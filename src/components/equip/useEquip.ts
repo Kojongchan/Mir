@@ -96,10 +96,8 @@ export function useEquip(host: EquipHost) {
   const [stage, setStage] = useState<EquipStage | null>(null);
   /** 사람이 정한 것 — 크레인을 골랐나, 자리를 옮겼나. 자리 찾기가 끝나도 그대로 둔다. */
   const kept = useRef({ crane: false, place: false });
-  const [moved, setMoved] = useState(false);
   const craneNow = useRef({ id: craneId, pair });
   craneNow.current = { id: craneId, pair };
-  const keepPlace = useCallback((v: boolean) => { kept.current.place = v; setMoved(v); }, []);
 
   useEffect(() => { let alive = true; loadMachines().then((l) => { if (alive) { setMachines(l.machines); setCredit({ text: l.credit, home: l.home }); } }).catch((e) => { if (alive) setError(errMessage(e)); }); return () => { alive = false; }; }, []);
   useEffect(() => { const s = new EquipStage(viewer); setStage(s); return () => { setStage(null); s.dispose(); }; }, [viewer]);
@@ -147,7 +145,7 @@ export function useEquip(host: EquipHost) {
       setMap(null); setOver([]); setFound(NONE); setPicking(null); setPlaying(false); setTime(1);
       framed.current = !!keep;
       if (keep) return true;
-      kept.current = { crane: false, place: false }; setMoved(false);
+      kept.current = { crane: false, place: false };
       setYard(null); setStands([]); setCraneId(null); setChart(null); setLines([]); setPair(false);
       setPlanId(null); setTitle(''); setDay(null); setMemo(''); setDirty(false);
       setLoad(weight ? round1(weight.t) : 0); setHow(weight?.how ?? ''); setGear(weight ? Math.max(0.5, round1(weight.t * 0.05)) : 1);
@@ -245,7 +243,7 @@ export function useEquip(host: EquipHost) {
   const chooseCrane = useCallback(async (id: string, two: boolean) => {
     const c = cranes.find((x) => x.id === id), j = jobFor(two), mine = seq.current;
     if (!c) return;
-    kept.current.crane = true; keepPlace(false); setDirty(true); setError(''); framed.current = false;
+    kept.current = { crane: true, place: false }; setDirty(true); setError(''); framed.current = false;
     let f = found.find((x) => x.crane.id === id && x.two === two);
     if (!f && j && ground && pick) {
       setFinding(true);
@@ -261,11 +259,13 @@ export function useEquip(host: EquipHost) {
       return { at: [x, y, footing(c, x, y, yard.turn, map)?.z ?? yard.at[2]], turn: yard.turn, length: Math.min(c.boom.lengths.length - 1, Math.floor(c.boom.lengths.length / 2)) };
     };
     setStands((prev) => (prev.length === (two ? 2 : 1) ? prev.map((s) => ({ ...s, length: Math.min(s.length, c.boom.lengths.length - 1) })) : two ? [side(1), side(-1)] : [side(0)]));
-  }, [cranes, found, jobFor, ground, pick, limits, apply, member, yard, map, keepPlace]);
+  }, [cranes, found, jobFor, ground, pick, limits, apply, member, yard, map]);
   // 고른 크레인에 맞는 자리가 하나도 없을 때(하중표를 바꾼 뒤 등)도 세워 두고 까닭을 보인다.
   useEffect(() => { if (!finding && craneId && !stands.length && shown && !shown.best) void chooseCrane(craneId, pair); }, [finding, craneId, pair, stands, shown, chooseCrane]);
+  /** 지금 자리가 추천 자리와 다른가 — 끌어 옮겼거나, 그렇게 저장한 계획을 다시 연 때. */
+  const moved = !!shown?.best && stands.length > 0 && shown.best.some((b, i) => { const s = stands[i]; return !s || flat(s.at, b.at) > 0.1 || s.length !== b.length || Math.abs(Math.sin(rad(s.turn - b.turn) / 2)) > 0.005; });
   /** 추천 자리로 되돌리기. */
-  const backToBest = useCallback(() => { keepPlace(false); if (shown?.best) apply(shown); else if (craneId) void chooseCrane(craneId, pair); }, [shown, pair, craneId, apply, chooseCrane, keepPlace]);
+  const backToBest = useCallback(() => { if (!shown?.best) return; kept.current.place = false; setDirty(true); apply(shown); }, [shown, apply]);
 
   // ── ③ 검토 ────────────────────────────────────────────────────────────────────────────────────────────────────
   const nameOf = useCallback((id: number) => {
@@ -336,9 +336,9 @@ export function useEquip(host: EquipHost) {
   /** 크레인을 그 자리로 — 받침 높이에 맞춰 세운다. */
   const moveStand = useCallback((i: number, x: number, y: number, turn?: number) => {
     if (!map || !crane) return;
-    keepPlace(true); kept.current.crane = true; setDirty(true);
+    kept.current = { crane: true, place: true }; setDirty(true);
     setStands((prev) => prev.map((s, k) => { if (k !== i) return s; const t = turn ?? s.turn; return { ...s, at: [x, y, footing(crane, x, y, t, map)?.z ?? s.at[2]], turn: t }; }));
-  }, [map, crane, keepPlace]);
+  }, [map, crane]);
   const moveYard = useCallback((x: number, y: number, z: number, turn?: number) => {
     setDirty(true);
     setYard((prev) => { const t = turn ?? prev?.turn ?? member?.place.turn ?? 0, low = map && member ? layingAt(map, x, y, t, member.size[0], Math.max(2.5, member.size[1])) : NaN; return { at: [x, y, Number.isNaN(low) || Math.abs(low - z) > 3 ? z : low], turn: t }; });
@@ -375,10 +375,10 @@ export function useEquip(host: EquipHost) {
     gear: change(setGear),
     sling: change((v: number) => setSlings((s) => (pair ? { ...s, two: v } : { ...s, one: v }))),
     limits: change(setLimits),
-    length: change((i: number, n: number) => { keepPlace(true); kept.current.crane = true; setStands((prev) => prev.map((s, k) => (k === i ? { ...s, length: n } : s))); }),
+    length: change((i: number, n: number) => { kept.current = { crane: true, place: true }; setStands((prev) => prev.map((s, k) => (k === i ? { ...s, length: n } : s))); }),
     turn: (i: number, d: number) => { const s = stands[i]; if (s) moveStand(i, s.at[0], s.at[1], d); },
     yardTurn: (d: number) => { if (yard) moveYard(yard.at[0], yard.at[1], yard.at[2], d); },
-    chart: change((c: OwnChart | null) => { kept.current.crane = true; keepPlace(false); setChart(c); setStands([]); }),
+    chart: change((c: OwnChart | null) => { kept.current = { crane: true, place: false }; setChart(c); setStands([]); }),
     onTruck: change(setOnTruck),
     hideAbove: change(setHideAbove),
     title: change(setTitle), day: change(setDay), memo: change(setMemo),
@@ -444,7 +444,7 @@ export function useEquip(host: EquipHost) {
       if (row.view) at.current.viewer.setView(row.view, true);
       if (!(await readMember(ids, p))) return;
       const base = p.stands[0]?.at[2] ?? p.job.pick.at[2], truck = p.job.pick.at[2] - base > 0.8, two = !!p.job.arm;
-      kept.current = { crane: true, place: true }; setMoved(false);
+      kept.current = { crane: true, place: true };
       setLoad(p.job.load); setGear(p.job.gear); setHow(p.weightHow); setLimits({ ...LIMITS, ...p.limits }); setLines(p.job.lines ?? []); setHideAbove(p.hideAbove); setOnTruck(truck);
       setSlings(two ? { one: slingFor(p.job.size[0], false), two: p.job.sling } : { one: p.job.sling, two: slingFor(p.job.size[0], true) });
       setYard({ at: [p.job.pick.at[0], p.job.pick.at[1], p.job.pick.at[2] - (truck ? DECK : BLOCK)], turn: p.job.pick.turn });
@@ -455,7 +455,7 @@ export function useEquip(host: EquipHost) {
   const remove = useCallback(async (id: string) => { try { await removePlan(id); setPlans((l) => l?.filter((x) => x.id !== id) ?? l); setPlanId((v) => (v === id ? null : v)); } catch (e) { setError(`지우지 못했습니다: ${errMessage(e)}`); } }, []);
   /** 처음(부재 고르기)으로. */
   const reset = useCallback(() => {
-    seq.current++; kept.current = { crane: false, place: false }; setMoved(false);
+    seq.current++; kept.current = { crane: false, place: false };
     setMember(null); setMap(null); setOver([]); setFound(NONE); setStands([]); setCraneId(null); setYard(null); setChart(null); setLines([]); setPair(false); setPlaying(false);
     setPlanId(null); setTitle(''); setDay(null); setMemo(''); setPicking('member'); setNote(''); setError(''); setDirty(false); setReading(false);
     at.current.setSelection([]);
@@ -464,7 +464,7 @@ export function useEquip(host: EquipHost) {
   return {
     cranes, credit, note, error, setError, reading, picking, setPicking,
     member, load, gear, how, sling: pair ? slings.two : slings.one, over, hideAbove, onTruck, yard, pair, limits, lines, map, drawings,
-    found, finding, crane, stands, chart, moved, chooseCrane, backToBest,
+    found, finding, shown, crane, stands, chart, moved, chooseCrane, backToBest,
     plan, review, grade, play, moment, time, playing, frame,
     setTime: (v: number) => { setPlaying(false); setTime(v); },
     setPlaying: (v: boolean) => { if (v) setTime((t) => (t >= 1 ? 0 : t)); setPlaying(v); },
