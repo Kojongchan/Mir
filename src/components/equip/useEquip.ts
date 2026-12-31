@@ -7,18 +7,18 @@
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { BimMark, BimView } from '../../lib/bimView';
-import { withChart } from '../../lib/equip/chart';
+import { farthest, withChart } from '../../lib/equip/chart';
 import { drivable, layingAt, type HeightMap } from '../../lib/equip/heights';
-import { LIMITS, flat, footing, needOf, slingFor, timeline, worst, type Grade, type Job, type Limits, type LiftPlan, type PowerLine, type Review, type Spot, type Stand } from '../../lib/equip/lift';
+import { LIMITS, PAIR_SHARE, flat, footing, needOf, slingFor, timeline, worst, type Grade, type Job, type Limits, type LiftPlan, type PowerLine, type Review, type Spot, type Stand } from '../../lib/equip/lift';
 import { isCrane, loadMachines, type ChartColumn, type Crane, type Machine, type Vec3 } from '../../lib/equip/machines';
-import { stackOn } from '../../lib/equip/member';
+import { stackOn, weightOf } from '../../lib/equip/member';
 import { getPlan, listPlans, liftsOf, removePlan, savePlan, type PlanHead, type SavedPlan } from '../../lib/equip/plans';
 import { headAt, rad } from '../../lib/equip/rig';
 import { advance, facing, faults, fitLengths, fromBar, governing, headingAt, overall, placedOf, radiiOf, rateAt, siteOf, yardBy, type Clock } from '../../lib/equip/series';
 import { PLAN_MM, SIDE_MM, clearRadius, heaviest, planFrame, sideFrame, type SheetLift } from '../../lib/equip/sheet';
 import { WHY_TEXT, areaFor, findYard, suggest, suggestCranes, type Found } from '../../lib/equip/suggest';
 import { errMessage } from '../../lib/errors';
-import { elementsOf, freshShapes, readMembers, siblingsOf, type Member, type ModelHost } from './members';
+import { boxOf, elementsOf, freshShapes, readMembers, siblingsOf, type Element, type Member, type ModelHost } from './members';
 import { EquipStage, type Scene } from './stage';
 
 /** 통합모델 화면이 빌려 주는 것. */
@@ -78,7 +78,8 @@ export function useEquip(host: EquipHost) {
   const at = useRef(host);
   at.current = host;
   const [machines, setMachines] = useState<Machine[]>([]), [credit, setCredit] = useState({ text: '', home: '' });
-  const [note, setNote] = useState(''), [error, setError] = useState('');
+  /** 진행 중인 일 · 잘못된 것 · 알려 둘 것(한 번 읽고 닫는다). */
+  const [note, setNote] = useState(''), [error, setError] = useState(''), [tip, setTip] = useState('');
   const [way, setWayNow] = useState<Way>(lastWay), [picking, setPicking] = useState<Picking>(way === 'member' ? 'member' : 'stand');
   /** 인양 부재(장비 기준이면 인양 순서대로)와 그 중량. */
   const [members, setMembers] = useState<Member[]>([]), [weights, setWeights] = useState<Record<string, { t: number; how: string }>>({});
@@ -140,14 +141,19 @@ export function useEquip(host: EquipHost) {
     } catch (e) { if (live()) setError(errMessage(e)); } finally { if (live()) setNote(''); }
   }, [blank, adopt]);
   /** 장비 기준: 고른 것을 하나씩 인양 순서 끝에. 이미 있는 부재를 고르면 그 부재를 본다. */
+  const nearFirst = useRef(async (list: Element[]): Promise<Element[]> => list);
   const addMembers = useCallback((picked: readonly number[]): Promise<void> => {
     const mine = epoch.current, live = () => mine === epoch.current;
     return (queue.current = queue.current.then(async () => {
       if (!live()) return;
-      setNote('부재 규격·중량 확인 중…'); setError('');
+      setNote('부재 규격·중량 확인 중…'); setError(''); setTip('');
       try {
-        const own = await elementsOf(at.current, picked, true), list = now.current.members, add = own.filter((e) => !list.some((m) => m.ids.includes(e.id)));
+        const own = await elementsOf(at.current, picked, true), list = now.current.members, fresh_ = own.filter((e) => !list.some((m) => m.ids.includes(e.id)));
+        // 모델 트리에서 유형을 골랐으면(여럿으로 펼쳐짐) 크레인이 닿는 것만, 거치 위치가 먼 것부터.
+        const add = own.length > picked.length ? await nearFirst.current(fresh_) : fresh_;
         if (!live()) return;
+        if (add.length < fresh_.length) setTip(add.length ? `작업반경을 벗어난 부재 ${fresh_.length - add.length}개는 제외하고 ${add.length}개를 추가했습니다.` : `선택한 부재 ${fresh_.length}개가 모두 크레인의 작업반경을 벗어나 추가하지 않았습니다.`);
+        if (!add.length && fresh_.length) return;
         if (!add.length) { const k = list.findIndex((m) => own.some((e) => m.ids.includes(e.id))); if (k >= 0) { setPlaying(false); setClock({ k, t: 1 }); } return; }
         if (list.length + add.length > MOST) { setError(`인양 부재는 최대 ${MOST}개까지 추가할 수 있습니다(선택 ${add.length.toLocaleString()}개).`); return; }
         const got = await readMembers(at.current, add.map((e) => [e]), live);
@@ -342,12 +348,12 @@ export function useEquip(host: EquipHost) {
     if (!jobs.length) return;
     search.current?.abort();
     const stop = search.current = new AbortController();
-    setFinding(true); setError('');
+    setFinding(true); setError(''); setTip('');
     try {
       const f = await suggest(crane, jobs, grounds, drivable(site.grounds[0].map, [[pick.at[0], pick.at[1]], ...stands.map((s): [number, number] => [s.at[0], s.at[1]])]), limits, { signal: stop.signal, check });
       if (stop.signal.aborted) return;
       setFound([f]);
-      if (f.best) { setDirty(true); apply(f); } else setError(`이 크레인으로는 한 위치에서 인양 부재 ${jobs.length}개를 모두 인양할 수 없습니다(${WHY_TEXT[f.why ?? 'load']}). 기종을 변경하거나 부재를 나누어 계획하세요.`);
+      if (f.best) { setDirty(true); apply(f); setTip(`인양 부재 ${jobs.length}개를 모두 인양할 수 있는 위치로 크레인을 옮겼습니다(부하율 ${Math.round(Math.max(...f.best.map((s) => s.use)) * 100)} %).`); } else setError(`이 크레인으로는 한 위치에서 인양 부재 ${jobs.length}개를 모두 인양할 수 없습니다(${WHY_TEXT[f.why ?? 'load']}). 기종을 변경하거나 부재를 나누어 계획하세요.`);
     } catch (e) { if (!stop.signal.aborted) setError(errMessage(e)); } finally { if (search.current === stop) { search.current = null; setFinding(false); } }
   }, [crane, site, seen, pick, full, plansFor, stands, series, limits, check, apply]);
   // 붐 길이 자동: 자리나 부재가 바뀌고 잠깐 멈추면, 모두 인양할 수 있는 가장 짧은 길이로.
@@ -361,6 +367,18 @@ export function useEquip(host: EquipHost) {
     }, 150);
     return () => clearTimeout(wait);
   }, [auto, crane, site, seen, full, way, moved, series, stands, limits, nameOf]);
+  nearFirst.current = async (list) => {
+    const boxes = crane && stands.length ? await at.current.boxes()?.catch(() => null) : null;
+    if (!crane || !boxes) return list;
+    // 상자와 중량으로 어림한다: 그 무게를 기준 부하율로 들 수 있는 가장 먼 반경 안인가(2대면 부재 가운데에서 달기점까지는 빼고 — 될 수 있는 것을 놓치지 않게).
+    const rows = list.flatMap((e) => {
+      const b = boxOf(boxes, at.current.tree.subtree(e.id)), t = weightOf(e.rows)?.t ?? 0;
+      if (!b) return [];
+      const d = Math.max(...stands.map((s) => flat(s.at, [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2]))), arm = pair ? Math.hypot(b[3] - b[0], b[4] - b[1]) * 0.42 : 0;
+      return d - arm <= farthest(crane, t ? (t * (pair ? PAIR_SHARE : 1) + gear) / limits.use : 0) ? [{ e, d }] : [];
+    });
+    return rows.sort((a, b) => b.d - a.d).map((x) => x.e);
+  };
   // 장비 기준에서 처음 세운 크레인: 둘레를 읽고 나면 받침 높이를 맞추고, 바닥이 고른 쪽으로 차체를 돌린다.
   useEffect(() => {
     if (way !== 'crane' || !map || !crane) return;
@@ -506,7 +524,7 @@ export function useEquip(host: EquipHost) {
   // ── 작업 방식 ─────────────────────────────────────────────────────────────────────────────────────────────────
   /** 처음으로. */
   const start = useCallback((w: Way) => {
-    epoch.current++; blank(); setWayNow(w); setCraneId(w === 'crane' ? FIRST : null); setPicking(w === 'crane' ? 'stand' : 'member'); setNote(''); setError(''); setReading(false);
+    epoch.current++; blank(); setWayNow(w); setCraneId(w === 'crane' ? FIRST : null); setPicking(w === 'crane' ? 'stand' : 'member'); setNote(''); setError(''); setTip(''); setReading(false);
     at.current.setSelection([]);
   }, [blank]);
   /**
@@ -624,7 +642,7 @@ export function useEquip(host: EquipHost) {
   }, [series, reviews, main, members, crane, pair, way, lifts, weights, keepOut, saving, title, name0, day, planId, projectId, limits, hideAbove, chart, memo, picture, reload]);
   const open = useCallback(async (id: string) => {
     const mine = ++epoch.current, live = () => mine === epoch.current;
-    setNote('작업계획을 여는 중…'); setError(''); setPicking(null);
+    setNote('작업계획을 여는 중…'); setError(''); setTip(''); setPicking(null);
     try {
       const row = await getPlan(id), p = row.plan, asked = liftsOf(p), where = await at.current.findExternal(asked.flatMap((l) => l.guids));
       const kept_ = asked.flatMap((l) => { const ids = l.guids.flatMap((g) => where.get(g) ?? []); return ids.length ? [{ ...l, ids }] : []; });
@@ -656,7 +674,7 @@ export function useEquip(host: EquipHost) {
   return {
     way, setWay, members, lifts, cur, main, kin, compare, alike, savable, name0, sheet,
     addKin: () => void addMembers(kin), look: (k: number) => { ended.current = false; setPlaying(false); setClock({ k, t: 1 }); },
-    cranes, credit, note, error, setError, reading, picking, setPicking,
+    cranes, credit, note, error, setError, tip, setTip, reading, picking, setPicking,
     member, load, gear, how, sling: pair ? slings.two : slings.one, over: over ?? [], hideAbove, onTruck, yard, pair, limits, lines, map, drawings,
     found, finding, shown, crane, stands, chart, moved, auto, chooseCrane, backToBest, findSpot, full,
     plan, review, grade, play, moment, clock, playing, frame,

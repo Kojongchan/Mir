@@ -107,9 +107,11 @@ export function groundRects(crane: Crane, x: number, y: number, turn: number): R
 }
 /** 바닥(트레일러)에 놓인 부재의 네모 — 폭은 트레일러만큼은 본다. */
 export const pickRect = (job: Job): Rect => ({ x: job.pick.at[0], y: job.pick.at[1], turn: job.pick.turn, L: job.size[0], W: Math.max(job.size[1], 2.6) });
-/** 바닥에 놓인 부재와 크레인 사이: 무게추가 도는 원, 차체·받침 가운데 가까운 쪽. */
-export function yardGap(crane: Crane, job: Job, x: number, y: number, turn: number): { gap: number; tail: boolean } {
-  const p = pickRect(job), tail = rectGap(p.x, p.y, p.turn, p.L, p.W, x, y) - (crane.tail ?? 0), body = Math.min(...groundRects(crane, x, y, turn).map((r) => boxGap(r, p)));
+/** 지반 가까이 있어 크레인과 자리를 다투는 때의 부재: 들기 전(트레일러·야적)과, 거치 위치가 낮으면 놓은 뒤. `z` 는 크레인이 선 바닥. */
+export const lowSpots = (job: Job, z: number): Spot[] => [job.pick, job.place].filter((s) => Math.abs(s.at[2] - z) < 4);
+/** 바닥에 놓인 부재(기본은 인양 위치)와 크레인 사이: 무게추가 도는 원, 차체·받침 가운데 가까운 쪽. 무게추 아래에 드는 낮은 부재(`z` 에서 1 m 안)는 무게추와 닿지 않는다. */
+export function yardGap(crane: Crane, job: Job, x: number, y: number, turn: number, spot: Spot = job.pick, z = -Infinity): { gap: number; tail: boolean } {
+  const p = spot === job.pick ? pickRect(job) : { x: spot.at[0], y: spot.at[1], turn: spot.turn, L: job.size[0], W: job.size[1] }, tail = spot.at[2] + job.size[2] > z + 1 ? rectGap(p.x, p.y, p.turn, p.L, p.W, x, y) - (crane.tail ?? 0) : Infinity, body = Math.min(...groundRects(crane, x, y, turn).map((r) => boxGap(r, p)));
   return tail < body ? { gap: tail, tail: true } : { gap: body, tail: false };
 }
 /** 부재 네모 안의 점에서 `dir` ° 쪽으로 나갈 때 네모를 벗어나는 거리. */
@@ -175,7 +177,11 @@ export interface Route {
 }
 
 /** 지도에서 자주 보는 두 겹(붐 폭·부재 폭만큼 넓힌 것) — 한 번 만들어 여러 자리에 쓴다. */
-export interface Ground { map: HeightMap; boom: Layer; load: Layer }
+export interface Ground {
+  map: HeightMap; boom: Layer; load: Layer;
+  /** 크레인이 서 있는 지반: 먼저 거치한 부재를 얹기 전의 지도(장비 기준). 없으면 map. */
+  base?: HeightMap;
+}
 /** 부재가 지나갈 때 가운데 선에서 옆으로 보는 폭 m. */
 export const loadReach = (width: number): number => width / 2 + 0.3;
 /** `boom` 은 같은 지도로 이미 넓혀 둔 붐 겹(폭이 다른 부재끼리 같이 쓴다). */
@@ -336,8 +342,8 @@ export function covered(map: HeightMap, spot: Spot, size: Vec3): { z: number; ce
   return worst;
 }
 
-/** 무게추가 도는 자리(선회하는 동안 붐 반대쪽)에서 무게추 높이까지 솟은 것과의 여유. */
-function tailRoom(crane: Crane, stand: Stand, route: Route, map: HeightMap): { gap: number; cell: number } | null {
+/** 무게추가 도는 자리(선회하는 동안 붐 반대쪽)에서 무게추 높이까지 솟은 것과의 여유. `level` 은 칸의 높이. */
+function tailRoom(crane: Crane, stand: Stand, route: Route, map: HeightMap, level: (cell: number) => number): { gap: number; cell: number } | null {
   const tail = crane.tail ?? 0;
   let best: { gap: number; cell: number } | null = null, before = Infinity;
   for (const f of route.frames) {
@@ -347,7 +353,7 @@ function tailRoom(crane: Crane, stand: Stand, route: Route, map: HeightMap): { g
       const a = rad(f.azimuth + 180 + off);
       for (let r = Math.max(1.5, tail - 1.5); r <= tail + 1.5; r += Math.max(map.cell, 0.25)) {
         const k = cellAt(map, stand.at[0] + r * Math.cos(a), stand.at[1] + r * Math.sin(a));
-        if (k >= 0 && map.z[k] > stand.at[2] + 1 && (!best || r - tail < best.gap)) { best = { gap: r - tail, cell: k }; break; }
+        if (k >= 0 && level(k) > stand.at[2] + 1 && (!best || r - tail < best.gap)) { best = { gap: r - tail, cell: k }; break; }
       }
     }
   }
@@ -366,9 +372,12 @@ export function pairGap(crane: Crane, stands: readonly Stand[], routes: readonly
 /** 검토 하나의 결과: 항목들, 크레인마다의 길, 가장 큰 부하율(정격 밖이면 null). */
 export interface Review { checks: Check[]; routes: (Route | null)[]; use: number | null }
 
-/** 모든 검토. `nameOf` 는 걸리는 객체의 이름, `earlier` 는 먼저 거치한 인양 부재(장비 기준). 두 대면 항목마다 더 나쁜 크레인의 값. */
-export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: Limits, nameOf: (id: number) => string, earlier?: ReadonlySet<number>): Review {
-  const { map } = ground, need = needOf(plan), routes = routesFor(crane, plan, ground, limits), found: Check[] = [], two = plan.stands.length > 1;
+/**
+ * 모든 검토. `nameOf` 는 걸리는 객체의 이름, `earlier` 는 먼저 거치한 인양 부재(장비 기준)와 그 밑면 높이. 두 대면 항목마다 더 나쁜 크레인의 값.
+ * 크레인은 그 부재들보다 먼저 서 있었으므로 받침 자리와 차체 자리는 얹기 전의 지반(ground.base)으로 본다.
+ */
+export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: Limits, nameOf: (id: number) => string, earlier?: ReadonlyMap<number, number>): Review {
+  const { map } = ground, soil = ground.base ?? map, need = needOf(plan), routes = routesFor(crane, plan, ground, limits), found: Check[] = [], two = plan.stands.length > 1;
   const at = (cell: number) => (cell < 0 ? '' : map.id[cell] ? nameOf(map.id[cell]) : '지형');
   const by = (gap: number, limit: number): Grade => (gap < limit / 2 ? 'no' : gap < limit ? 'warn' : 'ok');
   let use: number | null = 0;
@@ -395,18 +404,17 @@ export function checkLift(crane: Crane, plan: LiftPlan, ground: Ground, limits: 
       add({ key: 'loadBoom', grade: by(route.loadBoom, limits.boom / 2), value: route.loadBoom < 0 ? '간섭' : `최소 ${m1(route.loadBoom)}`, note: route.loadBoom < limits.boom / 2 ? '붐 길이를 늘리거나 부재 방향을 조정하세요.' : undefined });
       if (route.line) add({ key: 'line', grade: route.line.gap < route.line.need ? 'no' : route.line.gap < route.line.need + 1 ? 'warn' : 'ok', value: `최소 ${m1(route.line.gap)} (기준 ${m1(route.line.need)})` });
     }
-    // 인양 위치의 부재가 차체·아웃트리거·카운터웨이트와 간섭하나.
-    if (Math.abs(plan.pick.at[2] - stand.at[2]) < 4) {
-      const { gap, tail } = yardGap(crane, plan, stand.at[0], stand.at[1], stand.turn);
-      add({ key: 'near', grade: gap < 0 ? 'no' : gap < 0.5 ? 'warn' : 'ok', value: gap < 0 ? '간섭' : `최소 ${m1(gap)}`, note: tail ? '카운터웨이트 기준' : '차체·아웃트리거 기준' });
-    }
-    const base = footing(crane, stand.at[0], stand.at[1], stand.turn, map);
+    // 인양 위치(와 지반 가까운 거치 위치)의 부재가 차체·아웃트리거·카운터웨이트와 간섭하나.
+    const close = lowSpots(plan, stand.at[2]).map((s) => ({ s, ...yardGap(crane, plan, stand.at[0], stand.at[1], stand.turn, s, stand.at[2]) })).sort((a, b) => a.gap - b.gap)[0];
+    if (close) add({ key: 'near', grade: close.gap < 0 ? 'no' : close.gap < 0.5 ? 'warn' : 'ok', value: close.gap < 0 ? '간섭' : `최소 ${m1(close.gap)}`, note: `${close.s === plan.place ? '거치 위치, ' : ''}${close.tail ? '카운터웨이트 기준' : '차체·아웃트리거 기준'}` });
+    const base = footing(crane, stand.at[0], stand.at[1], stand.turn, soil);
     if (!base) add({ key: 'level', grade: 'no', value: '지지 지반 없음' });
     else add({ key: 'level', grade: base.spread > LEVEL_MAX ? 'no' : base.spread > LEVEL_OK ? 'warn' : 'ok', value: `${base.spread.toFixed(2)} m`, note: base.spread > LEVEL_OK ? '지반을 정지하거나 깔판·깔목으로 수평을 확보하세요.' : undefined });
-    const bump = blocked(crane, stand.at[0], stand.at[1], stand.at[2], stand.turn, map);
-    add(bump ? { key: 'body', grade: 'no', value: `높이 ${m1(bump.z - stand.at[2])}`, note: at(bump.cell), cell: bump.cell } : { key: 'body', grade: 'ok', value: '없음' });
+    const bump = blocked(crane, stand.at[0], stand.at[1], stand.at[2], stand.turn, soil);
+    add(bump ? { key: 'body', grade: 'no', value: `높이 ${m1(bump.z - stand.at[2])}`, note: soil.id[bump.cell] ? nameOf(soil.id[bump.cell]) : '지형', cell: bump.cell } : { key: 'body', grade: 'ok', value: '없음' });
     if (route && crane.tail) {
-      const t = tailRoom(crane, stand, route, map);
+      // 머리 위로 지나는 먼저 거치한 부재는 무게추와 닿지 않는다.
+      const t = tailRoom(crane, stand, route, map, (k) => ((earlier?.get(map.id[k]) ?? -Infinity) > stand.at[2] + crane.body.hi[2] ? soil.z[k] : map.z[k]));
       add(!t ? { key: 'tail', grade: 'ok', value: '간섭 없음', note: `카운터웨이트 선회반경 ${m1(crane.tail)}` } : { key: 'tail', grade: t.gap < 0 ? 'no' : t.gap < 0.5 ? 'warn' : 'ok', value: t.gap < 0 ? '간섭' : `최소 ${m1(t.gap)}`, note: at(t.cell), cell: t.cell });
     }
   });

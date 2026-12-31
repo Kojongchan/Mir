@@ -11,9 +11,13 @@ import { topOf } from './member';
 import { angleFor, headAt, rad } from './rig';
 import { hooksOf, type Why } from './suggest';
 
-/** 먼저 거치한 부재: 객체 번호와, 높이 지도의 칸마다의 윗면(높은 칸부터). */
-export interface Placed { id: number; top: readonly (readonly [cell: number, z: number])[] }
-export const placedOf = (id: number, points: ArrayLike<number>, map: HeightMap): Placed => ({ id, top: [...topOf(points, map)].sort((a, b) => b[1] - a[1]) });
+/** 먼저 거치한 부재: 객체 번호, 가장 낮은 밑면 높이, 높이 지도의 칸마다의 윗면(높은 칸부터). */
+export interface Placed { id: number; low: number; top: readonly (readonly [cell: number, z: number])[] }
+export function placedOf(id: number, points: ArrayLike<number>, map: HeightMap): Placed {
+  let low = Infinity;
+  for (let i = 2; i < points.length; i += 3) low = Math.min(low, points[i]);
+  return { id, low, top: [...topOf(points, map)].sort((a, b) => b[1] - a[1]) };
+}
 
 /** 부재를 얹은 새 지도. */
 export function mapWith(map: HeightMap, placed: readonly Placed[]): HeightMap {
@@ -55,23 +59,24 @@ export interface Site {
   mapAt(k: number): HeightMap;
 }
 export function siteOf(map: HeightMap, lifts: readonly { width: number; placed: Placed | null }[]): Site {
-  const byReach = new Map<number, Ground>();
+  // 얹었다 되돌리는 것은 따로 둔 지도에 — 받은 지도는 그대로 크레인이 선 지반이다.
+  const byReach = new Map<number, Ground>(), work: HeightMap = { ...map, z: map.z.slice(), id: map.id.slice() };
   let boom: Layer | undefined;
   const grounds = lifts.map(({ width }) => {
     const key = Math.round(loadReach(width) / map.cell);
     let g = byReach.get(key);
-    if (!g) { byReach.set(key, g = groundOf(map, width, boom)); boom = g.boom; }
+    if (!g) { byReach.set(key, g = { ...groundOf(map, width, boom), map: work, base: map }); boom = g.boom; }
     return g;
   });
   const layers = [...(boom ? [boom] : []), ...[...byReach.values()].map((g) => g.load)];
   return {
     grounds,
     review(crane, plans, limits, nameOf) {
-      const undo: (() => void)[] = [], earlier = new Set<number>();
+      const undo: (() => void)[] = [], earlier = new Map<number, number>();
       try {
         return plans.map((p, k) => {
           const r = p ? checkLift(crane, p, grounds[k], limits, nameOf, earlier) : null, { placed } = lifts[k];
-          if (placed && k < plans.length - 1) { undo.push(lay(map, layers, placed)); earlier.add(placed.id); }
+          if (placed && k < plans.length - 1) { undo.push(lay(work, layers, placed)); earlier.set(placed.id, placed.low); }
           return r;
         });
       } finally { for (const u of undo.reverse()) u(); }
@@ -120,17 +125,19 @@ function ends(crane: Crane, length: number, job: Job, stand: Stand, side: 1 | -1
   return { use, short };
 }
 
-/** 검토 결과를 견주는 값(낮을수록 좋다): 부적합 · 주의 항목 수, 그다음 부하율. */
-const demerit = (reviews: readonly (Review | null)[]): number => reviews.reduce((s, r) => s + (r ? r.checks.reduce((v, c) => v + (c.grade === 'no' ? 100 : c.grade === 'warn' ? 10 : 0), 0) + Math.min(r.use ?? 9, 9) : 0), 0);
+/** 검토 결과를 견주는 값(낮을수록 좋다): 부적합한 부재 수, 주의인 부재 수, 그다음 부하율의 합. 어차피 안 되는 부재의 부하율은 보지 않는다. */
+const demerit = (reviews: readonly (Review | null)[]): number => reviews.reduce((s, r) => { const g = r && worst(r.checks); return s + (!r ? 0 : g === 'no' ? 1000 : (g === 'warn' ? 30 : 0) + (r.use ?? 0)); }, 0);
 
 /**
  * 붐 길이 자동: 이 위치의 크레인으로 모든 부재를 인양할 수 있는 가장 짧은 길이(번호). 두 순간의 부하율·양정으로 추린 뒤 `review` 로 전체를 검토해
- * 처음 통과하는 것을 쓰고, 없으면 가장 덜 나쁜 것. 다 되는 길이가 없어도 한 대라도 더 되는 쪽으로 고른다.
+ * 처음 통과하는 것을 쓰고, 없으면 가장 덜 나쁜 것. 어느 길이로도 안 되는 부재(너무 멀거나 무거움)는 빼고 고른다 — 그 부재 때문에 나머지가 나빠지지 않게.
  */
 export function fitLengths(crane: Crane, jobs: readonly Job[], stands: readonly Stand[], limits: Limits, review: (lengths: number[]) => readonly (Review | null)[], most = 5): number[] {
   const lists = stands.map((s, k) => {
-    const lack = crane.boom.lengths.map((_, i) => jobs.reduce((v, job) => { const e = ends(crane, i, job, s, sideOf(job, k), limits); return v + (e.use === Infinity ? 100 : Math.max(0, e.use - limits.use) * 10) + Math.max(0, e.short); }, 0)), low = Math.min(...lack);
-    return lack.flatMap((v, i) => (v <= low + 0.01 ? [i] : [])).slice(0, most);
+    // 부재 × 붐 길이: 모자란 만큼(0 이면 됨).
+    const lack = jobs.map((job) => crane.boom.lengths.map((_, i) => { const e = ends(crane, i, job, s, sideOf(job, k), limits); return (e.use === Infinity ? 100 : Math.max(0, e.use - limits.use) * 10) + Math.max(0, e.short); })), can = lack.filter((l) => l.some((v) => v === 0));
+    const miss = crane.boom.lengths.map((_, i) => (can.length ? can.filter((l) => l[i] > 0).length * 1000 : 0) + (can.length ? can : lack).reduce((v, l) => v + l[i], 0)), low = Math.min(...miss);
+    return miss.flatMap((v, i) => (v <= low + 0.01 ? [i] : [])).slice(0, most);
   });
   let best = lists.map((l) => l[0]), low = Infinity;
   for (let j = 0; j < Math.max(...lists.map((l) => l.length)); j++) {

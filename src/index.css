@@ -11444,6 +11444,8 @@ textarea.input {
 [data-theme='dark'] .equip-player__now .is-warn { color: #fbbf24; } [data-theme='dark'] .equip-player__now .is-no { color: #f87171; }
 .equip-ask { position: absolute; left: calc(50% - 146px); top: 14px; z-index: 28; margin: 0; padding: 8px 14px; translate: -50% 0; border-radius: 10px; background: #111827; color: #fff; font-size: 13px; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35); pointer-events: none; }
 .equip-ask .muted { margin-left: 8px; color: #d1d5db; }
+/* 왼쪽 창(모델 트리 등)이 열려 있으면 그만큼 비켜서 */
+:has(> .threed-test2__top.has-left) > .equip-ask { left: calc(50% + 6px); }
 .threed-test__viewport:has(.equip-ask) canvas { cursor: crosshair; }
 .threed-test--slim:has(.equip-panel) .threed-test2__top.has-right { right: 366px; }
 .threed-test--slim:has(.equip-panel) .mir-vp { right: 364px; }

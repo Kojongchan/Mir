@@ -91,6 +91,7 @@ export function EquipPanel({ eq, canEdit, onLook, onSheet }: { eq: Equip; canEdi
           {eq.error && <button type="button" className="ic-only" aria-label="알림 닫기" onClick={() => eq.setError('')}><UiIcon name="x" size={14} /></button>}
         </p>
       )}
+      {eq.tip && !eq.error && !eq.note && !eq.reading && !eq.finding && <p className="equip-note" role="status">{eq.tip}<button type="button" className="ic-only" aria-label="알림 닫기" onClick={() => eq.setTip('')}><UiIcon name="x" size={14} /></button></p>}
       {member && eq.savable && !list && (
         <footer className="equip-panel__f">
           <div className="equip-save">

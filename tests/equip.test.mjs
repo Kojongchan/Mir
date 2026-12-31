@@ -351,6 +351,9 @@ test('장비 기준: 붐 길이는 모든 부재에 맞는 가장 짧은 것, �
   const close = fit(-3), back = fit(-8), far = fit(-34);
   assert.equal(F.overall(close.r), 'ok'); assert.notEqual(F.overall(close.run(close.got.map((v) => v - 1))), 'ok', '더 짧으면 안 된다');
   assert.ok(back.got[0] > close.got[0]); assert.notEqual(F.overall(back.r), 'no'); assert.equal(F.overall(back.run(close.got)), 'no', '짧은 붐 그대로였다면 부적합');
+  // 어느 길이로도 안 되는 부재(저 멀리)가 섞여도 나머지의 붐 길이는 그대로다.
+  const mixed = [...jobs, { ...jobs[0], place: { at: [40, 6, 12], turn: 0 } }], at4 = siteFor(map, mixed), run4 = (l) => at4.review(m, mixed.map((j) => ({ ...j, machine: m.id, stands: cranesAt.map((s, i) => ({ ...s, length: l[i] })) })), limits, () => '');
+  assert.deepEqual(F.fitLengths(m, mixed, cranesAt, limits, run4), close.got);
   // 다 되는 길이가 없는 먼 자리에서도 무언가는 고른다(그 까닭은 검토가 말한다).
   assert.equal(far.got.length, 2); assert.equal(F.overall(far.r), 'no');
 });

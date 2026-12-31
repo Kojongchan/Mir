@@ -6,7 +6,7 @@
  */
 import { farthest, ratedAt } from './chart';
 import { cellAt, type HeightMap } from './heights';
-import { PAIR_ORDERS, bestSwing, blocked, flat, follow, footing, halfTurn, ledFrames, needOf, pairGap, pairOf, pairRoutes, rectGap, routeClear, sweep, yardGap, type Ground, type Job, type Limits, type Route, type Stand } from './lift';
+import { PAIR_ORDERS, bestSwing, blocked, flat, follow, footing, halfTurn, ledFrames, lowSpots, needOf, pairGap, pairOf, pairRoutes, rectGap, routeClear, sweep, yardGap, type Ground, type Job, type Limits, type Route, type Stand } from './lift';
 import { isCrane, maxLoad, type Crane, type Machine } from './machines';
 import { angleFor, headAt, rad } from './rig';
 
@@ -53,8 +53,8 @@ const listed = <T,>(v: T | readonly T[]): readonly T[] => (Array.isArray(v) ? v 
 export function tryStand(crane: Crane, jobs: readonly Job[], x: number, y: number, z: number, grounds: readonly Ground[], limits: Limits, led?: Led, overs?: readonly Route['over'][]): Place | Why {
   const { map } = grounds[0], legs = jobs.map((job) => { const { pick, place } = hooksOf(job, led?.side); return { job, need: needOf(job), tall: job.size[2] + job.sling, rp: flat([x, y], pick), rq: flat([x, y], place) }; });
   // 바닥에 놓인 부재가 무게추 자리를 막으면 안 된다.
-  const low = jobs.filter((job) => Math.abs(job.pick.at[2] - z) < 4);
-  if (low.some((job) => rectGap(job.pick.at[0], job.pick.at[1], job.pick.turn, job.size[0], job.size[1], x, y) < (crane.tail ?? 0) + 0.5)) return 'ground';
+  const low = jobs.flatMap((job) => lowSpots(job, z).map((spot) => ({ job, spot })));
+  if (low.some(({ job, spot }) => spot.at[2] + job.size[2] > z + 1 && rectGap(spot.at[0], spot.at[1], spot.turn, job.size[0], job.size[1], x, y) < (crane.tail ?? 0) + 0.5)) return 'ground';
   let why: Why = 'load', tries = 0;
   lengths: for (let i = 0; i < crane.boom.lengths.length && tries < 3; i++) {
     const col = crane.chart.columns[i];
@@ -75,7 +75,7 @@ export function tryStand(crane: Crane, jobs: readonly Job[], x: number, y: numbe
     // 차 방향: 바닥이 가장 고른 쪽.
     let best: Place | null = null;
     for (const turn of HEADINGS) {
-      if (low.some((job) => yardGap(crane, job, x, y, turn).gap < 0.5)) continue;
+      if (low.some(({ job, spot }) => yardGap(crane, job, x, y, turn, spot, z).gap < 0.5)) continue;
       const f = footing(crane, x, y, turn, map);
       if (!f || f.spread > 0.8 || (best && f.spread >= best.spread) || blocked(crane, x, y, f.z, turn, map)) continue;
       best = { at: [x, y, f.z], turn, length: i, use, spread: f.spread, gap };

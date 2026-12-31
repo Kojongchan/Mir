@@ -681,8 +681,8 @@ await check('3D 시험(신엔진): 실제로 그려지는지(소프트웨어 그
   } finally { await other.close(); }
 });
 
-await check('장비 운용: 저장한 계획 열기 → 크레인·검토·작업계획서(읽기만)', async () => {
-  // 시험 메뉴(D57). 둘레의 높이 지도를 만들고 크레인을 세우는 데까지가 한 줄로 이어져 있어, 계획 하나를 열어 보면 대부분 걸린다.
+await check('장비 운용: 저장한 계획 열기 → 크레인·검토·작업계획서 → 장비 기준으로 전환(읽기만)', async () => {
+  // 시험 메뉴(D57·D59). 둘레의 높이 지도를 만들고 크레인을 세우는 데까지가 한 줄로 이어져 있어, 계획 하나를 열어 보면 대부분 걸린다.
   await gotoRetry(P());
   await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).first().waitFor({ timeout: 60000 });
   const link = page.locator('nav.app-sidebar a', { hasText: '장비 운용' });
@@ -707,7 +707,14 @@ await check('장비 운용: 저장한 계획 열기 → 크레인·검토·작�
   const pictures = (html.match(/<image /g) ?? []).length;
   expect(pictures === 2, `계획서의 실제 모델 그림이 ${pictures}장(2장이어야 함)`);
   expect(!/NaN|undefined/.test(html.replace(/data:image[^"]+/g, '')), '계획서에 빈 값');
-  return `검토 ${n}항목 · 그림 ${pictures}장`;
+  // 작업 방식 전환: 같은 크레인·같은 위치에서 부재가 인양 순서 목록에 들어가고 부하율이 나온다(둘레를 다시 읽지 않는다). 저장하지 않는다.
+  await page.locator('.equip-sheet').getByRole('button', { name: '닫기' }).click();
+  await page.locator('.equip-way button', { hasText: '장비 기준' }).click();
+  await page.locator('.equip-steps button').nth(1).click();
+  const first = page.locator('.equip-lift').first();
+  await first.waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => /\d+ %|정격 밖/.test(document.querySelector('.equip-lift')?.innerText ?? ''), null, { timeout: 60000 });
+  return `검토 ${n}항목 · 그림 ${pictures}장 · 인양 순서 ${await page.locator('.equip-lift').count()}개(${(await first.locator('b').innerText()).replace(/\s+/g, ' ')})`;
 });
 
 // ── 6. 기성 회차(시험 메뉴를 켠 현장) — 읽기만: 만들거나 마감하지 않는다 ─────────────
