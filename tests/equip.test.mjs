@@ -375,6 +375,9 @@ test('장비 기준: 붐 길이는 모든 부재에 맞는 가장 짧은 것, �
   // 어느 길이로도 안 되는 부재(저 멀리)가 섞여도 나머지의 붐 길이는 그대로다.
   const mixed = [...jobs, { ...jobs[0], place: { at: [40, 6, 12], turn: 0 } }], at4 = siteFor(map, mixed), run4 = (l) => at4.review(m, mixed.map((j) => ({ ...j, machine: m.id, stands: cranesAt.map((s, i) => ({ ...s, length: l[i] })) })), limits, () => '');
   assert.deepEqual(F.fitLengths(m, mixed, cranesAt, limits, run4), close.got);
+  // 어느 길이로도 풀리지 않는 부적합(설치부 지장물)이 있어도, 양정이 모자란 짧은 길이를 고르지는 않는다.
+  const bumpy = site(140, [...wide, [20, -4, 26, -2, 3, 9]]), at5 = siteFor(bumpy, jobs), run5 = (l) => at5.review(m, jobs.map((j) => ({ ...j, machine: m.id, stands: cranesAt.map((s, i) => ({ ...s, length: l[i] })) })), limits, () => ''), pick5 = run5(F.fitLengths(m, jobs, cranesAt, limits, run5));
+  for (const r of pick5) { const k = byKey(r); assert.equal(k.body.grade, 'no'); assert.notEqual(k.room.grade, 'no'); assert.notEqual(k.load.grade, 'no'); }
   // 다 되는 길이가 없는 먼 자리에서도 무언가는 고른다(그 까닭은 검토가 말한다).
   assert.equal(far.got.length, 2); assert.equal(F.overall(far.r), 'no');
 });
@@ -409,6 +412,9 @@ test('장비 기준: 처음 세우는 방향은 고른 쪽 · 재생은 부재 �
   const m = crane('mobile-100'), map = site(60, [[3, -30, 30, 30, -0.7, 0]]); // 동쪽 절반이 0.7 m 낮다
   const f = L.footing(m, 0, 0, F.headingAt(m, 0, 0, map), map), worse = L.footing(m, 0, 0, 0, map); assert.ok(f.spread <= worse.spread);
   assert.equal(F.headingAt(m, 0, 0, site(60), 40), 40, '평탄하면 그대로');
+  // 구조물 옆(45° 비스듬): 나란한 방향으로만 앉을 수 있다.
+  const wall = site(60), big = crane('mobile-400'), half = Math.max(...L.groundRects(big, 0, 0, 0).map((r) => r.W / 2)) + 0.6; for (let j = 0; j < wall.h; j++) for (let i = 0; i < wall.w; i++) { const x = wall.x0 + (i + 0.5) * wall.cell, y = wall.y0 + (j + 0.5) * wall.cell; if ((x + y) / Math.SQRT2 > half) wall.z[j * wall.w + i] = 11; }
+  const along = F.headingAt(big, 0, 0, wall, 0), at0 = (turn) => ({ at: [0, 0, 0], turn, length: 0 }); assert.equal(Math.abs(L.halfTurn(along - 135)), 0, `${along}`); assert.equal(F.sits(big, at0(along), wall), true); assert.equal(F.sits(big, at0(0), wall), false);
   for (const n of [1, 3]) for (let i = 0; i <= 20; i++) { const c = F.fromBar(i / 20, n); near(F.toBar(c, n), i / 20, 1e-9); assert.ok(c.k < n && c.t >= 0 && c.t <= 2); }
   assert.deepEqual(F.fromBar(1, 3), { k: 2, t: 1 }); assert.deepEqual(F.fromBar(0, 3), { k: 0, t: 0 });
   let c = { k: 0, t: 0 }; const seen = []; for (let i = 0; i < 400; i++) { c = F.advance(c, 3, 0.1, () => 10); seen.push(c.k * 10 + c.t); }

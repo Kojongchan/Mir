@@ -68,7 +68,7 @@ export const needOf = (job: Job): number => job.load * (pairOf(job) ? PAIR_SHARE
 export const lineGap = (kv: number): number => 3 + Math.max(0, Math.ceil((kv - 50) / 10 - 1e-9)) * 0.1;
 
 /** 받침 자리 높이 차 m: 여기까지는 받침판으로, 여기까지는 받침목·정지로. */
-const LEVEL_OK = 0.3, LEVEL_MAX = 0.8;
+export const LEVEL_OK = 0.3, LEVEL_MAX = 0.8;
 /** 붐을 옆으로 이만큼 두껍게 본다(붐 반폭 + 흔들림). */
 const BOOM_SIDE = 0.9;
 /** 두 크레인의 붐 사이 m. */

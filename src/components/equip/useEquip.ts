@@ -14,7 +14,7 @@ import { isCrane, loadMachines, type ChartColumn, type Crane, type Machine, type
 import { stackOn, weightOf } from '../../lib/equip/member';
 import { getPlan, listPlans, liftsOf, removePlan, savePlan, type PlanHead, type SavedPlan } from '../../lib/equip/plans';
 import { headAt, rad } from '../../lib/equip/rig';
-import { advance, facing, faults, fitLengths, fromBar, governing, headingAt, overall, placedOf, radiiOf, rateAt, siteOf, yardBy, type Clock } from '../../lib/equip/series';
+import { advance, facing, faults, fitLengths, fromBar, governing, headingAt, overall, placedOf, radiiOf, rateAt, siteOf, sits, yardBy, type Clock } from '../../lib/equip/series';
 import { PLAN_MM, SIDE_MM, clearRadius, heaviest, planFrame, sideFrame, type SheetLift } from '../../lib/equip/sheet';
 import { WHY_TEXT, areaFor, findYard, suggest, suggestCranes, type Found } from '../../lib/equip/suggest';
 import { errMessage } from '../../lib/errors';
@@ -100,7 +100,8 @@ export function useEquip(host: EquipHost) {
   /** 사람이 정한 것 — 크레인을 골랐나, 자리를 옮겼나, 인양 위치·달기구·줄걸이를 정했나. 저절로 찾은 것이 덮지 않게. */
   const kept = useRef({ crane: false, place: false, yard: false, gear: false, sling: false });
   /** 처음 세운 크레인(차체 방향을 아직 정하지 않음) — 둘레를 읽고 나서 고른 쪽으로 돌린다. */
-  const fresh = useRef(new Set<number>()), framed = useRef(false), ended = useRef(false), search = useRef<AbortController | null>(null);
+  /** 아직 둘레를 읽지 못한 채 세운 크레인 · 사람이 차체 방향을 정한 크레인. */
+  const fresh = useRef(new Set<number>()), turned = useRef(new Set<number>()), framed = useRef(false), ended = useRef(false), search = useRef<AbortController | null>(null);
 
   const cur = Math.min(clock.k, Math.max(0, members.length - 1)), member = members[cur] ?? null, time = clock.t, map = look?.map ?? null;
   const load = member ? weights[member.key]?.t ?? 0 : 0, how = member ? weights[member.key]?.how ?? '' : '';
@@ -118,7 +119,7 @@ export function useEquip(host: EquipHost) {
   const epoch = useRef(0), queue = useRef<Promise<void>>(Promise.resolve());
   /** 계획 하나에 딸린 것을 모두 비운다(작업 방식·검토 기준은 그대로). */
   const blank = useCallback(() => {
-    kept.current = { crane: false, place: false, yard: false, gear: false, sling: false }; fresh.current.clear(); framed.current = false; ended.current = false; search.current?.abort();
+    kept.current = { crane: false, place: false, yard: false, gear: false, sling: false }; fresh.current.clear(); turned.current.clear(); framed.current = false; ended.current = false; search.current?.abort();
     setMembers([]); setWeights({}); setClock(SETTLED); setPlaying(false); setLook(null); setFound(NONE); setYard(null); setStands([]); setPair(false); setActive(0); setAuto(true); setChart(null); setLines([]);
     setPlanId(null); setTitle(''); setDay(null); setMemo(''); setDirty(false);
   }, []);
@@ -390,6 +391,18 @@ export function useEquip(host: EquipHost) {
     });
     // 지도나 기종이 바뀔 때만 — 끄는 동안의 높이는 moveStand 가 맞춘다.
   }, [way, map, crane]);
+  // 차체 방향 자동(사람이 돌리기 전까지): 자리를 옮기거나 둘레가 바뀐 뒤 그 방향으로 앉을 수 없으면(지반 고저차·설치부 지장물) 나은 쪽으로 돌린다.
+  useEffect(() => {
+    if (way !== 'crane' || !map || !crane) return;
+    const wait = setTimeout(() => setStands((prev) => {
+      const next = prev.map((s, i): Stand => {
+        const turn = turned.current.has(i) || sits(crane, s, map) ? s.turn : headingAt(crane, s.at[0], s.at[1], map, s.turn);
+        return turn === s.turn ? s : { ...s, turn, at: [s.at[0], s.at[1], footing(crane, s.at[0], s.at[1], turn, map)?.z ?? s.at[2]] };
+      });
+      return next.every((s, i) => s === prev[i]) ? prev : next;
+    }), 150);
+    return () => clearTimeout(wait);
+  }, [way, map, crane, stands]);
   /** 장비 기준: 기종마다 지금 위치에서의 부하율(가장 불리한 부재) — 끄는 동안에는 뒤따라 계산한다. */
   const calm = useDeferredValue(series);
   const compare = useMemo(() => { const jobs = way === 'crane' ? calm.filter((p): p is LiftPlan => !!p) : []; return jobs.length ? cranes.map((c) => ({ crane: c, ...rateAt(c, jobs, jobs[0].stands, limits) })) : []; }, [way, calm, cranes, limits]);
@@ -483,14 +496,15 @@ export function useEquip(host: EquipHost) {
   const moveStand = useCallback((i: number, x: number, y: number, turn?: number) => {
     if (!map || !crane) return;
     kept.current = { ...kept.current, crane: true, place: true }; fresh.current.delete(i); setDirty(true);
+    if (turn !== undefined) turned.current.add(i);
     setStands((prev) => prev.map((s, k) => { if (k !== i) return s; const t = turn ?? s.turn; return { ...s, at: [x, y, footing(crane, x, y, t, map)?.z ?? s.at[2]], turn: t }; }));
   }, [map, crane]);
   /** 장비 기준: 찍은 곳에 크레인을 세운다(둘레를 읽기 전일 수 있다). */
   const putStand = useCallback((i: number, p: Vec3) => {
     if (!crane) return;
     setDirty(true);
-    const known = !!map && !!footing(crane, p[0], p[1], 0, map), turn = stands[i]?.turn ?? (known ? headingAt(crane, p[0], p[1], map, stands[0]?.turn ?? 0) : stands[0]?.turn ?? 0);
-    if (!stands[i] && !known) fresh.current.add(i);
+    const known = !!map && !!footing(crane, p[0], p[1], 0, map), old = turned.current.has(i) ? stands[i]?.turn : undefined, turn = old ?? (known ? headingAt(crane, p[0], p[1], map, (stands[i] ?? stands[0])?.turn ?? 0) : (stands[i] ?? stands[0])?.turn ?? 0);
+    if (old === undefined && !known) fresh.current.add(i);
     setStands((prev) => { const next = [...prev]; next[Math.min(i, prev.length)] = { at: [p[0], p[1], (map && footing(crane, p[0], p[1], turn, map)?.z) ?? p[2]], turn, length: (prev[i] ?? prev[0])?.length ?? Math.floor(crane.boom.lengths.length / 3) }; return next; });
   }, [crane, stands, map]);
   const moveYard = useCallback((x: number, y: number, z: number, turn?: number) => {
@@ -669,7 +683,7 @@ export function useEquip(host: EquipHost) {
       setGear(p.job.gear); setLimits({ ...LIMITS, ...p.limits }); setLines(p.job.lines ?? []); setHideAbove(p.hideAbove); setOnTruck(truck);
       setSlings(two ? { one: slingFor(p.job.size[0], false), two: p.job.sling } : { one: p.job.sling, two: slingFor(p.job.size[0], true) });
       setYard({ at: [p.job.pick.at[0], p.job.pick.at[1], p.job.pick.at[2] - (truck ? DECK : BLOCK)], turn: p.job.pick.turn });
-      setPair(two); setChart(p.chart ? { machine: p.machine, ...p.chart } : null); setCraneId(p.machine); setStands(p.stands); setAuto(false);
+      setPair(two); setChart(p.chart ? { machine: p.machine, ...p.chart } : null); setCraneId(p.machine); setStands(p.stands); setAuto(false); turned.current = new Set(p.stands.keys());
       setPlanId(row.id); setTitle(row.title); setDay(row.work_date); setMemo(p.note ?? '');
       const lost = asked.length - kept_.length, shifted = got.some((m, k) => Math.hypot(...m.place.at.map((v, i) => v - kept_[k].place.at[i])) > 0.3);
       if (lost) setError(`인양 부재 ${lost}개가 현재 모델에 없어 제외했습니다. 검토 결과를 다시 확인하세요.`);

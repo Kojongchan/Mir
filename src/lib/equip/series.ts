@@ -5,7 +5,7 @@
  */
 import { farthest, ratedAt } from './chart';
 import { cellAt, drivable, type HeightMap, type Layer } from './heights';
-import { blocked, boxGap, checkLift, flat, footing, groundOf, halfTurn, loadReach, needOf, norm, pairOf, pickRect, worst, yardGap, type Grade, type Ground, type Job, type Limits, type LiftPlan, type Review, type Spot, type Stand } from './lift';
+import { LEVEL_OK, blocked, boxGap, checkLift, flat, footing, groundOf, halfTurn, loadReach, needOf, norm, pairOf, pickRect, worst, yardGap, type CheckKey, type Grade, type Ground, type Job, type Limits, type LiftPlan, type Review, type Spot, type Stand } from './lift';
 import type { Crane } from './machines';
 import { topOf } from './member';
 import { angleFor, headAt, rad } from './rig';
@@ -125,8 +125,14 @@ function ends(crane: Crane, length: number, job: Job, stand: Stand, side: 1 | -1
   return { use, short };
 }
 
-/** 검토 결과를 견주는 값(낮을수록 좋다): 부적합한 부재 수, 주의인 부재 수, 그다음 부하율의 합. 어차피 안 되는 부재의 부하율은 보지 않는다. */
-const demerit = (reviews: readonly (Review | null)[]): number => reviews.reduce((s, r) => { const g = r && worst(r.checks); return s + (!r ? 0 : g === 'no' ? 1000 : (g === 'warn' ? 30 : 0) + (r.use ?? 0)); }, 0);
+/**
+ * 붐 길이마다의 검토 결과(부재 순서대로)를 견준 값(낮을수록 좋다): 부적합 항목 수, 주의인 부재 수, 그다음 부하율의 합.
+ * 어느 길이로도 못 드는 부재와, 어느 길이로도 풀리지 않는 부적합(설치부 지장물 등)은 넣지 않는다 — 그것 때문에 나머지를 고르지 못하게 되지 않도록.
+ */
+function demerits(all: readonly (readonly (Review | null)[])[]): number[] {
+  const no = (r: Review | null, key: CheckKey) => !!r?.checks.some((c) => c.grade === 'no' && c.key === key), always = (k: number, key: CheckKey) => all.every((one) => no(one[k], key));
+  return all.map((one) => one.reduce((s, r, k) => (!r || always(k, 'load') ? s : s + r.checks.filter((c) => c.grade === 'no' && !always(k, c.key)).length * 1000 + (r.checks.some((c) => c.grade === 'warn') ? 30 : 0) + Math.min(r.use ?? 9, 9)), 0));
+}
 
 /**
  * 붐 길이 자동: 이 위치의 크레인으로 모든 부재를 인양할 수 있는 가장 짧은 길이(번호). 두 순간의 부하율·양정으로 추린 뒤 `review` 로 전체를 검토해
@@ -139,13 +145,14 @@ export function fitLengths(crane: Crane, jobs: readonly Job[], stands: readonly 
     const miss = crane.boom.lengths.map((_, i) => (can.length ? can.filter((l) => l[i] > 0).length * 1000 : 0) + (can.length ? can : lack).reduce((v, l) => v + l[i], 0)), low = Math.min(...miss);
     return miss.flatMap((v, i) => (v <= low + 0.01 ? [i] : [])).slice(0, most);
   });
-  let best = lists.map((l) => l[0]), low = Infinity;
+  const tried: { lengths: number[]; r: readonly (Review | null)[] }[] = [];
   for (let j = 0; j < Math.max(...lists.map((l) => l.length)); j++) {
-    const lengths = lists.map((l) => l[Math.min(j, l.length - 1)]), r = review(lengths), v = demerit(r);
-    if (v < low - 1e-9) { low = v; best = lengths; }
-    if (overall(r) === 'ok') break;
+    const lengths = lists.map((l) => l[Math.min(j, l.length - 1)]), r = review(lengths);
+    if (overall(r) === 'ok') return lengths;
+    tried.push({ lengths, r });
   }
-  return best;
+  const v = demerits(tried.map((x) => x.r));
+  return tried[v.indexOf(Math.min(...v))].lengths;
 }
 
 /** 같은 위치에 이 기종을 설치하면: 가장 불리한 부재의 부하율(가장 유리한 붐 길이로), 안 되면 까닭. 붐 간섭은 보지 않는 비교용. */
@@ -160,11 +167,13 @@ export function rateAt(crane: Crane, jobs: readonly Job[], stands: readonly Stan
   return { use, why: use > limits.use ? 'load' : null };
 }
 
-/** 크레인을 처음 세울 때의 차체 방향: 아웃트리거 자리가 가장 고르고 차체에 걸리는 것이 없는 쪽(같으면 지금 방향). */
+/** 이 방향으로 앉을 수 있나: 아웃트리거 자리가 고르고 차체에 걸리는 것이 없다. */
+export const sits = (crane: Crane, s: Stand, map: HeightMap): boolean => { const f = footing(crane, s.at[0], s.at[1], s.turn, map); return !!f && f.spread <= LEVEL_OK && !blocked(crane, s.at[0], s.at[1], f.z, s.turn, map); };
+/** 크레인을 처음 세울 때의 차체 방향(15° 간격): 아웃트리거 자리가 가장 고르고 차체에 걸리는 것이 없는 쪽(같으면 지금 방향). */
 export function headingAt(crane: Crane, x: number, y: number, map: HeightMap, now = 0): number {
   let best = now, low = Infinity;
-  for (let i = 0; i < 12; i++) {
-    const turn = norm(now + i * 30), f = footing(crane, x, y, turn, map), v = !f ? 99 : f.spread + (blocked(crane, x, y, f.z, turn, map) ? 10 : 0) + i * 1e-3;
+  for (let i = 0; i < 24; i++) {
+    const turn = norm(now + i * 15), f = footing(crane, x, y, turn, map), v = !f ? 99 : f.spread + (blocked(crane, x, y, f.z, turn, map) ? 10 : 0) + i * 1e-3;
     if (v < low) { low = v; best = turn; }
   }
   return best;
