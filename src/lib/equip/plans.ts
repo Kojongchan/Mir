@@ -25,7 +25,8 @@ export interface PlanRow {
   title: string;
   work_date: string | null;
   plan: SavedPlan;
-  result: { checks: Check[]; use: number | null } | null;
+  /** 검토 결과와, 다른 메뉴(TBM)가 쓸 요약: 크레인 이름, 놓을 때 작업 반경, 출입 통제 반경 m(가장 큰 것). */
+  result: { checks: Check[]; use: number | null; crane?: string; radius?: number; clear?: number } | null;
   view: BimView | null;
   image: string | null;
   author: string;

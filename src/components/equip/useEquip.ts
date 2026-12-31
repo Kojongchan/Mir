@@ -4,7 +4,7 @@
  * 바뀔 때마다 앞의 계산은 그만두고 새로 하되, 사람이 고른 크레인과 옮긴 자리는 그대로 둔다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import type { BimView } from '../../lib/bimView';
+import type { BimMark, BimView } from '../../lib/bimView';
 import { withChart } from '../../lib/equip/chart';
 import { drivable, layingAt, type HeightMap } from '../../lib/equip/heights';
 import { LIMITS, checkLift, flat, footing, groundOf, slingFor, timeline, worst, type Ground, type Limits, type LiftPlan, type PowerLine, type Spot, type Stand } from '../../lib/equip/lift';
@@ -12,7 +12,7 @@ import { isCrane, loadMachines, type ChartColumn, type Crane, type Machine, type
 import { lieOf, planBox, stackOn, weightOf, type PropRow, type Weight } from '../../lib/equip/member';
 import { getPlan, listPlans, removePlan, savePlan, type PlanHead, type SavedPlan } from '../../lib/equip/plans';
 import { headAt, rad } from '../../lib/equip/rig';
-import { PLAN_MM, SIDE_MM, heaviest, planFrame, sideFrame } from '../../lib/equip/sheet';
+import { PLAN_MM, SIDE_MM, clearRadius, heaviest, planFrame, sideFrame } from '../../lib/equip/sheet';
 import { areaFor, findYard, suggest, suggestCranes, type Found } from '../../lib/equip/suggest';
 import { errMessage } from '../../lib/errors';
 import type { ModelTree } from '../../viewer/ModelTree';
@@ -392,6 +392,13 @@ export function useEquip(host: EquipHost) {
   }, [stage, plan, crane, review, map, play]);
 
   // ── 저장·열기 ─────────────────────────────────────────────────────────────────────────────────────────────────
+  /** 크레인마다 출입 통제 원(번호) — 저장하는 사진과 TBM·이슈의 위험 표시로 함께 쓴다. */
+  const keepOut = useMemo<BimMark[]>(() => (plan && review ? plan.stands.flatMap((s, i) => {
+    const r = review.routes[i];
+    if (!r) return [];
+    const reach = clearRadius(plan, r), a = Math.atan2(s.at[1] - plan.place.at[1], s.at[0] - plan.place.at[0]), z = s.at[2] + 0.6;
+    return [{ n: i + 1, cat: 'lift', shape: 'ring' as const, c: [s.at[0], s.at[1], z] as Vec3, r: reach, at: [s.at[0] + reach * Math.cos(a), s.at[1] + reach * Math.sin(a), z + 0.8] as Vec3, label: '인양', note: `출입 통제 ${Math.ceil(reach)} m`, refs: [] }];
+  }) : []), [plan, review]);
   /** 지금 화면의 사진(데이터 주소, 저장할 수 있는 크기 안). */
   const picture = useCallback(async (): Promise<string | null> => {
     for (const w of [1280, 880, 640]) {
@@ -406,19 +413,24 @@ export function useEquip(host: EquipHost) {
     setSaving(true); setError('');
     try {
       const guids = (await Promise.all(member.ids.map((id) => externalOf(id).catch(() => null)))).filter((x): x is string => !!x);
-      const view: BimView = { engine: 'mir', ...v.getView(), objects: guids, names: [member.name], count: member.ids.length, at: new Date().toISOString() };
+      const view: BimView = { engine: 'mir', ...v.getView(), objects: guids, names: [member.name], count: member.ids.length, at: new Date().toISOString(), marks: keepOut };
+      v.setMarks(keepOut);
+      const image = await picture().finally(() => v.setMarks(null));
       const name = (title.trim() || `${member.name} 양중`).slice(0, 120);
       const body: SavedPlan = {
         member: { guids, name: member.name }, weightHow: how, machine: plan.machine, stands: plan.stands, limits, hideAbove, note: memo || undefined,
         job: { load: plan.load, gear: plan.gear, size: plan.size, sling: plan.sling, pick: plan.pick, place: plan.place, arm: plan.arm, lines: plan.lines },
         chart: chart ? { name: chart.name, columns: chart.columns } : null,
       };
-      const id = await savePlan(projectId, { id: planId, title: name, work_date: day, view, image: await picture(), author, plan: body, result: { checks: review.checks.map(({ key, grade: g, value, note: n, who }) => ({ key, grade: g, value, note: n, who })), use: review.use } });
+      const id = await savePlan(projectId, { id: planId, title: name, work_date: day, view, image, author, plan: body, result: {
+        checks: review.checks.map(({ key, grade: g, value, note: n, who }) => ({ key, grade: g, value, note: n, who })), use: review.use,
+        crane: `${crane!.name}${pair ? ' 2대' : ''}`, radius: Math.max(...review.routes.map((r) => r?.frames[r.frames.length - 1].radius ?? 0)), clear: Math.max(0, ...keepOut.map((m) => m.r ?? 0)),
+      } });
       setPlanId(id); setTitle(name); setDirty(false); reload();
       return id;
     } catch (e) { setError(`저장하지 못했습니다: ${errMessage(e)}`); return null; }
     finally { setSaving(false); }
-  }, [member, plan, review, saving, title, day, planId, projectId, how, limits, hideAbove, chart, memo, picture, reload]);
+  }, [member, plan, crane, pair, review, keepOut, saving, title, day, planId, projectId, how, limits, hideAbove, chart, memo, picture, reload]);
   const open = useCallback(async (id: string) => {
     setNote('계획을 여는 중…'); setError('');
     try {

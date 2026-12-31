@@ -681,6 +681,35 @@ await check('3D 시험(신엔진): 실제로 그려지는지(소프트웨어 그
   } finally { await other.close(); }
 });
 
+await check('장비 운용: 저장한 계획 열기 → 크레인·검토·작업계획서(읽기만)', async () => {
+  // 시험 메뉴(D57). 둘레의 높이 지도를 만들고 크레인을 세우는 데까지가 한 줄로 이어져 있어, 계획 하나를 열어 보면 대부분 걸린다.
+  await gotoRetry(P());
+  await page.locator('nav.app-sidebar a', { hasText: '통합모델' }).first().waitFor({ timeout: 60000 });
+  const link = page.locator('nav.app-sidebar a', { hasText: '장비 운용' });
+  if (!(await link.count())) return { skip: '이 현장에는 시험 메뉴가 꺼져 있음' };
+  await link.first().click();
+  await page.waitForURL(/\/equip$/);
+  await page.locator('.equip-start').waitFor({ timeout: 90000 });
+  const plan = page.locator('.equip-plans li > button:first-child').first();
+  await plan.waitFor({ timeout: 15000 }).catch(() => {});
+  if (!(await plan.count())) return '처음 화면(저장한 계획 없음)';
+  await plan.click();
+  await page.locator('.equip-player__now').waitFor({ timeout: 180000 });
+  await page.locator('.equip-steps button').nth(2).click();
+  await page.locator('.equip-checks li').first().waitFor({ timeout: 20000 });
+  const n = await page.locator('.equip-checks li').count();
+  expect(n >= 8, `검토 항목이 모자람(${n})`);
+  const wrong = await page.locator('.equip-note.is-error').innerText().catch(() => '');
+  expect(!wrong, `알림: ${wrong.slice(0, 160)}`);
+  await page.getByRole('button', { name: '작업계획서' }).click();
+  await page.locator('.equip-sheet iframe').waitFor({ timeout: 180000 });
+  const html = await page.locator('.equip-sheet iframe').getAttribute('srcdoc');
+  const pictures = (html.match(/<image /g) ?? []).length;
+  expect(pictures === 2, `계획서의 실제 모델 그림이 ${pictures}장(2장이어야 함)`);
+  expect(!/NaN|undefined/.test(html.replace(/data:image[^"]+/g, '')), '계획서에 빈 값');
+  return `검토 ${n}항목 · 그림 ${pictures}장`;
+});
+
 // ── 6. 기성 회차(시험 메뉴를 켠 현장) — 읽기만: 만들거나 마감하지 않는다 ─────────────
 await check('기성 회차: 단계 탭·서류 미리보기·금액 일치', async () => {
   await gotoRetry(`${P()}/billing`);

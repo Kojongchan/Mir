@@ -88,7 +88,7 @@ export class EquipStage {
         const route = routes[i];
         if (route) this.marks.path(route.frames.map((f): Vec3 => [s.at[0] + f.radius * Math.cos(rad(f.azimuth)), s.at[1] + f.radius * Math.sin(rad(f.azimuth)), route.travel + 0.05]), 0.18, AMBER);
       });
-      for (const l of plan.lines ?? []) this.marks.path([l.a, l.b], 0.25, RED);
+      for (const l of plan.lines ?? []) this.marks.path([l.a, l.b], 0.5, RED);
     }
     this.marks.done();
     this.layer.redraw();

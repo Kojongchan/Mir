@@ -14,6 +14,7 @@ import { BimViewCard } from '../model/BimViewCard';
 import { TbmIcon, catIcon, type TbmIconName } from './TbmIcon';
 import { WorkerView, type WorkerLang } from './WorkerView';
 import type { TodayAct } from '../../lib/sim45d/today';
+import type { PlanRow } from '../../lib/equip/plans';
 import type { Post } from '../../lib/portal';
 
 export interface TbmCtl {
@@ -41,6 +42,9 @@ export interface TbmCtl {
   acts: { date: string; list: TodayAct[]; skipped: string[] } | null;
   /** 메뉴 연계 ⑥: 게시판 고정 공지. */
   notices: Post[];
+  /** 이 날의 장비 운용 계획(D57) — 작업·출입 통제·크레인이 놓인 화면을 불러온다. */
+  equips: PlanRow[];
+  onUseEquip: (r: PlanRow) => void;
   /** 메뉴 연계 ⑤: 제보(확인 기록 id) → 만든 이슈 id. */
   reportIssues: Record<string, string>;
   /** 이슈를 만드는 중인 제보(확인 기록 id). */
@@ -136,6 +140,7 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
   const lineRow = (l: TbmLine, extra?: React.ReactNode) => (
     <li key={l.id} className="tbm-line">
       {l.act && <span className="tbm-line__src" title={`공정(4D) 작업 ${l.act.code} — 작업 위치를 연결 부재로 찾고, 일보 공정 실적으로 이어집니다`}>4D</span>}
+      {l.equip && <span className="tbm-line__src" title="장비 운용 계획에서 불러옴">장비</span>}
       {l.post && <span className="tbm-line__src tbm-line__src--post" title="게시판 공지에서 불러옴">공지</span>}
       <span className="tbm-line__text">{l.ko}{extra}</span>
       {canEdit && <button type="button" className="tbm-x" onClick={() => removeLine(l.id)} aria-label="빼기"><TbmIcon name="x" size={14} /></button>}
@@ -164,6 +169,13 @@ export function ContentTab({ ctl }: { ctl: TbmCtl }) {
               <button type="button" className="btn btn--sm btn--primary" onClick={() => addActs(freshActs)}>모두 오늘 작업으로</button>
             </div>
           )}
+          {canEdit && ctl.equips.filter((r) => !cur.lines.some((l) => l.equip === r.id)).map((r) => (
+            <div key={r.id} className="tbm-plan tbm-plan--equip">
+              {r.image ? <img src={r.image} alt="" /> : <TbmIcon name="cat-lift" size={16} />}
+              <span><b>장비 운용</b> {r.title} <small>{[r.result?.crane, r.result?.radius ? `반경 ${r.result.radius.toFixed(1)} m` : '', r.result?.clear ? `출입 통제 ${Math.ceil(r.result.clear)} m` : ''].filter(Boolean).join(' · ')}</small></span>
+              <button type="button" className="btn btn--sm btn--primary" title="오늘 작업, 출입 통제 문장, 크레인이 놓인 3D 화면을 한 번에 넣습니다" onClick={() => ctl.onUseEquip(r)}>작업·위험·화면 넣기</button>
+            </div>
+          ))}
           {actsOpen && freshActs.length > 0 && (
             <ul className="tbm-acts" aria-label="오늘 공정 작업">
               {freshActs.map((a) => (

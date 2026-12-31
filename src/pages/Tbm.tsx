@@ -13,13 +13,16 @@ import { McpConnect } from '../components/sim45d/McpConnect';
 import { PHRASE_BY_KEY } from '../lib/tbm/phrases';
 import { tbmLocate } from '../lib/tbm/locate';
 import { planLines } from '../lib/tbm/daily';
+import { equipForTbm } from '../lib/tbm/equip';
+import { plansOn, type PlanRow } from '../lib/equip/plans';
+import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { actLocateEntries, todayActs } from '../lib/sim45d/todayData';
 import type { TodayAct } from '../lib/sim45d/today';
 import { listPosts, type Post } from '../lib/portal';
 import { LANGS, LANG_BY_CODE, type LangCode } from '../lib/tbm/langs';
 import {
   ackPublicTbm, applyGlossary, browserTranslate, browserTranslateAvailability, browserTranslatorSupported, claudeTodo, createTbm,
-  deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newPublicCode,
+  deleteTbm, effectiveCell, getTbm, getTbmAreaImage, heatLevel, saveTbmArea, listAcks, listGlossary, listSitePhrases, listTbm, mergeClaudeCells, newLineId, newPublicCode,
   photoUrls as signPhotoUrls, projectName, publicUrl, removeTbmPhoto, saveTbm, snapshotTranslations, tbmClaudeRequest, upsertSitePhrase, uploadTbmPhoto,
   type GlossaryRow, type SitePhrase, type TbmAck, type TbmLine, type TbmSession, type TransCell, type Translations, lastDailyPlan,
   browserTranslateToKoQuick, tbmReportIssues,
@@ -377,6 +380,25 @@ export function Tbm() {
     return () => { live = false; };
   }, [projectId, planDate]);
 
+  // ---------- 장비 운용 계획(D57) → 오늘 작업·출입 통제·작업 위치 화면 ----------
+  const { enabled: menusOn } = useProjectMenus(projectId), equipOn = isMenuOn(menusOn, 'equip');
+  const [equips, setEquips] = useState<PlanRow[]>([]);
+  useEffect(() => {
+    setEquips([]);
+    if (!planDate || !equipOn) return;
+    let live = true;
+    void plansOn(projectId, planDate).then((r) => { if (live) setEquips(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId, planDate, equipOn]);
+  const takeEquipPlan = async (row: PlanRow) => {
+    if (!cur) return;
+    const e = equipForTbm(row, [newLineId(), newLineId()]), add = [e.work, e.keepOut, ...(cur.cats.includes('lift') ? [] : phraseLines('lift').filter((l) => !cur.lines.some((x) => x.phraseKey === l.phraseKey)))];
+    patch({ lines: [...cur.lines, ...add], cats: cur.cats.includes('lift') ? cur.cats : [...cur.cats, 'lift'] });
+    if (!e.view || !row.image || (cur.area_view && !window.confirm('지금 작업 위치 화면을 크레인이 놓인 이 화면으로 바꿀까요?'))) return;
+    try { await saveTbmArea(cur.id, e.view, row.image); setCur((c) => (c && c.id === cur.id ? { ...c, area_view: e.view } : c)); setMsg('장비 운용 계획의 작업·출입 통제·3D 화면을 넣었습니다. 저장하면 진행 모드와 근로자 화면에 나옵니다.'); }
+    catch (err) { setMsg(`작업 위치 화면 저장 실패: ${errMessage(err)}`); }
+  };
+
   // ---------- 메뉴 연계 ⑥: 게시판 공지 → 전달 사항 ----------
   const [notices, setNotices] = useState<Post[]>([]);
   useEffect(() => {
@@ -464,7 +486,7 @@ export function Tbm() {
 
   const ctl: TbmCtl | null = cur ? {
     projectId, project, cur, canEdit, busy, patch, cellOf, site, glossary, refresh, setMsg,
-    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan, acts, notices,
+    areaImage, bimReady, onPickArea: () => void pickArea(), onShowArea: showArea, onClearArea: () => void clearArea(), plan, acts, notices, equips, onUseEquip: (r) => void takeEquipPlan(r),
     reportIssues, issueBusy, onMakeIssue: (a) => void makeIssue(a), onOpenIssue: (id) => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: id } }),
   } : null;
   const gaps = cur ? cur.languages.reduce((n, l) => n + cur.lines.filter((line) => !cellOf(line, l, cur.translations)?.text).length, 0) : 0;

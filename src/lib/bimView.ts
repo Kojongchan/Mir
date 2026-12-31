@@ -30,6 +30,8 @@ export interface BimView {
   terrain?: boolean;
   /** 위험 표시(번호·모양, 모델 좌표). */
   marks?: BimMark[];
+  /** 장비 운용 계획(D57)의 화면이면 그 id — 「3D에서 보기」가 크레인까지 놓인 장비 운용으로 연다. */
+  equip?: string;
 }
 
 /**
@@ -109,7 +111,8 @@ export function startBimPick(navigate: NavigateFunction, projectId: string, pick
   navigate(`/project/${projectId}/model`, { state: { bimPick: pick } });
 }
 
-export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects' | 'clip' | 'terrain' | 'marks' | 'place'> & { paint?: BimPaint[] }): void {
+export function openBimView(navigate: NavigateFunction, projectId: string, view: Pick<BimView, 'position' | 'target' | 'objects' | 'clip' | 'terrain' | 'marks' | 'place' | 'equip'> & { paint?: BimPaint[] }): void {
+  if (view.equip) { navigate(`/project/${projectId}/equip?plan=${encodeURIComponent(view.equip)}`); return; }
   navigate(`/project/${projectId}/model`, {
     state: {
       applyApsState: { engine: 'mir', position: view.position, target: view.target },

@@ -12,6 +12,8 @@ export interface TbmLine {
   act?: { setup: string; code: string };
   /** 메뉴 연계 ⑥: 게시판 공지에서 불러온 전달 사항(글 id). */
   post?: string;
+  /** 장비 운용 계획(D57)에서 불러온 줄(계획 id). */
+  equip?: string;
 }
 export type TransSrc = 'phrase' | 'browser' | 'claude' | 'manual';
 export interface TransCell { text: string; src: TransSrc; ok?: boolean }
