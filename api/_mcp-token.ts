@@ -24,6 +24,18 @@ export function mcpSecret(): string | null {
   return role ? `mir-mcp-v1:${role}` : null;
 }
 
+/**
+ * 연결 주소의 앞부분(https://<주소>). 배포마다 바뀌는 주소(VERCEL_URL)로 만들면 다음 배포부터 옛 코드에 붙으므로 고정 주소를 쓴다.
+ *   운영 = 지금 접속한 주소 — 그 사람에게 열리는 것이 확실하다. VERCEL_PROJECT_PRODUCTION_URL 은 등록만 하고 DNS 가 아직 없는
+ *          도메인일 수 있다(2027-01-01: 회사 도메인을 등록한 뒤 첫 배포부터 열리지 않는 주소가 나갔다).
+ *   미리보기 = 브랜치 주소.
+ */
+export function stableOrigin(req: { url: string; headers: Headers }, env: Record<string, string | undefined>): string {
+  const asked = req.headers.get('x-forwarded-host') ?? new URL(req.url).host;
+  const host = env.VERCEL_ENV !== 'production' ? env.VERCEL_BRANCH_URL : asked !== env.VERCEL_URL ? asked : env.VERCEL_PROJECT_PRODUCTION_URL;
+  return host ? `https://${host}` : new URL(req.url).origin;
+}
+
 const enc = new TextEncoder();
 
 function b64url(bytes: Uint8Array): string {

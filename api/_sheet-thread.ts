@@ -22,10 +22,12 @@ export function threadReader(modules: { parse: string; xlsx: string }, limitMs =
   return (bytes, want) => new Promise((resolve, reject) => {
     const w = new Worker(CODE, { eval: true, workerData: { ...modules, bytes, want }, resourceLimits: { maxOldGenerationSizeMb: maxMemoryMb } });
     let done = false;
+    const t0 = Date.now();
     const end = (then: () => void) => { if (done) return; done = true; clearTimeout(timer); void w.terminate(); then(); };
     const timer = setTimeout(() => end(() => reject(new Error(`엑셀 파일을 읽는 데 ${Math.round(limitMs / 1000)}초가 넘어 중단했습니다. 파일이 손상되었거나 너무 큽니다.`))), limitMs);
     w.on('message', (m: Reply) => end(() => {
-      if ('sheets' in m) { resolve(m.sheets); return; }
+      // 운영에서 실제로 스레드로 읽었는지·얼마나 걸리는지 로그로 확인한다(파일 이름·내용은 적지 않는다)
+      if ('sheets' in m) { console.info(`엑셀 읽기(스레드) ${Math.ceil(bytes.byteLength / 1024)} KB ${Date.now() - t0} ms`); resolve(m.sheets); return; }
       if (m.loaded) { reject(new Error(m.problem)); return; }
       console.warn(`엑셀 스레드 모듈을 불러오지 못해 같은 곳에서 읽음: ${m.problem}`);
       resolve(readHere(bytes, want));
