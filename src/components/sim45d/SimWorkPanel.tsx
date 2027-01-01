@@ -83,7 +83,7 @@ export function SimWorkPanel({ sim, side, objectCount, onSelectActivity, onSelec
       </header>
       <div className="sim-dock__body" role="tabpanel">
         {tab === 'qty' ? <QtyTab rows={sim.qty} source={qtySource} check={sim.check} ask={ask} onShow={onSelectCodes} />
-          : !s || !range || !book ? <NoSchedule error={sim.error} />
+          : !s || !range || !book ? <NoSchedule error={sim.error} waiting={sim.opening} />
             : tab === 'schedule' ? (
               <ScheduleGantt schedule={s} acts={sim.actsByCode} range={range} time={time} onTime={sim.setTime} selected={sim.selected} onSelect={onSelectActivity} linkCount={linkCount} cost={sim.cost}
                 view={{ filter, cols, zoom: zoom ?? pickZoom(range), nameWidth: side ? 230 : 300, book, onSelectMany: onSelectCodes }} />

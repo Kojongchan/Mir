@@ -291,10 +291,19 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
     if (id && code && openedFor.current === id) { sim.setTarget({ key: `${id}|${code}`, focusCode: code }); focus.current = null; }
   };
 
+  // 대상을 읽는 중이거나 곧 열 공정표가 있으면 「여는 중」으로 둔다 — 끝나면 openP6 이 내린다.
+  const { setOpening } = sim;
+  const toOpen = !loaded || (!!rec && !!confirmedSource(data));
+  useEffect(() => { setOpening(toOpen && !(loaded && openedFor.current === rec?.id)); }, [toOpen, loaded, rec?.id, setOpening]);
+
   // 확정 공정표 열기: P6 수정본을 올렸으면 그것, 아니면 채택한 개략 IPS 를 지금 입력으로 다시 만들어 연다(D34). `next`: 방금 저장한 상태.
   const openP6 = async (next?: SetupData) => {
     const d = next ?? data;
     openedFor.current = rec?.id ?? null;
+    setOpening(true);
+    try { await openConfirmed(d); } finally { setOpening(false); }
+  };
+  const openConfirmed = async (d: SetupData) => {
     const f = d.files.p6?.[0];
     if (!f) {
       try {
@@ -526,7 +535,7 @@ export function Sim45dSetup({ projectId, canEdit, sim, tools }: {
       <nav className="sim-setup__bar" aria-label="공정·공사비 진행 단계">
         {sheetOpen ? (
           <button type="button" className="sim-setup__target-chip" onClick={() => go('target')} title="대상 변경">
-            {name || '대상 없음'} <UiIcon name="chevron-down" size={12} />
+            {name || (loaded ? '대상 없음' : '불러오는 중…')} <UiIcon name="chevron-down" size={12} />
           </button>
         ) : (
           <select className="sim-setup__target-chip" aria-label="대상" title={confirmedSource(data)?.label} value={ui.setupId ?? ''} disabled={!records.length}

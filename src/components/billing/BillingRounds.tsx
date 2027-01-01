@@ -8,6 +8,7 @@ import { toast } from '../../lib/dialogs';
 import { errMessage } from '../../lib/errors';
 import { getContractAmount, saveContractAmount } from '../../lib/portal';
 import { EmptyState } from '../EmptyState';
+import { UiIcon } from '../icons/UiIcon';
 import { TrendChart } from '../TrendChart';
 import { FormEditor } from './FormEditor';
 import { NumInput, n0, p2 } from './parts';
@@ -94,7 +95,7 @@ export function BillingRounds({ projectId, canEdit, bimReady }: { projectId: str
 
       {row ? <RoundEditor key={row.id} projectId={projectId} row={row} prevRow={rounds.filter((r) => r.seq < row.seq).at(-1) ?? null} form={form} contract={contract} canEdit={canEdit} bimReady={bimReady} isLast={rounds.at(-1)?.id === row.id}
         onForm={() => { setSetup(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }} onDocs={(kind, keys) => void storeDocs(kind, keys)} onChanged={async (gone) => { await reload(); if (gone) go(null); }} />
-        : !making && <section className="card"><EmptyState icon="🧾" title="등록된 기성 회차가 없습니다" desc="공사일보와 공정표의 실적으로 금회 청구금액을 산정하고 제출 서류를 작성합니다. 「새 회차」로 시작하세요." /></section>}
+        : !making && <section className="card"><EmptyState icon={<UiIcon name="clipboard" size={26} />} title="등록된 기성 회차가 없습니다" desc="공사일보와 공정표의 실적으로 금회 청구금액을 산정하고 제출 서류를 작성합니다. 「새 회차」로 시작하세요." /></section>}
     </div>
   );
 }

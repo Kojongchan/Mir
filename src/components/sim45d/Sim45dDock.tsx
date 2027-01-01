@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EmptyState } from '../EmptyState';
+import { LoadingRows } from '../LoadingRows';
 import { UiIcon } from '../icons/UiIcon';
 import { DataGrid, exportGridXlsx, type GridColumn } from './DataGrid';
 import { ScheduleGantt } from './ScheduleGantt';
@@ -138,7 +139,7 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
           {tab === 'qty' ? (
             <QtyTab rows={sim.qty} source={qtySource} check={sim.check} ask={ask} onShow={showCodes} />
           ) : !s || !range ? (
-            <NoSchedule error={sim.error} cta={onOpenXer && <button type="button" className="btn btn--sm" onClick={onOpenXer}>XER 파일 열기</button>} />
+            <NoSchedule error={sim.error} waiting={sim.opening} cta={onOpenXer && <button type="button" className="btn btn--sm" onClick={onOpenXer}>XER 파일 열기</button>} />
           ) : tab === 'schedule' ? (
             <ScheduleGantt schedule={s} acts={sim.actsByCode} range={range} time={sim.time} onTime={sim.setTime}
               selected={sim.selected} onSelect={onSelectActivity ?? sim.selectActivity} linkCount={linkCount} cost={sim.cost} />
@@ -155,7 +156,8 @@ export function Sim45dDock({ sim, onOpenXer, objectCount, onSelectActivity, qtyS
   );
 }
 
-export function NoSchedule({ error, cta }: { error: string; cta?: ReactNode }) {
+export function NoSchedule({ error, waiting, cta }: { error: string; waiting?: boolean; cta?: ReactNode }) {
+  if (waiting && !error) return <div className="sim-dock__wait"><LoadingRows rows={4} height={26} label="확정 공정표를 여는 중" /></div>;
   return (
     <EmptyState icon={<UiIcon name="file-text" size={32} />} title="공정표가 없습니다"
       desc={<>확정 공정표(4단계에서 채택한 개략 IPS 또는 5단계에 등록한 P6 · 엑셀 공정표)를 자동으로 엽니다 — 공정표·간트·S-curve 가 표시되고

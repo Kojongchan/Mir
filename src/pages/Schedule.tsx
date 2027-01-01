@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useProjectRole } from '../auth/useProjectRole';
 import { AutoProgress } from '../components/progress/AutoProgress';
 import { useSiteProgress } from '../components/progress/useSiteProgress';
+import { LoadingRows } from '../components/LoadingRows';
 import { TrendChart } from '../components/TrendChart';
 import { isMenuOn, useProjectMenus } from '../lib/projectMenus';
 import { errMessage } from '../lib/errors';
@@ -50,6 +51,7 @@ export function Schedule() {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [monthly, setMonthly] = useState<MonthlyRecord[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [rec, setRec] = useState({ ym: todayISO().slice(0, 7), planned_pct: 0, actual_pct: 0, billing_amount: 0 });
   const [msg, setMsg] = useState('');
   // 공정률 자동 계산(2단계 시험 — TBM 시험 메뉴를 켠 현장만). 확정 공정표가 없으면 예전처럼 손 입력.
@@ -64,12 +66,17 @@ export function Schedule() {
     const ro = new ResizeObserver(() => setTrackW(el.clientWidth || 1000));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [info]);
+  }, [info, loaded]);
 
   useEffect(() => {
-    getProjectInfo(projectId).then(setInfo).catch(() => setInfo(null));
-    listMilestones(projectId).then(setMilestones).catch(() => setMilestones([]));
-    listMonthlyRecords(projectId).then(setMonthly).catch(() => setMonthly([]));
+    let live = true;
+    setLoaded(false);
+    void Promise.all([
+      getProjectInfo(projectId).then(setInfo).catch(() => setInfo(null)),
+      listMilestones(projectId).then(setMilestones).catch(() => setMilestones([])),
+      listMonthlyRecords(projectId).then(setMonthly).catch(() => setMonthly([])),
+    ]).then(() => { if (live) setLoaded(true); });
+    return () => { live = false; };
   }, [projectId]);
 
   const refreshMonthly = () => listMonthlyRecords(projectId).then(setMonthly).catch(() => setMonthly([]));
@@ -140,7 +147,7 @@ export function Schedule() {
       {/* ---- 마일스톤 타임라인 ---- */}
       <section className="card">
         <h3>마일스톤 타임라인 <span className="muted">(착공 → 준공)</span></h3>
-        {span === null ? (
+        {!loaded ? <LoadingRows rows={1} height={56} label="마일스톤 불러오는 중" /> : span === null ? (
           <p className="muted">착공일·준공 예정일을 사업개요에서 설정하면 타임라인이 표시됩니다.</p>
         ) : (
           <div className="sched-timeline" style={timelinePad}>
@@ -168,7 +175,7 @@ export function Schedule() {
       {/* ---- 진도 곡선 (S-curve) — 자동 계산이 되는 현장은 위에 ---- */}
       {ready && !auto.loading && !auto.load?.progress && <section className="card">
         <h3>진도 곡선 <span className="muted">(월별 계획 vs 실적 %)</span></h3>
-        <TrendChart
+        {!loaded ? <LoadingRows rows={1} height={240} label="월별 계획·실적 불러오는 중" /> : <TrendChart
           height={240}
           domain={[0, 100]}
           data={monthly.map((m) => ({ ym: m.ym, 계획: Number(m.planned_pct), 실적: Number(m.actual_pct) }))}
@@ -177,7 +184,7 @@ export function Schedule() {
             { key: '계획', color: 'var(--chart-2)', dashed: true },
             { key: '실적', color: 'var(--chart-1)', kind: 'area' },
           ]}
-        />
+        />}
         <div className="dash-chart-legend" aria-hidden>
           <span><i style={{ borderTopColor: 'var(--chart-1)' }} /> 실적</span>
           <span><i style={{ borderTopColor: 'var(--chart-2)', borderTopStyle: 'dashed' }} /> 계획</span>
@@ -219,7 +226,7 @@ export function Schedule() {
             </table>
           </div>
         ) : (
-          <p className="muted" style={{ marginTop: 10 }}>
+          loaded && <p className="muted" style={{ marginTop: 10 }}>
             {canEdit ? '위에서 월·계획%·실적%를 입력하면 곡선이 그려집니다.' : '입력된 월별 계획·실적이 없습니다.'}
           </p>
         )}

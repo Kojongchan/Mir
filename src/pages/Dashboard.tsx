@@ -236,7 +236,7 @@ export function Dashboard() {
       <section className="bento-grid">
         {/* HERO — 전체 진행률 */}
         <article className="bento-hero">
-          <div className="kpi__label">{autoP ? '공정률 (자동 계산)' : '전체 공정률'}</div>
+          <div className="kpi__label">{autoP ? '공정률 (자동 계산)' : auto.loading ? '공정률 집계 중' : '전체 공정률'}</div>
           <div className="kpi__value tabular">
             {auto.loading ? '…' : autoP ? (autoP.known || nowLine?.editId ? progress.toFixed(1) : '—') : progress.toFixed(0)}<span className="unit">%</span>
           </div>
@@ -318,7 +318,7 @@ export function Dashboard() {
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <EmptyState compact icon="📈" title="공사일보 데이터가 없습니다" desc="일보를 입력하면 인력 추이가 표시됩니다." />
+              <EmptyState compact icon={<UiIcon name="file-text" size={26} />} title="공사일보 데이터가 없습니다" desc="일보를 입력하면 인력 추이가 표시됩니다." />
             )}
           </div>
           <p className="muted dash-hint">
@@ -328,9 +328,11 @@ export function Dashboard() {
 
         {/* CHART — 기성 계획 vs 실적 (2계열: 범례 + 색+선유형 이중 인코딩) */}
         <article className="bento-chart card">
-          <h3>{autoP ? '공정률' : '기성 현황'} <span className="muted">(계획 vs 실적 %)</span></h3>
+          <h3>{autoP || auto.loading ? '공정률' : '기성 현황'} <span className="muted">(계획 vs 실적 %)</span></h3>
           <div className="dash-chart">
-            {monthlyData.length > 0 ? (
+            {auto.loading ? (
+              <div className="skeleton" style={{ height: '100%', borderRadius: 8 }} role="status" aria-label="공정률 집계 중" />
+            ) : monthlyData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={monthlyData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
                   <CartesianGrid stroke="var(--chart-grid)" vertical={false} />

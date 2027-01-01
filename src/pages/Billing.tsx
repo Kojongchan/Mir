@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
+import { UiIcon } from '../components/icons/UiIcon';
 import { errMessage } from '../lib/errors';
 import { useProjectRole } from '../auth/useProjectRole';
 import { TrendChart } from '../components/TrendChart';
@@ -39,17 +41,18 @@ function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boo
   const navigate = useNavigate();
   const [monthly, setMonthly] = useState<MonthlyRecord[]>([]);
   const [contract, setContract] = useState(0);
-  const [draft, setDraft] = useState('0');
+  const [draft, setDraft] = useState('');
   const [msg, setMsg] = useState('');
+  // 읽기 전·읽지 못했을 때 「0원」으로 보이거나 0 이 저장되지 않게 구분한다.
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
-    listMonthlyRecords(projectId).then(setMonthly).catch(() => setMonthly([]));
-    getContractAmount(projectId)
-      .then((a) => {
-        setContract(a);
-        setDraft(String(a));
-      })
-      .catch(() => setContract(0));
+    let live = true;
+    setState('loading');
+    Promise.all([listMonthlyRecords(projectId), getContractAmount(projectId)])
+      .then(([m, a]) => { if (live) { setMonthly(m); setContract(a); setDraft(String(a)); setState('ready'); } })
+      .catch((e) => { if (live) { setState('error'); setMsg(`기성 자료를 불러오지 못했습니다: ${errMessage(e)}`); } });
+    return () => { live = false; };
   }, [projectId]);
 
   const onSaveContract = async () => {
@@ -66,6 +69,7 @@ function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boo
   const totalBilling = monthly.reduce((s, m) => s + Number(m.billing_amount), 0);
   const rate = contract > 0 ? (totalBilling / contract) * 100 : 0;
   const remaining = Math.max(0, contract - totalBilling);
+  const ready = state === 'ready', won = (v: number) => (ready ? <>{formatAmount(v)}<small>원</small></> : '—');
 
   // cumulative billing series for the chart
   let acc = 0;
@@ -81,34 +85,34 @@ function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boo
       <section className="dash-grid">
         <div className="card dash-stat">
           <h3>도급액</h3>
-          <div className="dash-stat-big" style={{ fontSize: 30 }}>{formatAmount(contract)}<small>원</small></div>
+          <div className="dash-stat-big" style={{ fontSize: 30 }}>{won(contract)}</div>
           {canEdit && (
             <div className="dash-edit-row dash-amount-row" style={{ marginTop: 8 }}>
-              <input type="number" inputMode="numeric" aria-label="도급액(원)" placeholder="원 단위" value={draft} onChange={(e) => setDraft(e.target.value)} />
-              <button onClick={onSaveContract}>저장</button>
+              <input type="number" inputMode="numeric" aria-label="도급액(원)" placeholder="원 단위" value={draft} disabled={!ready} onChange={(e) => setDraft(e.target.value)} />
+              <button onClick={onSaveContract} disabled={!ready}>저장</button>
               {draft !== '' && Number(draft) > 0 && <span className="muted dash-amount-hint">= {formatAmount(Number(draft))}원</span>}
             </div>
           )}
         </div>
         <div className="card dash-stat">
           <h3>누적 기성</h3>
-          <div className="dash-stat-big" style={{ fontSize: 30 }}>{formatAmount(totalBilling)}<small>원</small></div>
-          <p className="muted">{monthly.length}개월 누계</p>
+          <div className="dash-stat-big" style={{ fontSize: 30 }}>{won(totalBilling)}</div>
+          <p className="muted">{ready ? `${monthly.length}개월 누계` : ' '}</p>
         </div>
         <div className="card dash-stat">
           <h3>기성률</h3>
-          <div className="dash-stat-big" style={{ color: 'var(--accent)' }}>{rate.toFixed(1)}<small>%</small></div>
+          <div className="dash-stat-big" style={{ color: 'var(--accent)' }}>{ready ? <>{rate.toFixed(1)}<small>%</small></> : '—'}</div>
           <div className="dash-bar" style={{ marginTop: 8 }}><div className="dash-bar-fill" style={{ width: `${Math.min(100, rate)}%` }} /></div>
         </div>
         <div className="card dash-stat">
           <h3>잔여 도급</h3>
-          <div className="dash-stat-big" style={{ fontSize: 30 }}>{formatAmount(remaining)}<small>원</small></div>
+          <div className="dash-stat-big" style={{ fontSize: 30 }}>{won(remaining)}</div>
         </div>
       </section>
 
       <section className="card" style={{ marginTop: 14 }}>
         <h3>월별 기성 추이 <span className="muted">(월 기성 · 누적)</span></h3>
-        <TrendChart
+        {state === 'loading' ? <LoadingRows rows={1} height={240} label="월별 기성 불러오는 중" /> : <TrendChart
           height={240}
           format={(v) => formatAmount(v)}
           data={monthly.map((m, i) => ({ ym: m.ym, '월 기성': Number(m.billing_amount), 누적: cumulative[i] }))}
@@ -117,7 +121,7 @@ function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boo
             { key: '월 기성', color: 'var(--chart-1)', kind: 'bar' },
             { key: '누적', color: 'var(--chart-2)' },
           ]}
-        />
+        />}
         {monthly.length > 0 ? (
           <div className="cde-table-wrap" style={{ padding: 0, marginTop: 12 }}>
             <table className="cde-table">
@@ -135,7 +139,7 @@ function BillingSimple({ projectId, canEdit }: { projectId: string; canEdit: boo
             </table>
           </div>
         ) : (
-          <p className="muted" style={{ marginTop: 10 }}>공정현황 또는 사업개요에서 월별 기성 금액을 입력하면 표시됩니다.</p>
+          ready && <p className="muted" style={{ marginTop: 10 }}>공정현황 또는 사업개요에서 월별 기성 금액을 입력하면 표시됩니다.</p>
         )}
       </section>
 
@@ -151,16 +155,18 @@ const EMPTY_ITEM = { category: '', contract_amount: 0, prev_amount: 0, current_a
 /** 공종별 기성 명세 — 도급액 / 전월 누계 / 당월 → 누계·기성률. */
 function BillingItemsSection({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const [items, setItems] = useState<BillingItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<typeof EMPTY_ITEM>(EMPTY_ITEM);
   const [editId, setEditId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
+    setLoaded(false);
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  const refresh = () => listBillingItems(projectId).then(setItems).catch(() => setItems([]));
+  const refresh = () => listBillingItems(projectId).then(setItems).catch((e) => { setItems([]); setMsg(`공종별 명세를 불러오지 못했습니다: ${errMessage(e)}`); }).finally(() => setLoaded(true));
 
   const onSave = async () => {
     if (!form.category.trim()) {
@@ -231,8 +237,8 @@ function BillingItemsSection({ projectId, canEdit }: { projectId: string; canEdi
         </div>
       )}
 
-      {items.length === 0 ? (
-        <EmptyState icon="🧾" title="등록된 공종별 명세가 없습니다" desc="기성 명세를 등록하면 여기에 표시됩니다." />
+      {!loaded ? <LoadingRows label="공종별 명세 불러오는 중" /> : items.length === 0 ? (
+        <EmptyState icon={<UiIcon name="clipboard" size={26} />} title="등록된 공종별 명세가 없습니다" desc="기성 명세를 등록하면 여기에 표시됩니다." />
       ) : (
         <div className="cde-table-wrap" style={{ padding: 0, marginTop: 8 }}>
           <table className="cde-table">

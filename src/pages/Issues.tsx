@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { BimViewCard } from '../components/model/BimViewCard';
 import { openBimView, type BimView } from '../lib/bimView';
@@ -6,6 +6,7 @@ import { getTbmAreaImage } from '../lib/tbm/data';
 import { linkedClashOf } from '../lib/clashApi';
 import { CLASH_STATUS_LABEL, type ClashStatus } from '../lib/clash';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
 import {
@@ -107,7 +108,7 @@ function TypeIcon({ type, size = 14, invert = false }: { type: IssueType; size?:
 function TypeBadge({ type, compact = false }: { type: IssueType; compact?: boolean }) {
   const c = TYPE_COLOR[type];
   return (
-    <span className="issue-type-badge" style={{ background: c.bg, color: c.fg }}>
+    <span className="issue-type-badge" style={{ '--type-bg': c.bg, '--type-fg': c.fg, '--type-fg-dark': c.dark } as CSSProperties}>
       <TypeIcon type={type} size={13} />
       {compact ? '' : TYPE_LABEL[type]}
     </span>
@@ -183,6 +184,8 @@ export function Issues() {
     }
   }, [focusIssueId]);
 
+  // 처음 읽는 동안 「이슈가 없습니다」·0건으로 보이지 않게.
+  const [loaded, setLoaded] = useState(false);
   const refresh = async () => {
     try {
       const list = await listIssues(projectId);
@@ -190,8 +193,11 @@ export function Issues() {
       listUnreadIssues(list.map((i) => i.id))
         .then(setUnread)
         .catch(() => setUnread(new Set()));
-    } catch {
+    } catch (e) {
       setIssues([]);
+      setMsg(`이슈를 불러오지 못했습니다: ${errMessage(e)}`);
+    } finally {
+      setLoaded(true);
     }
   };
 
@@ -379,7 +385,7 @@ export function Issues() {
               <h3 className="ic" style={{ flex: 1, margin: 0 }}><UiIcon name="plus" size={16} /> 새 이슈</h3>
               <button className="ic-only" onClick={() => setShowForm(false)} aria-label="닫기"><UiIcon name="x" size={16} /></button>
             </div>
-            <div className="modal-body">
+            <div className="modal-body issue-new">
               <label style={{ display: 'block', marginBottom: 8 }}>제목
                 <input value={form.title} placeholder="예: 3층 보-슬래브 간섭 지적" onChange={(e) => setForm({ ...form, title: e.target.value })} style={{ width: '100%' }} autoFocus />
               </label>
@@ -479,17 +485,17 @@ export function Issues() {
       <div className="issue-filterbar">
         <div className="issue-type-chips">
           <button className={typeFilter === 'all' ? 'active' : ''} onClick={() => setTypeFilter('all')}>
-            전체 <b>{issues.length}</b>
+            전체 {loaded && <b>{issues.length}</b>}
           </button>
           {ISSUE_TYPES.map((t) => {
             const n = issues.filter((i) => i.type === t).length;
             return (
               <button
                 key={t}
-                className={`ic${typeFilter === t ? ' active' : ''}${n === 0 ? ' is-empty' : ''}`}
+                className={`ic${typeFilter === t ? ' active' : ''}${loaded && n === 0 ? ' is-empty' : ''}`}
                 onClick={() => setTypeFilter(t)}
               >
-                <TypeIcon type={t} size={14} invert={typeFilter === t} /> {TYPE_LABEL[t]} <b>{n}</b>
+                <TypeIcon type={t} size={14} invert={typeFilter === t} /> {TYPE_LABEL[t]} {loaded && <b>{n}</b>}
               </button>
             );
           })}
@@ -560,7 +566,8 @@ export function Issues() {
                     detail={detail}
                   />
                 ))}
-                {shown.length === 0 && (
+                {!loaded && <tr><td colSpan={9}><LoadingRows rows={5} height={32} label="이슈 불러오는 중" /></td></tr>}
+                {loaded && shown.length === 0 && (
                   <tr><td colSpan={9}><EmptyState compact icon={<UiIcon name="list" size={26} />} title="이슈가 없습니다" desc="새 이슈를 등록하면 여기에 표시됩니다." /></td></tr>
                 )}
               </tbody>
@@ -1360,7 +1367,7 @@ function IssueDetail({
         <div className="issue-block__b">
           {viewpoints.length === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              저장된 3D 뷰가 없습니다. 통합모델(3D)에서 이슈 핀 팝업의 '📌 현재 뷰 저장'으로 추가합니다.
+              저장된 3D 뷰가 없습니다. 통합모델(3D)에서 이슈 핀 창의 「현재 뷰 저장」으로 추가합니다.
             </p>
           )}
           {viewpoints.length > 0 && (

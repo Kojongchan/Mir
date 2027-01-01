@@ -491,7 +491,7 @@ export function AccBrowser({
   if (!pinned) {
     return (
       <section className="cde-content acc-browser">
-        <div className="cde-toolbar"><strong style={{ fontSize: 13 }}>🅰 ACC 자료</strong></div>
+        <div className="cde-toolbar"><strong style={{ fontSize: 13 }}>ACC 자료</strong></div>
         <div className="muted empty" style={{ padding: 16 }}>{status}</div>
       </section>
     );
@@ -504,11 +504,11 @@ export function AccBrowser({
 
       {/* 좌측 폴더 트리 */}
       <aside className="acc-fm-tree">
-        <div className="acc-fm-tree-head">🅰 ACC 폴더</div>
+        <div className="acc-fm-tree-head">ACC 폴더</div>
         <ul className="acc-tree-ul">
           <li>
             <div className={`acc-tree-row${selId === null ? ' sel' : ''}`} onClick={() => void enterFolder(null)}>
-              <span className="acc-caret" /> 🏠 <span className="acc-tree-name">{rootLabel}</span>
+              <span className="acc-caret" /> <UiIcon name="folder" size={16} className="ui-inline" /><span className="acc-tree-name">{rootLabel}</span>
             </div>
           </li>
           {roots.map((n) => renderTree(n, 0))}
@@ -658,7 +658,7 @@ export function AccBrowser({
       {versionsFor && (
         <div className="acc-modal-back" onClick={() => setVersionsFor(null)}>
           <div className="acc-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="acc-modal-head">📑 버전 이력 — {versionsFor.item.name}<div className="spacer" />
+            <div className="acc-modal-head">버전 이력 — {versionsFor.item.name}<div className="spacer" />
               {canEdit && (
                 <button className="primary" disabled={progress != null || busy} onClick={() => startVersionUpload(versionsFor.item)}>＋ 새 버전 올리기</button>
               )}

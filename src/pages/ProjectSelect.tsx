@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { UiIcon } from '../components/icons/UiIcon';
 import { listProjects, type Project } from '../lib/api';
 import { useAuth } from '../auth/AuthProvider';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -55,7 +56,7 @@ export function ProjectSelect() {
         )}
         {error && <div className="auth-error">{error}</div>}
         {!loading && !error && projects.length === 0 && (
-          <EmptyState icon="🗃" title="접근 가능한 프로젝트가 없습니다" desc="관리자에게 문의하세요." />
+          <EmptyState icon={<UiIcon name="folder" size={26} />} title="접근 가능한 프로젝트가 없습니다" desc="관리자에게 문의하세요." />
         )}
 
         <ul className="project-list">

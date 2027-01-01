@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AccFilePicker } from '../components/AccFilePicker';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useAuth } from '../auth/AuthProvider';
@@ -37,6 +38,7 @@ export function Drawings() {
   const openDrawingId = (location.state as { openDrawingId?: string } | null)?.openDrawingId ?? null;
 
   const [list, setList] = useState<Drawing[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [selId, setSelId] = useState<string | null>(openDrawingId);
   const [msg, setMsg] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -51,10 +53,13 @@ export function Drawings() {
       setSelId((cur) => cur ?? d[0]?.id ?? null);
     } catch (e) {
       setMsg(errMessage(e));
+    } finally {
+      setLoaded(true);
     }
   };
 
   useEffect(() => {
+    setLoaded(false);
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -142,7 +147,7 @@ export function Drawings() {
               </button>
             </div>
           )}
-          {list.length === 0 ? (
+          {!loaded ? <div style={{ padding: 12 }}><LoadingRows label="도면 목록 불러오는 중" /></div> : list.length === 0 ? (
             <EmptyState
               compact
               icon={<UiIcon name="ruler" size={26} />}

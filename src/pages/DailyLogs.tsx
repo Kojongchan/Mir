@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import { errMessage } from '../lib/errors';
 import { useProjectRole } from '../auth/useProjectRole';
 import { getProject } from '../lib/api';
@@ -584,8 +585,9 @@ export function DailyLogs() {
                   )}
                 </Fragment>
               ))}
-              {logs.length === 0 && (
-                <tr><td colSpan={6}><EmptyState compact icon="📝" title="등록된 일보가 없습니다" desc="공사일보를 등록하면 여기에 표시됩니다." /></td></tr>
+              {!logsReady && <tr><td colSpan={6}><LoadingRows label="공사일보 불러오는 중" /></td></tr>}
+              {logsReady && logs.length === 0 && (
+                <tr><td colSpan={6}><EmptyState compact title="등록된 일보가 없습니다" desc="공사일보를 등록하면 여기에 표시됩니다." /></td></tr>
               )}
             </tbody>
           </table>

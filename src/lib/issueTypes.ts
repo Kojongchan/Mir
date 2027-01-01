@@ -41,13 +41,13 @@ export const TYPE_ICON_COLOR: Record<IssueType, string | undefined> = {
   quality: '#16a34a', // 초록 — 품질·합격
 };
 
-/** 타입 뱃지 색(라이트/다크 토큰이 없어 뱃지 전용 고정 팔레트 — 배경/글자 쌍). */
-export const TYPE_COLOR: Record<IssueType, { bg: string; fg: string }> = {
-  general: { bg: 'rgba(100,116,139,0.16)', fg: '#475569' },
-  rfi: { bg: 'rgba(37,99,235,0.14)', fg: '#1d4ed8' },
-  punch: { bg: 'rgba(217,119,6,0.16)', fg: '#b45309' },
-  safety: { bg: 'rgba(220,38,38,0.14)', fg: '#b91c1c' },
-  quality: { bg: 'rgba(22,163,74,0.14)', fg: '#15803d' },
+/** 유형 뱃지 색(뱃지 전용 — 옅은 바탕 · 밝은 화면 글자 · 어두운 화면 글자). */
+export const TYPE_COLOR: Record<IssueType, { bg: string; fg: string; dark: string }> = {
+  general: { bg: 'rgba(100,116,139,0.16)', fg: '#475569', dark: '#cbd5e1' },
+  rfi: { bg: 'rgba(37,99,235,0.14)', fg: '#1d4ed8', dark: '#93c5fd' },
+  punch: { bg: 'rgba(217,119,6,0.16)', fg: '#b45309', dark: '#fbbf24' },
+  safety: { bg: 'rgba(220,38,38,0.14)', fg: '#b91c1c', dark: '#fca5a5' },
+  quality: { bg: 'rgba(22,163,74,0.14)', fg: '#15803d', dark: '#4ade80' },
 };
 
 /** 타입별 전용 필드 선언(meta jsonb 의 키). 폼·상세·엑셀·양식 공용. */

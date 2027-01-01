@@ -59,6 +59,8 @@ export function Tbm() {
   const { projectId = '' } = useParams();
   const { canEdit } = useProjectRole(projectId);
   const [list, setList] = useState<TbmSession[]>([]);
+  // 읽는 중·읽지 못함을 「없음」과 구분한다.
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [cur, setCur] = useState<TbmSession | null>(null);
   const [dirty, setDirty] = useState(false);
   const [site, setSite] = useState<Map<string, SitePhrase>>(new Map());
@@ -90,12 +92,13 @@ export function Tbm() {
   useEffect(() => { curRef.current = cur; dirtyRef.current = dirty; siteRef.current = site; }, [cur, dirty, site]);
 
   const refresh = useCallback(async () => {
+    let failed = false;
     const [l, s, g] = await Promise.all([
-      listTbm(projectId).catch(() => [] as TbmSession[]),
+      listTbm(projectId).catch(() => { failed = true; return [] as TbmSession[]; }),
       listSitePhrases(projectId).catch(() => [] as SitePhrase[]),
       listGlossary(projectId).catch(() => [] as GlossaryRow[]),
     ]);
-    setList(l);
+    setList(l); setListState(failed ? 'error' : 'ready');
     setSite(new Map(s.filter((p) => p.base_key).map((p) => [p.base_key as string, p])));
     setGlossary(g);
     return l;
@@ -511,7 +514,9 @@ export function Tbm() {
 
       <div className="tbm-layout">
         <aside className="tbm-list" aria-label="TBM 목록">
-          {list.length === 0 && <p className="muted tbm-list__empty">작성된 TBM 이 없습니다. 「새 TBM」으로 시작하세요.</p>}
+          {listState === 'loading' && <div className="tbm-list__wait" role="status" aria-label="TBM 목록 불러오는 중">{[0, 1, 2].map((i) => <div key={i} className="skeleton" />)}</div>}
+          {listState === 'error' && <p className="muted tbm-list__empty">TBM 목록을 불러오지 못했습니다. <button type="button" className="cde-link" onClick={() => { setListState('loading'); void refresh(); }}>다시 시도</button></p>}
+          {listState === 'ready' && list.length === 0 && <p className="muted tbm-list__empty">작성된 TBM 이 없습니다. 「새 TBM」으로 시작하세요.</p>}
           {grouped.map(([day, items]) => (
             <div key={day} className="tbm-list__group">
               <h4>{day}</h4>

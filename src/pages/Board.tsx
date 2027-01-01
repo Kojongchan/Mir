@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
@@ -35,6 +36,7 @@ export function Board() {
   const [commentCounts, setCommentCounts] = useState<Map<string, number>>(new Map());
   const [comments, setComments] = useState<PostComment[]>([]);
   const [draft, setDraft] = useState('');
+  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(async () => {
     const [p, r, c] = await Promise.all([
@@ -42,7 +44,7 @@ export function Board() {
       listPostReads(projectId).catch(() => new Map<string, Set<string>>()),
       countPostComments(projectId).catch(() => new Map<string, number>()),
     ]);
-    setPosts(p); setReads(r); setCommentCounts(c);
+    setPosts(p); setReads(r); setCommentCounts(c); setLoaded(true);
   }, [projectId]);
   useEffect(() => {
     void refresh();
@@ -207,7 +209,8 @@ export function Board() {
             </article>
           );
         })}
-        {posts.length === 0 && <EmptyState icon="📋" title="게시글이 없습니다" desc="공지·알림 글을 등록하면 여기에 표시됩니다." />}
+        {!loaded && <LoadingRows label="게시글 불러오는 중" />}
+        {loaded && posts.length === 0 && <EmptyState icon={<UiIcon name="clipboard" size={26} />} title="게시글이 없습니다" desc="공지·알림 글을 등록하면 여기에 표시됩니다." />}
       </section>
 
       {msg && <p className="muted dash-msg" role="status">{msg}</p>}

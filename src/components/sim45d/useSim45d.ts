@@ -28,6 +28,9 @@ export interface Sim45d {
   fileName: string;
   sourceEncoding: XerEncoding | null;
   error: string;
+  /** 대상·확정 공정표를 읽는 중(그동안 「공정표가 없습니다」로 보이지 않게). */
+  opening: boolean;
+  setOpening: (on: boolean) => void;
   acts: TimedActivity[];
   actsByCode: ReadonlyMap<string, TimedActivity>;
   range: { start: number; end: number } | null;
@@ -94,6 +97,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   const [fileName, setFileName] = useState('');
   const [sourceEncoding, setSourceEncoding] = useState<XerEncoding | null>(null);
   const [error, setError] = useState('');
+  const [opening, setOpening] = useState(false);
   const [time, setTimeState] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaySpeed>(7);
@@ -233,7 +237,7 @@ export function useSim45d(projectId: string, enabled: boolean): Sim45d {
   }, [schedule, modelActuals]);
 
   return {
-    schedule, fileName, sourceEncoding, error, acts, actsByCode, range, book, time, setTime, playing, setPlaying, speed, setSpeed,
+    schedule, fileName, sourceEncoding, error, opening, setOpening, acts, actsByCode, range, book, time, setTime, playing, setPlaying, speed, setSpeed,
     selected, selectActivity, setSelected, links, setLinks, linkInfo, savedLinks, setSavedLinks, targetModels, setTargetModels, viewing, setViewing,
     target, setTarget,
     actualsInfo, setModelActuals, dailyInfo, setDailyInfo,
