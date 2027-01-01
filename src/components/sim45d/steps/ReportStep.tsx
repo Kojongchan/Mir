@@ -3,11 +3,12 @@ import { AiConnectContext } from './aiConnect';
 import { listDailyLogs } from '../../../lib/dashboard';
 import { checkSchedule } from '../../../lib/p6/check';
 import { accBoqSheet, boqLines, boqSections, guessBoqSection, type BoqLine } from '../../../lib/sim45d/docText';
-import { phaseAt, progressAt } from '../../../lib/sim45d/timeline';
+import { phaseAt } from '../../../lib/sim45d/timeline';
+import { progressOf } from '../../../lib/sim45d/earned';
 import { AiBox, AiStatus, fmtWon, useAi, type StepProps } from './common';
 import { confirmedSource } from '../../../lib/sim45d/confirmed';
 import { codeMapOf } from '../../../lib/sim45d/setup';
-import { reviewItems } from '../../../lib/sim45d/qtySplit';
+import { SplitPanel } from './SplitPanel';
 
 /**
  * 9단계 검증·질의: 공정표 검토·연결 결과 요약, 그리고 AI 활용 6·7·8 —
@@ -22,7 +23,8 @@ const CLS_LABEL = { A: 'A 형상 직접', B: 'B 형상 파생', C: 'C 모델 없
 const DAY = 86_400_000;
 const ymd = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export function ReportStep({ projectId, canEdit, data, name, sim, openP6, opening }: StepProps) {
+export function ReportStep(props: StepProps) {
+  const { projectId, canEdit, data, name, sim, openP6, opening } = props;
   const s = sim.schedule;
   const confirmed = confirmedSource(data);
   const ai = useAi(projectId);
@@ -35,8 +37,6 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
   const [classes, setClasses] = useState<Classified | null>(null);
   const [note, setNote] = useState('');
   const check = useMemo(() => (s ? checkSchedule(s) : null), [s]);
-  const qtySplit = data.qtySplit;
-  const review = useMemo(() => (qtySplit ? reviewItems(qtySplit) : []), [qtySplit]);
   const linkCount = (data.links ?? []).reduce((n, l) => n + l.links.length, 0);
   const aiConnect = useContext(AiConnectContext);
 
@@ -44,19 +44,20 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
   const facts = () => {
     if (!s) return {};
     const t = sim.time;
-    const p = progressAt(sim.acts, t, sim.cost.size ? sim.cost : undefined);
+    const p = progressOf(s, sim.cost, t + DAY - 1);
     const names = new Map(s.activities.map(a => [a.code, a.name]));
     const by = (filter: (a: (typeof sim.acts)[number]) => boolean, limit = 40) => sim.acts.filter(a => !a.summary && filter(a)).slice(0, limit)
       .map(a => ({ code: a.code, name: names.get(a.code), start: ymd(a.start), finish: ymd(a.end - 1) }));
     return {
       공정표: { 이름: s.projectName, 기준일: s.dataDate?.slice(0, 10), 작업수: s.activities.length, 시작: sim.range && ymd(sim.range.start), 종료: sim.range && ymd(sim.range.end) },
       조회일: ymd(t),
-      조회일_계획공정률: `${(p.progress * 100).toFixed(1)}%`,
+      조회일_계획공정률: `${(p.planned * 100).toFixed(1)}%`,
+      ...(p.actual !== null ? { 조회일_실적공정률: `${(p.actual * 100).toFixed(1)}%` } : {}),
       조회일_진행중_작업수: sim.acts.filter(a => !a.summary && phaseAt(a, t) === 'active').length,
       조회일_진행중_작업: by(a => phaseAt(a, t) === 'active'),
       앞으로_30일_안에_끝나는_작업: by(a => a.end - 1 >= t && a.end - 1 < t + 30 * DAY),
       앞으로_30일_안에_시작하는_작업: by(a => a.start >= t && a.start < t + 30 * DAY),
-      ...(sim.cost.size ? { 조회일_누적공사비_계획: fmtWon(p.cost ?? 0), 총공사비_계획: fmtWon(p.costTotal ?? 0) } : {}),
+      ...(sim.cost.size ? { 조회일_누적공사비_계획: fmtWon(p.planned * p.total), ...(p.actual !== null ? { 조회일_누적공사비_실적: fmtWon(p.actual * p.total) } : {}), 총공사비_계획: fmtWon(p.total) } : {}),
       검토결과_건수: check?.counts ?? {},
       BIM_연결_객체수: linkCount,
     };
@@ -97,7 +98,7 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
       setSheet({ rows, sections });
       const guess = guessBoqSection(sections, name);
       if (guess) pickSection(rows, guess);
-      else { setBoq(null); setNote(sections.length ? `'${name}' 이(가) 든 제목이 없습니다 — 아래 목록에서 구간을 고르세요.` : '내역서에서 번호 제목(예: 2-1. 연제교)을 찾지 못했습니다.'); }
+      else { setBoq(null); setNote(sections.length ? `'${name}' 이(가) 포함된 제목이 없습니다 — 아래 목록에서 구간을 선택하세요.` : '내역서에서 번호 제목(예: 2-1. 연제교)을 찾지 못했습니다.'); }
     } catch (e) {
       setNote(`내역서 읽기 실패: ${(e as Error).message}`);
     }
@@ -140,7 +141,7 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
             confirmed
               ? <button className="btn btn--sm" disabled={opening} onClick={openP6}>{opening ? '여는 중…' : `확정 공정표 열기 — ${confirmed.label}`}</button>
               : '확정 공정표 없음(4단계에서 안 채택)')}</li>
-          {check && <li>검토: 오류 {check.findings.filter(f => f.severity === 'error').length} · 경고 {check.findings.filter(f => f.severity === 'warn').length} (자세히는 5단계)</li>}
+          {check && <li>검토: 오류 {check.findings.filter(f => f.severity === 'error').length} · 경고 {check.findings.filter(f => f.severity === 'warn').length} (상세는 5단계)</li>}
           {sim.actualsInfo && <li>모델 실적(A5 실시) 반영: 작업 {sim.actualsInfo.filled.toLocaleString()}개 · 데이터 기준일 {s?.dataDate?.slice(0, 10)}</li>}
           {(data.codeMaps?.length ?? 0) > 0 && <li>모델의 실제 IPS 코드로 맞춘 작업: {Object.keys(codeMapOf(data)).length.toLocaleString()}개</li>}
           <li>BIM 연결 저장: {linkCount.toLocaleString()}개 객체</li>
@@ -153,52 +154,18 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
         )}
       </section>
 
-      <section className="sim-step__block">
-        <h4>수량분개(5D)</h4>
-        {data.qtySplit ? (
-          <>
-            <p className="muted">
-              {data.qtySplit.section} · {data.qtySplit.sheet} · 집계표와 맞춘 항목 {data.qtySplit.lines.filter(l => l.cols).length}/{data.qtySplit.lines.length}
-              {data.qtySplit.lines.some(l => l.note) && ` (표기 다른 것 ${data.qtySplit.lines.filter(l => l.note).length})`}
-            </p>
-            {review.length > 0 && (
-              <div className="sim-review">
-                <strong>검토 필요 {review.length}건</strong> — 집계표와 품명·규격이 다른데 단위·수량으로 맞춘 항목 {review.filter(r => r.reason === 'renamed').length}건,
-                집계표에서 못 찾은 항목 {review.filter(r => r.reason === 'unmatched').length}건. 설계사·내역 담당과 확인할 것(금액 큰 순):
-                <ul className="sim-list">
-                  {review.slice(0, 8).map(r => (
-                    <li key={r.id}>{r.name} {r.spec} ({r.qty.toLocaleString()} {r.unit}, {fmtWon(r.amount)}) — {r.detail}</li>
-                  ))}
-                  {review.length > 8 && <li className="muted">나머지 {review.length - 8}건은 8단계 「5D 내역」의 「검토 필요」로 봅니다.</li>}
-                </ul>
-              </div>
-            )}
-            {sim.split ? (
-              <ul className="sim-list">
-                <li>내역 {fmtWon(sim.split.totals.boq)} 중 이 대상 <strong>{fmtWon(sim.split.totals.target)}</strong> · 작업 배분 {fmtWon(sim.split.totals.allocated)}
-                  {sim.split.totals.noActivity > 0 && ` · 맞는 작업 없음 ${fmtWon(sim.split.totals.noActivity)}`}{sim.split.totals.unmatched > 0 && ` · 집계표 못 맞춤 ${fmtWon(sim.split.totals.unmatched)}`}</li>
-                {Object.entries(sim.split.shares).filter(([, v]) => v.share > 0 && v.share < 1 || v.assumed).map(([col, v]) => (
-                  <li key={col}>{col} 몫 {(v.share * 100).toFixed(1)}% — <span className={v.assumed ? 'sim-error' : 'muted'}>{v.source}</span></li>
-                ))}
-              </ul>
-            ) : <p className="muted">공정표를 열면 작업별 공사비로 나눕니다(8단계 S-curve·5D 내역).</p>}
-          </>
-        ) : <p className="muted">산출내역서(구조물 묶음)를 수량산출서 개소별 집계표와 맞춰 이 대상 몫을 작업별로 나눕니다 — AI 도우미가 집계표를 읽고, 함께 쓰는 열(교대공·상부공 등)의 몫은 근거와 함께 정합니다.</p>}
-        <div className="sim-step__actions">
-          <button className="btn btn--sm" disabled={!canEdit || !aiConnect} onClick={() => aiConnect?.askClaude('qtySplit')}>AI 로 수량분개</button>
-        </div>
-      </section>
+      <SplitPanel {...props} askAi={aiConnect ? () => aiConnect.askClaude('qtySplit') : null} />
 
       <section className="sim-step__block">
         <h4>질의(AI 활용 8)</h4>
         <div className="sim-form sim-form--inline">
-          <input className="sim-form__grow" value={question} onChange={e => setQuestion(e.target.value)} placeholder="예) 기준일에 진행 중인 교각 작업은? 앞으로 한 달 안에 끝나야 하는 작업은?"
+          <input className="sim-form__grow" value={question} onChange={e => setQuestion(e.target.value)} placeholder="예) 기준일에 진행 중인 교각 작업은? 향후 1개월 이내 완료 예정 작업은?"
             onKeyDown={e => { if (e.key === 'Enter' && question.trim() && !ai.busy) void ask(); }} aria-label="질문" />
           <button className="btn btn--sm btn--primary" disabled={!canEdit || !s || !question.trim() || !!ai.busy} onClick={() => void ask()}>묻기</button>
         </div>
         <p className="muted">{s && sim.range
-          ? `답은 4D/5D 의 조회일(${ymd(sim.time)}) 기준으로 플랫폼이 계산한 값만 씁니다 — 조회일은 8단계 기준일 막대에서 바꿉니다.`
-          : '공정표를 열면 그 데이터 기준일(모델 실적을 넣었으면 가장 늦은 실적일)이 조회일이 됩니다. 답은 플랫폼이 계산한 값만 씁니다.'}</p>
+          ? `답은 4D/5D 의 조회일(${ymd(sim.time)}) 기준으로 플랫폼이 계산한 값만 사용합니다 — 조회일은 8단계 기준일 막대에서 변경합니다.`
+          : '공정표를 열면 그 데이터 기준일(모델 실적을 반영한 경우 최종 실적일)이 조회일이 됩니다. 답은 플랫폼이 계산한 값만 사용합니다.'}</p>
         {answer && <AiBox title={answer.cannotAnswer ? '이 정보로는 답할 수 없음' : '답'} usage={ai.usage}><p>{answer.answer}</p></AiBox>}
       </section>
 
@@ -206,10 +173,10 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
         <h4>작업일보 → 실적 제안(AI 활용 6)</h4>
         <div className="sim-step__actions">
           <button className="btn btn--sm" disabled={!canEdit || !s || !!ai.busy} onClick={() => void proposeActuals()}>최근 일보에서 실적 찾기</button>
-          <span className="muted">제안만 합니다 — P6 에 실적을 넣는 것은 사람이 확인한 뒤.</span>
+          <span className="muted">제안만 합니다 — P6 실적 입력은 담당자 확인 후 진행.</span>
         </div>
         {actuals && (
-          <AiBox title={`실적 제안 ${actuals.actuals.length}건 · 작업을 모르는 기록 ${actuals.unmatched.length}건`} usage={ai.usage}>
+          <AiBox title={`실적 제안 ${actuals.actuals.length}건 · 작업 미확인 기록 ${actuals.unmatched.length}건`} usage={ai.usage}>
             <div className="sim-table-wrap">
               <table className="sim-table">
                 <thead><tr><th>Activity ID</th><th>실적 시작</th><th>실적 완료</th><th>확신</th><th>일보 근거</th></tr></thead>
@@ -226,12 +193,12 @@ export function ReportStep({ projectId, canEdit, data, name, sim, openP6, openin
           <button className="btn btn--sm" disabled={!data.files.boq?.length} onClick={() => void loadBoq()}>내역서 읽기</button>
           {sheet && (
             <select value={section} aria-label="내역서 구간" onChange={e => pickSection(sheet.rows, e.target.value)}>
-              {!section && <option value="">— 구간을 고르세요 —</option>}
+              {!section && <option value="">— 구간을 선택하세요 —</option>}
               {sheet.sections.map(x => <option key={x.title} value={x.title}>{x.title} ({x.lines})</option>)}
             </select>
           )}
           <button className="btn btn--sm" disabled={!canEdit || !boq?.length || !!ai.busy} onClick={() => void classify()}>AI 로 분류</button>
-          {boq && <span className="muted">항목 {boq.length} · 합계 {fmtWon(boq.reduce((n, l) => n + l.amount, 0))} ('식' 묶음 제외)</span>}
+          {boq && <span className="muted">항목 {boq.length} · 합계 {fmtWon(boq.reduce((n, l) => n + l.amount, 0))} ('식' 합계 항목 제외)</span>}
         </div>
         {classSummary && (
           <AiBox title={`분류 ${classes!.items.length}/${boq!.length}`} usage={ai.usage}>

@@ -12,3 +12,6 @@ public/web-ifc/*.wasm
 .ui-check
 .responsive-check
 public/basis/
+
+# 배포 점검을 손으로 돌렸을 때의 결과(앱 화면 그림) — 공개 저장소라 올리지 않는다
+smoke-out/

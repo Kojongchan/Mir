@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { getProjectViewer, listProjects, setProjectViewer, type Project, type ViewerEngine } from '../lib/api';
-import { PROJECT_MENUS, getProjectMenus, setProjectMenus } from '../lib/projectMenus';
+import { PROJECT_MENUS, defaultMenuKeys, getProjectMenus, setProjectMenus } from '../lib/projectMenus';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { BrandLogo } from '../components/BrandLogo';
 import { ROLE_LABEL } from '../auth/useProjectRole';
@@ -197,7 +197,7 @@ function ProjectsTab({
                     <button
                       onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
                       aria-expanded={menuFor === p.id}
-                      title="이 현장에서 보일 메뉴 고르기"
+                      title="이 현장에서 표시할 메뉴 선택"
                     >
                       메뉴
                     </button>
@@ -241,7 +241,7 @@ function ProjectMenuEditor({
   useEffect(() => {
     let alive = true;
     void getProjectMenus(project.id).then((enabled) => {
-      if (alive) setOn(new Set(enabled ?? PROJECT_MENUS.map((m) => m.key)));
+      if (alive) setOn(new Set(enabled ?? defaultMenuKeys()));
     });
     void getProjectViewer(project.id).then((engine) => {
       if (alive) setViewer({ saved: engine, picked: engine });
@@ -278,14 +278,14 @@ function ProjectMenuEditor({
   return (
     <div className="admin-menu-editor">
       <p className="muted">
-        이 현장 사용자에게 보일 메뉴입니다. 꺼진 메뉴로 들어오면 켜진 첫 메뉴로 이동합니다.
+        이 현장 사용자에게 표시할 메뉴입니다. 꺼진 메뉴로 들어오면 켜진 첫 메뉴로 이동합니다.
         구성원·권한은 켜 두어도 관리 권한이 있는 사람에게만 보입니다.
       </p>
       <div className="admin-menu-grid">
         {PROJECT_MENUS.map((m) => (
           <label key={m.key} className="admin-menu-check">
             <input type="checkbox" checked={on.has(m.key)} onChange={() => toggle(m.key)} />
-            {m.label}
+            {m.label}{m.optIn ? ' · 시험' : ''}
           </label>
         ))}
       </div>
@@ -303,7 +303,7 @@ function ProjectMenuEditor({
         </label>
       </div>
       <div className="admin-form-row">
-        <button onClick={() => setOn(new Set(PROJECT_MENUS.map((m) => m.key)))} disabled={busy}>전체 켜기</button>
+        <button onClick={() => setOn((prev) => new Set([...defaultMenuKeys(), ...PROJECT_MENUS.filter((m) => m.optIn && prev?.has(m.key)).map((m) => m.key)]))} disabled={busy}>전체 켜기</button>
         <div className="spacer" />
         <button onClick={onClose} disabled={busy}>취소</button>
         <button className="btn--primary" onClick={save} disabled={busy || on.size === 0}>저장</button>

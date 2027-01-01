@@ -309,7 +309,7 @@ export function Quantities() {
         <div className="qto-table-panel">
           {!result ? (
             <p className="muted qto-empty">
-              대상(모델→카테고리)과 단위를 정하고 <b>물량 산출</b>을 누르세요. 물량 소스 우선순위:
+              대상(모델→카테고리)과 단위를 정하고 <b>물량 산출</b>을 클릭하세요. 물량 소스 우선순위:
               ① IFC 수량셋(IfcElementQuantity) → ② 메시 근사(체적·면적·bbox) → ③ 개수.
               표의 공종 행을 클릭하면 대표 요소로 카메라가 이동합니다.
             </p>

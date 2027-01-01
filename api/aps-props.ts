@@ -69,6 +69,8 @@ export function summarize(o: { objectid: number; name?: string; externalId?: str
     volumeFrom: (vol ? 'model' : null) as 'model' | 'geometry' | null,
     /** 속성 체적이 있을 때 형상에서 계산한 체적(검증용 — 크게 다르면 대사에서 알림). */
     volumeGeometry: undefined as number | undefined,
+    /** 평면 위치(상자 가운데, m) — 형상 계산을 한 모델만. 이름에 경간이 없는 거더를 교각 사이로 찾을 때(spanPlace.ts). */
+    center: undefined as [number, number] | undefined,
   };
 }
 
@@ -91,10 +93,11 @@ export async function readModelObjects(urn: string, token: string):
   const p = (await pr.json()) as { data?: { collection?: { objectid: number; name?: string; externalId?: string; properties?: Props }[] } };
   const objects = elementsOnly((p.data?.collection ?? []).map(summarize).filter((o): o is ModelObject => o !== null));
   // 체적 속성이 없는 객체: 형상에서 계산한 체적(Actions model-volumes → R2)이 있으면 그것. 있으면 형상 값은 검증용으로 곁에.
-  const volumes = await readVolumes(urn).catch(e => { console.warn(`volumes: ${(e as Error).message}`); return null; });
-  if (volumes) {
+  const geometry = await readVolumes(urn).catch(e => { console.warn(`volumes: ${(e as Error).message}`); return null; });
+  if (geometry) {
     for (const o of objects) {
-      const g = o.ext ? volumes[o.ext] : undefined;
+      const at = o.ext ? geometry.centers[o.ext] : undefined, g = o.ext ? geometry.volumes[o.ext] : undefined;
+      if (at) o.center = at;
       if (g == null) continue;
       if (o.volume == null) { o.volume = g; o.volumeFrom = 'geometry'; } else o.volumeGeometry = g;
     }
@@ -108,16 +111,16 @@ async function cacheKey(urn: string): Promise<string> {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
 }
 
-/** 형상에서 계산한 객체 체적(m³, 외부 ID → 값) — scripts/build-model-volumes.mjs 가 쓴 것. R2 설정이 없거나 아직 없으면 null. */
-export async function readVolumes(urn: string): Promise<Record<string, number> | null> {
+/** 형상에서 계산한 객체 체적(m³, 외부 ID → 값)과 평면 위치 — scripts/build-model-volumes.mjs 가 쓴 것. R2 설정이 없거나 아직 없으면 null. */
+export async function readVolumes(urn: string): Promise<{ volumes: Record<string, number>; centers: Record<string, [number, number]> } | null> {
   // process.env.<이름> 으로 직접 읽는다(edge 번들은 이 꼴만 채운다 — aps-convert 와 같게)
   const account = process.env.R2_ACCOUNT_ID, keyId = process.env.R2_ACCESS_KEY_ID, secret = process.env.R2_SECRET_ACCESS_KEY, bucket = process.env.R2_BUCKET;
   if (!account || !keyId || !secret || !bucket) return null;
   const r2 = new AwsClient({ accessKeyId: keyId, secretAccessKey: secret, service: 's3', region: 'auto' });
   const r = await r2.fetch(`https://${account}.r2.cloudflarestorage.com/${bucket}/${await cacheKey(urn)}/volumes/current.json`);
   if (!r.ok) { if (r.status !== 404) console.warn(`volumes ${r.status}`); return null; }
-  const j = (await r.json()) as { volumes?: Record<string, number> };
-  return j.volumes ?? null;
+  const j = (await r.json()) as { volumes?: Record<string, number>; centers?: Record<string, [number, number]> };
+  return j.volumes ? { volumes: j.volumes, centers: j.centers ?? {} } : null;
 }
 
 /**

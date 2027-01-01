@@ -30,6 +30,7 @@ import { DownloadFallback } from '../viewers/DownloadFallback';
 import { PdfViewer } from '../viewers/PdfViewer';
 import { SheetViewer } from '../viewers/SheetViewer';
 import { OfficeViewer } from '../viewers/OfficeViewer';
+import { UiIcon } from '../icons/UiIcon';
 
 const NO_ITEMS: AccItem[] = [];
 const fakeFile = (name: string) => ({ name, size_bytes: null, mime_type: null }) as unknown as FileRecord;
@@ -465,7 +466,7 @@ export function AccBrowser({
         <span className="acc-caret" onClick={(e) => void toggleCaret(e, node)}>
           {node.loading ? '⏳' : node.expanded ? '▾' : '▸'}
         </span>
-        📁 <span className="acc-tree-name">{node.name}</span>
+        <UiIcon name="folder" size={16} className="ui-inline" /><span className="acc-tree-name">{node.name}</span>
       </div>
       {node.expanded && node.children.length > 0 && (
         <ul className="acc-tree-ul">{node.children.map((c) => renderTree(c, depth + 1))}</ul>
@@ -490,7 +491,7 @@ export function AccBrowser({
   if (!pinned) {
     return (
       <section className="cde-content acc-browser">
-        <div className="cde-toolbar"><strong style={{ fontSize: 13 }}>🅰 ACC 자료</strong></div>
+        <div className="cde-toolbar"><strong style={{ fontSize: 13 }}>ACC 자료</strong></div>
         <div className="muted empty" style={{ padding: 16 }}>{status}</div>
       </section>
     );
@@ -503,11 +504,11 @@ export function AccBrowser({
 
       {/* 좌측 폴더 트리 */}
       <aside className="acc-fm-tree">
-        <div className="acc-fm-tree-head">🅰 ACC 폴더</div>
+        <div className="acc-fm-tree-head">ACC 폴더</div>
         <ul className="acc-tree-ul">
           <li>
             <div className={`acc-tree-row${selId === null ? ' sel' : ''}`} onClick={() => void enterFolder(null)}>
-              <span className="acc-caret" /> 🏠 <span className="acc-tree-name">{rootLabel}</span>
+              <span className="acc-caret" /> <UiIcon name="folder" size={16} className="ui-inline" /><span className="acc-tree-name">{rootLabel}</span>
             </div>
           </li>
           {roots.map((n) => renderTree(n, 0))}
@@ -550,8 +551,8 @@ export function AccBrowser({
         {canEdit && selectedItems.length > 0 && (
           <div className="acc-fm-bulk">
             <span>{selectedItems.length}개 선택</span>
-            <button onClick={() => onDownload(selectedItems)}>⬇ 다운로드</button>
-            <button className="danger" onClick={() => onDelete(selectedItems)}>🗑 삭제</button>
+            <button onClick={() => onDownload(selectedItems)}><UiIcon name="download" size={16} className="ui-inline" />다운로드</button>
+            <button className="danger" onClick={() => onDelete(selectedItems)}>삭제</button>
             <button onClick={() => setChecked(new Set())}>선택 해제</button>
           </div>
         )}
@@ -580,7 +581,7 @@ export function AccBrowser({
               {viewFolders.map((f) => (
                 <tr key={f.id} className="acc-trow folder" onClick={() => void enterFolder(f.id)}>
                   <td className="chk" />
-                  <td className="acc-name">📁 {f.name}</td>
+                  <td className="acc-name"><UiIcon name="folder" size={16} className="ui-inline" />{f.name}</td>
                   <td />
                   <td />
                   <td className="right muted nowrap">폴더</td>
@@ -603,7 +604,7 @@ export function AccBrowser({
                         onClick={() => openItem(it)}
                         style={{ opacity: model && !it.urn ? 0.5 : 1 }}
                       >
-                        {model ? '🧱' : '📄'} {it.name}
+                        <UiIcon name={model ? 'cube' : 'file-text'} size={16} className="ui-inline" />{it.name}
                       </button>
                     </td>
                     <td>{m && <StatusBadge status={m.status} />}</td>
@@ -615,9 +616,9 @@ export function AccBrowser({
                           <button onClick={() => openItem(it)}>{model ? '3D 열기' : '미리보기'}</button>
                           {model && canDesignate && (
                             <>
-                              <button onClick={() => void designate(it, 'integrated')}>🧊 통합모델(3D) 고정</button>
-                              <button onClick={() => void designate(it, '4d')}>🏗 공정관리(4D) 고정</button>
-                              <button onClick={() => void designate(it, 'clash')}>🔍 간섭검토 고정</button>
+                              <button onClick={() => void designate(it, 'integrated')}>통합모델(3D) 고정</button>
+                              <button onClick={() => void designate(it, '4d')}>공정관리(4D) 고정</button>
+                              <button onClick={() => void designate(it, 'clash')}>간섭검토 고정</button>
                             </>
                           )}
                           <button onClick={() => openVersions(it)}>버전 이력</button>
@@ -645,7 +646,7 @@ export function AccBrowser({
       {docView && (
         <div className="acc-doc-overlay">
           <div className="acc-doc-head">
-            <strong className="cde-view-name">📄 {docView.name}</strong>
+            <strong className="cde-view-name"><UiIcon name="file-text" size={16} className="ui-inline" />{docView.name}</strong>
             <div className="spacer" />
             <button onClick={clearDoc}>✕ 닫기</button>
           </div>
@@ -657,7 +658,7 @@ export function AccBrowser({
       {versionsFor && (
         <div className="acc-modal-back" onClick={() => setVersionsFor(null)}>
           <div className="acc-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="acc-modal-head">📑 버전 이력 — {versionsFor.item.name}<div className="spacer" />
+            <div className="acc-modal-head">버전 이력 — {versionsFor.item.name}<div className="spacer" />
               {canEdit && (
                 <button className="primary" disabled={progress != null || busy} onClick={() => startVersionUpload(versionsFor.item)}>＋ 새 버전 올리기</button>
               )}
@@ -687,7 +688,7 @@ export function AccBrowser({
               {flattenFolders(roots).map((f) => (
                 <li key={f.id}>
                   <button style={{ paddingLeft: 8 + f.depth * 14 }} disabled={f.id === selId} onClick={() => doMove(f.id)}>
-                    📁 {f.name}
+                    <UiIcon name="folder" size={16} className="ui-inline" />{f.name}
                   </button>
                 </li>
               ))}

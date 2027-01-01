@@ -58,7 +58,7 @@ export function parseXer(text: string): XerDoc {
       case '%E':
         return doc;
       default:
-        throw new XerError(`${i + 1}행: 알 수 없는 줄 머리 '${cells[0]}'`);
+        throw new XerError(`${i + 1}행: 알 수 없는 행 구분 '${cells[0]}'`);
     }
   }
   return doc; // %E 가 없는 잘린 파일도 읽은 데까지는 쓴다

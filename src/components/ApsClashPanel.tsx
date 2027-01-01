@@ -292,7 +292,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
           const next = await syncIssueFromClash(r.issueId, s, authorName).catch(() => null);
           if (next) {
             setIssueStates((m) => { const n = new Map(m); n.set(r.issueId!, { status: next, type: m.get(r.issueId!)?.type ?? 'general' }); return n; });
-            setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 같은 단계로 바꿨습니다`);
+            setStatus(`간섭 상태 → ${CLASH_STATUS_LABEL[s]} · 연결된 이슈도 같은 단계로 변경했습니다`);
           }
         }
       } catch (e) {
@@ -337,7 +337,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
   const openIssue = async (r: ClashRow) => {
     setIssueFor(r);
     setIssueTitle(`간섭: ${r.a.name || r.a.category} ↔ ${r.b.name || r.b.category}`);
-    setIssueDesc(`간섭 검출 (관통깊이 ${r.depth.toFixed(3)}m)\nA: ${r.a.name || r.a.category}\nB: ${r.b.name || r.b.category}`);
+    setIssueDesc(`간섭 검출 (간섭깊이 ${r.depth.toFixed(3)}m)\nA: ${r.a.name || r.a.category}\nB: ${r.b.name || r.b.category}`);
     setIssueType('quality');
     setIssueCategory('');
     setIssuePriority('high');
@@ -491,7 +491,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
         <span style={{ flex: 1 }} />
         <button onClick={showAll} style={{ ...btn, fontSize: 11 }} title="모든 파일 표시(색 유지)">전체 표시</button>
         <button onClick={showTrans} disabled={!activeRow} style={{ ...btn, fontSize: 11 }} title="간섭 부재만 솔리드, 나머지 반투명">반투명</button>
-        <HelpTip label="보기 도움말">고른 간섭(A 초록·B 빨강)을 보이는 방법. <b>전체 표시</b>: 모든 파일 그대로 · <b>반투명</b>: 간섭 부재만 또렷이, 나머지는 흐리게.</HelpTip>
+        <HelpTip label="보기 도움말">선택한 간섭(A 초록·B 빨강)의 화면 표시 방법. <b>전체 표시</b>: 모든 파일 그대로 · <b>반투명</b>: 간섭 부재만 솔리드, 나머지는 반투명.</HelpTip>
         <button onClick={onClose} style={btn}>✕</button>
       </div>
 
@@ -502,20 +502,20 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
           {renderTree('B')}
         </div>
         <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-          대상 A·B <HelpTip label="대상 도움말">검사할 두 범위. 각 칸의 트리에서 파일·분류·객체 하나를 고르세요. A 안의 객체와 B 안의 객체가 서로 닿는지 봅니다. 같은 범위를 고르면 그 안에서 서로 검사합니다.</HelpTip>
+          대상 A·B <HelpTip label="대상 도움말">검사할 두 범위. 각 트리에서 파일·분류·객체 하나를 선택하세요. A 범위와 B 범위의 객체 간 간섭을 검사합니다. 같은 범위를 선택하면 해당 범위 내부의 간섭을 검사합니다.</HelpTip>
         </div>
 
         {/* 검사 옵션 */}
         <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'flex-end' }}>
           <div>
-            <label style={lbl}>유형 <HelpTip label="유형 도움말"><b>Hard(관통)</b>: 두 객체가 실제로 서로 파고든 곳만 찾습니다.<br /><b>Clearance(이격)</b>: 닿지 않았더라도 허용오차보다 가까이 붙은 곳까지 찾습니다.</HelpTip></label>
+            <label style={lbl}>유형 <HelpTip label="유형 도움말"><b>Hard(하드 간섭)</b>: 두 객체가 실제로 겹친 하드 간섭만 검출합니다.<br /><b>Clearance(이격 간섭)</b>: 접촉하지 않아도 이격거리가 허용오차 미만인 곳까지 검출합니다.</HelpTip></label>
             <select value={type} onChange={(e) => setType(e.target.value as ClashType)} style={sel}>
-              <option value="hard">Hard(관통)</option>
-              <option value="clearance">Clearance(이격)</option>
+              <option value="hard">Hard(하드 간섭)</option>
+              <option value="clearance">Clearance(이격 간섭)</option>
             </select>
           </div>
           <div>
-            <label style={lbl}>허용오차(m) <HelpTip label="허용오차 도움말"><b>Hard</b>: 이보다 얕게 파고든 것은 간섭으로 보지 않습니다(맞닿음·모델링 오차 제외, 보통 0.01 m).<br /><b>Clearance</b>: 두 객체 사이가 이 거리보다 가까우면 간섭으로 봅니다.</HelpTip></label>
+            <label style={lbl}>허용오차(m) <HelpTip label="허용오차 도움말"><b>Hard</b>: 간섭깊이가 이 값 미만이면 간섭에서 제외합니다(접촉·모델링 오차 제외, 통상 0.01 m).<br /><b>Clearance</b>: 두 객체의 이격거리가 이 값 미만이면 간섭으로 판정합니다.</HelpTip></label>
             <input type="number" step="0.001" value={tolerance} onChange={(e) => setTolerance(Math.max(0, Number(e.target.value)))} style={{ ...sel, width: 90 }} />
           </div>
           <button onClick={() => void run()} disabled={running || !aSel || !bSel} style={{ ...btnPrimary, flex: 1 }}>
@@ -546,7 +546,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
           {canEdit && <button onClick={() => void save()} disabled={!rows.length} style={btn} title="결과 저장">💾</button>}
           <button onClick={() => downloadCsv('clash.csv', apsClashesToCsv(rows, model))} disabled={!rows.length} style={btn} title="CSV 내보내기">CSV</button>
           <button onClick={() => void exportReport()} disabled={!rows.length || reportBusy} style={btn} title="이미지 포함 보고서(.html)">📄 보고서</button>
-          <HelpTip label="결과 도움말"><b>저장</b>: 결과에 이름을 붙여 저장하면 다시 불러오고, 이슈와 연결해 진행 상태를 함께 관리합니다.<br /><b>각 행 오른쪽 숫자(m)</b>: Hard 는 관통깊이(한 객체가 다른 객체 안으로 가장 깊이 들어간 거리, 추정값), Clearance 는 두 객체 사이 거리.<br /><b>CSV·보고서</b>: 결과를 엑셀용 표·사진 보고서로 내려받습니다.</HelpTip>
+          <HelpTip label="결과 도움말"><b>저장</b>: 결과를 저장하면 다시 불러올 수 있고, 이슈와 연결해 조치 상태를 함께 관리합니다.<br /><b>각 행 오른쪽 숫자(m)</b>: Hard 는 간섭깊이(한 객체가 다른 객체 내부로 들어간 최대 깊이, 추정값), Clearance 는 두 객체의 이격거리.<br /><b>CSV·보고서</b>: 결과를 엑셀용 표·사진 보고서로 다운로드합니다.</HelpTip>
         </div>
 
         {/* 그룹/정렬/상태필터 (#10) */}
@@ -562,9 +562,9 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
                 <option key={k} value={k}>정렬: {SORT_BY_LABEL[k]}</option>
               ))}
             </select>
-            <span className="mir-clash__chips" role="group" aria-label="상태로 거르기 (누르면 켜고 끔)">
+            <span className="mir-clash__chips" role="group" aria-label="상태별 필터 (클릭하여 표시/숨김)">
               <span className="muted">상태</span>
-              <HelpTip label="상태 도움말">간섭 처리 단계: <b>신규 → 검토중 → 검토완료 → 수정중 → 완료</b>, 그리고 <b>보류</b>. 칩을 누르면 그 단계 결과를 보이거나 숨깁니다. 이슈로 등록한 간섭은 협업·이슈의 상태와 함께 바뀝니다.</HelpTip>
+              <HelpTip label="상태 도움말">간섭 처리 단계: <b>신규 → 검토중 → 검토완료 → 수정중 → 완료</b>, 그리고 <b>보류</b>. 상태를 클릭하면 해당 단계 결과를 표시하거나 숨깁니다. 이슈로 등록한 간섭은 협업·이슈의 상태와 함께 변경됩니다.</HelpTip>
               {CLASH_STATUSES.map((s) => {
                 const n = rows.filter((r) => r.status === s).length;
                 const on = statusFilter.has(s);
@@ -610,7 +610,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
                           ))}
                         </select>
                         {r.issueId ? (
-                          <button type="button" className="mir-clash__linked" title="협업·이슈에서 이 이슈 열기 (간섭 상태와 이슈 상태는 함께 바뀝니다)"
+                          <button type="button" className="mir-clash__linked" title="협업·이슈에서 이 이슈 열기 (간섭 상태와 이슈 상태는 함께 변경됩니다)"
                             onClick={() => navigate(`/project/${projectId}/issues`, { state: { focusIssueId: r.issueId } })}>
                             이슈{issueStates.get(r.issueId) ? `: ${CLASH_FLOW_LABEL[issueStates.get(r.issueId)!.status] ?? STATUS_LABEL[issueStates.get(r.issueId)!.status]}` : ' 등록됨'} ↗
                           </button>
@@ -647,7 +647,7 @@ export function ApsClashPanel({ viewer, model, mapping, projectId, projectName, 
                 </select>
               </div>
               <div style={{ flex: 1 }}>
-                <label style={lbl}>유형 <HelpTip label="유형 도움말"><b>Hard(관통)</b>: 두 객체가 실제로 서로 파고든 곳만 찾습니다.<br /><b>Clearance(이격)</b>: 닿지 않았더라도 허용오차보다 가까이 붙은 곳까지 찾습니다.</HelpTip></label>
+                <label style={lbl}>유형 <HelpTip label="유형 도움말"><b>Hard(하드 간섭)</b>: 두 객체가 실제로 겹친 하드 간섭만 검출합니다.<br /><b>Clearance(이격 간섭)</b>: 접촉하지 않아도 이격거리가 허용오차 미만인 곳까지 검출합니다.</HelpTip></label>
                 <select value={issueType} onChange={(e) => setIssueType(e.target.value as IssueType)} style={sel}>
                   {ISSUE_TYPES.map((t) => (
                     <option key={t} value={t}>{TYPE_LABEL[t]}</option>

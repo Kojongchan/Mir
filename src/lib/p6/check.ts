@@ -9,23 +9,23 @@ export type CheckRule =
   | 'long-duration' | 'hard-constraint' | 'neg-lag' | 'open-start' | 'open-end' | 'long-lag' | 'sf' | 'dup-name';
 
 export const CHECK_RULES: Record<CheckRule, { title: string; severity: CheckSeverity; why: string }> = {
-  'oos-actual': { title: '선후행 역전(실적)', severity: 'error', why: '후행 작업이 선행 작업보다 먼저 시작·완료된 실적. 관계가 틀렸거나 실적이 잘못 들어감.' },
-  'oos-sequence': { title: '진행 순서 다름(실적)', severity: 'warn',
-    why: '같은 종류 작업(예: 개소별 기초)이 공정표의 투입 순서와 다르게 진행됨 — 물리적 역전이 아니라 작업조 순서 관계를 현장 순서에 맞게 고칠 일.' },
-  'part-order': { title: '구조 순서 역전', severity: 'error', why: '같은 개소에서 기초 → 교각/벽체 → 코핑 순서가 뒤집힌 일정.' },
-  'future-actual': { title: '기준일 이후 실적', severity: 'error', why: '데이터 기준일보다 뒤의 실적 날짜.' },
-  'stale-data-date': { title: '재계산 안 한 공정표', severity: 'warn', why: '데이터 기준일이 가장 늦은 실적보다 이름 — P6 에서 일정 계산(F9) 없이 날짜만 고친 공정표.' },
-  'logic-reversal': { title: '선후행 역전(계획)', severity: 'warn', why: '아직 시작 전인 작업의 날짜가 관계를 어김(제약·수동 날짜·재계산 안 함).' },
-  'missing-actual': { title: '실적 누락 의심', severity: 'warn', why: '계획 종료일이 기준일보다 지났는데 실적 완료가 없음.' },
-  'part-unlinked': { title: '개소 안 관계 없음', severity: 'warn', why: '같은 개소의 기초·교각·코핑 사이에 직접 관계가 없음 — 일정이 따로 움직임.' },
-  'long-duration': { title: '긴 작업', severity: 'warn', why: '공단 IPS 구성 표준: 30일 단위, 연속 공정도 60일까지.' },
-  'hard-constraint': { title: '강제 날짜 제약', severity: 'warn', why: '필수 시작·종료 제약은 논리를 무시해 주공정을 가린다.' },
-  'neg-lag': { title: '음수 지연(리드)', severity: 'warn', why: '선행이 끝나기 전에 후행이 시작되는 관계 — 근거가 필요.' },
-  'open-start': { title: '선행 없음', severity: 'info', why: '시작 마일스톤이 아닌데 선행 관계가 없음.' },
-  'open-end': { title: '후행 없음', severity: 'info', why: '종료 마일스톤이 아닌데 후행 관계가 없음.' },
-  'long-lag': { title: '긴 지연', severity: 'info', why: '긴 지연(lag)은 숨은 작업일 수 있음 — 작업으로 나누는 편이 명확.' },
-  'sf': { title: 'SF 관계', severity: 'info', why: '시작-종료 관계는 드물고 오해가 많음.' },
-  'dup-name': { title: '같은 이름 중복', severity: 'info', why: '같은 WBS 안에 같은 이름의 작업 — 복사 후 미수정 의심.' },
+  'oos-actual': { title: '선후행 역전(실적)', severity: 'error', why: '후행 작업이 선행 작업보다 먼저 착수·완료된 실적(Out of Sequence). 선후행 관계 또는 실적 입력 오류.' },
+  'oos-sequence': { title: '시공 순서 상이(실적)', severity: 'warn',
+    why: '동일 종류 작업(예: 개소별 기초)이 공정표의 투입 순서와 다르게 진행됨 — 시공상 역전은 아니므로 작업조 투입 순서를 현장 순서에 맞게 수정.' },
+  'part-order': { title: '시공 순서 역전', severity: 'error', why: '동일 개소에서 기초 → 교각/벽체 → 코핑 순서가 역전된 일정.' },
+  'future-actual': { title: '기준일 이후 실적', severity: 'error', why: '데이터 기준일(Data Date) 이후의 실적 일자.' },
+  'stale-data-date': { title: '일정 재계산 누락', severity: 'warn', why: '데이터 기준일이 최종 실적일보다 빠름 — P6 에서 일정 계산(F9) 없이 일자만 수정한 공정표.' },
+  'logic-reversal': { title: '선후행 역전(계획)', severity: 'warn', why: '미착수 작업의 일정이 선후행 관계와 맞지 않음(제약조건·수동 입력·재계산 누락).' },
+  'missing-actual': { title: '실적 누락 의심', severity: 'warn', why: '계획 종료일이 데이터 기준일을 경과했으나 실적 완료일이 없음.' },
+  'part-unlinked': { title: '개소 내 선후행 관계 없음', severity: 'warn', why: '동일 개소의 기초·교각·코핑 사이에 선후행 관계가 없음 — 일정이 연동되지 않음.' },
+  'long-duration': { title: '장기 작업', severity: 'warn', why: '공단 IPS 구성 표준: 30일 단위, 연속 공정도 60일까지.' },
+  'hard-constraint': { title: '강제 제약(Hard Constraint)', severity: 'warn', why: '필수 시작·종료(Mandatory) 제약은 공정 논리보다 우선 적용되어 주공정을 왜곡함.' },
+  'neg-lag': { title: '리드(음수 Lag)', severity: 'warn', why: '선행 완료 전에 후행이 착수되는 관계 — 근거 필요.' },
+  'open-start': { title: '선행 작업 없음', severity: 'info', why: '시작 마일스톤 외 작업에 선행 관계가 없음.' },
+  'open-end': { title: '후행 작업 없음', severity: 'info', why: '종료 마일스톤 외 작업에 후행 관계가 없음.' },
+  'long-lag': { title: '과다 Lag', severity: 'info', why: '과다한 Lag 은 누락된 작업일 수 있음 — 별도 작업으로 구분 권장.' },
+  'sf': { title: 'SF 관계', severity: 'info', why: '시작-종료(SF) 관계는 사용 빈도가 낮고 오류 가능성이 높음.' },
+  'dup-name': { title: '작업명 중복', severity: 'info', why: '동일 WBS 내 작업명 중복 — 복사 후 미수정 의심.' },
 };
 
 export interface CheckFinding {
@@ -95,7 +95,7 @@ export function checkSchedule(s: P6Schedule, opts: CheckOptions = {}): CheckResu
 
   if (stale && !opts.dataDate) {
     findings.push({ rule: 'stale-data-date', severity: 'warn', codes: [],
-      message: `파일 기준일 ${fileDate} < 가장 늦은 실적 ${latestActual} — 기준일을 ${latestActual} 로 보고 검토했습니다(화면에서 바꿀 수 있음).` });
+      message: `파일 기준일 ${fileDate} < 최종 실적일 ${latestActual} — 기준일을 ${latestActual}로 적용해 검토했습니다(화면에서 변경할 수 있음).` });
   }
 
   for (const r of rels) {

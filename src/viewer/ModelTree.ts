@@ -127,6 +127,16 @@ export class ModelTree {
     return out;
   }
 
+  /** 뿌리부터의 이름 길에 맞는 객체 전부(같은 이름이 여럿이면 모두). */
+  find(path: readonly string[]): number[] {
+    let level: number[] = [...this.roots];
+    path.forEach((want, i) => {
+      if (i) level = level.flatMap((id) => Array.from(this.children(id)));
+      level = level.filter((id) => this.name(id) === want);
+    });
+    return path.length ? level : [];
+  }
+
   /**
    * Branches to hide so that only `keep` (each with everything below it) stays visible: every branch off the paths
    * from the roots to the kept objects, as few as possible (a file with nothing kept is one branch).
@@ -136,7 +146,7 @@ export class ModelTree {
     for (const id of keep) {
       if (!(id > 0 && id < this.n)) continue;
       kept.add(id);
-      for (const p of this.path(id)) onPath.add(p);
+      for (let cur = id; cur > 0 && !onPath.has(cur); cur = this.parent[cur]) onPath.add(cur); // 이미 지난 길이면 위도 다 표시됨
     }
     const out: number[] = [];
     const stack = [...this.roots];
@@ -147,6 +157,38 @@ export class ModelTree {
       for (const child of this.children(cur)) stack.push(child); // no argument spread: a node can have 100 k children
     }
     return out;
+  }
+
+  /** 같은 것을 뜻하는 더 적은 가지: 자식이 모두 든 부모는 그 부모 하나로(터널 부재 11만 개 → 묶음 몇십 개). 뿌리는 남긴다. */
+  compress(ids: Iterable<number>): number[] {
+    const set = new Set<number>(), seen = new Map<number, number>();
+    const queue: number[] = [];
+    for (const id of ids) if (id > 0 && id < this.n && !set.has(id)) { set.add(id); queue.push(id); }
+    while (queue.length) {
+      const p = this.parent[queue.pop()!];
+      if (!(p > 0) || !(this.parent[p] > 0) || set.has(p)) continue;
+      const k = (seen.get(p) ?? 0) + 1;
+      seen.set(p, k);
+      if (k === this.childCount(p)) { set.add(p); queue.push(p); }
+    }
+    return [...set].filter((id) => !set.has(this.parent[id]));
+  }
+
+  /** 숨긴 가지들(hidden)에서 ids 가 보이게 — 위 가지가 통째로 숨겨져 있으면 ids 로 가는 길만 열고 나머지는 숨긴 채 둔다. */
+  revealIn(hidden: ReadonlySet<number>, ids: readonly number[]): Set<number> {
+    const next = new Set(hidden), keep = new Set(ids), open = new Set<number>();
+    for (const id of ids) {
+      const path = this.path(id);
+      const at = path.findIndex((x) => next.has(x));
+      if (at >= 0) for (const x of path.slice(at, -1)) open.add(x);
+    }
+    // 길 위의 가지를 열고, 길에서 벗어난 자식은 그대로 숨긴다(가려져 있던 상태 유지).
+    for (const x of open) {
+      next.delete(x);
+      for (const kid of this.children(x)) if (!open.has(kid) && !keep.has(kid)) next.add(kid);
+    }
+    for (const id of ids) for (const d of this.subtree(id)) next.delete(d);
+    return next;
   }
 
   /** Case-insensitive match on name or type; every term must match. Returns all matches in tree order. */

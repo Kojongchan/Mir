@@ -11,6 +11,8 @@ export interface ModelObject {
   volumeFrom?: 'model' | 'geometry' | null;
   /** 속성 체적이 있을 때 형상에서 계산한 체적(검증용). */
   volumeGeometry?: number;
+  /** 평면 위치(m) — 형상 계산을 한 모델만. */
+  center?: [number, number];
 }
 
 /** ACC 변환본의 객체 속성(모델 파일은 받지 않음). 변환 중이면 5초 간격으로 기다린다. */
@@ -21,7 +23,10 @@ export async function fetchModelObjects(urn: string, onWait: (n: number) => void
     const r = await fetch(`/api/aps-props?urn=${encodeURIComponent(urn)}`, { headers });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.error ?? `속성 읽기 실패(${r.status})`);
-    if (!body.pending) return body.objects as ModelObject[];
+    if (!body.pending) {
+      if (!Array.isArray(body.objects)) throw new Error('속성 응답을 읽지 못했습니다.');
+      return body.objects as ModelObject[];
+    }
     onWait(attempt);
     await new Promise(res => setTimeout(res, 5000));
   }

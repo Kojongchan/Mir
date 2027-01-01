@@ -1,29 +1,29 @@
-import { lazy, useEffect, useState, type ComponentType } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
 import { getProjectViewer, type ViewerEngine } from '../lib/api';
+import { EmptyState } from '../components/EmptyState';
 import { RouteFallback } from '../components/RouteFallback';
+import { loadPage } from '../components/loadPage';
 import type { ViewerUnavailable } from './ThreeDTest2';
 import { isMirView } from '../components/model/MirIssueLayer';
 
-const named = <T extends string>(p: Promise<Record<T, ComponentType<any>>>, key: T) =>
-  p.then((m) => ({ default: m[key] }));
-const AccModels = lazy(() => named(import('./AccModels'), 'AccModels'));
-const ThreeDTest2 = lazy(() => named(import('./ThreeDTest2'), 'ThreeDTest2'));
+const AccModels = lazy(() => loadPage(import('./AccModels'), 'AccModels'));
+const ThreeDTest2 = lazy(() => loadPage(import('./ThreeDTest2'), 'ThreeDTest2'));
 
 /** Why 통합모델(3D) opened in the Autodesk viewer although the project uses the own engine (managers only). */
 const FALLBACK_NOTE: Record<ViewerUnavailable, string> = {
   'no-mapping': '이 현장은 ACC 프로젝트가 아직 연결되지 않아 기존 뷰어에서 연결합니다.',
   'no-model': '통합모델(3D)용 모델이 아직 지정되지 않아 기존 뷰어로 표시합니다.',
-  'no-tiles': '지정한 모델에 자체 엔진용 타일이 아직 없어 기존(Autodesk) 뷰어로 표시합니다. 타일을 만들면 자체 엔진으로 열립니다.',
+  'no-tiles': '지정한 모델에 자체 엔진용 타일이 아직 없어 기존(Autodesk) 뷰어로 표시합니다. 타일을 생성하면 자체 엔진으로 표시됩니다.',
 };
 
 /**
  * 통합모델(3D): the viewer the system admin chose for this project (0043 viewer_engine) — the own engine
  * (three.js + 3D Tiles) by default, the Autodesk viewer when set to 'aps' or when the own engine has nothing to show.
  */
-export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' } = {}) {
+export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' | 'equip' } = {}) {
   const { projectId = '' } = useParams();
   const { profile } = useAuth();
   const { canManage } = useProjectRole(projectId);
@@ -48,6 +48,10 @@ export function ModelRoute({ purpose = 'model' }: { purpose?: 'model' | 'clash' 
 
   if (!engine) return <RouteFallback />;
   const clash = purpose === 'clash';
+  // 장비 운용(D57)은 자체 엔진의 통합모델 위에서만 된다 — 기존 뷰어로 대신하지 않고 까닭을 알린다.
+  if (purpose === 'equip' && (engine === 'aps' || fallback)) {
+    return <EmptyState title="장비 운용은 자체 엔진 통합모델에서 됩니다" desc={engine === 'aps' ? '이 현장의 통합모델은 Autodesk 뷰어로 설정되어 있습니다. 시스템 관리자가 뷰어를 자체 엔진으로 변경하면 쓸 수 있습니다.' : '통합모델(3D)에 지정한 모델이 아직 없거나 자체 엔진용 타일이 생성되지 않았습니다. 통합모델(3D) 메뉴에서 먼저 준비해 주세요.'} />;
+  }
   if (engine === 'aps' || apsLink) return <AccModels key={`aps-${purpose}-${projectId}`} autoClash={clash} />;
   if (fallback) {
     const note = canManage || profile?.is_admin ? FALLBACK_NOTE[fallback].replace('통합모델(3D)', clash ? '간섭검토' : '통합모델(3D)') : undefined;

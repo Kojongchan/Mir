@@ -26,7 +26,7 @@ export class OutlinePass {
     this.target.textures[0].colorSpace = SRGBColorSpace;
     this.target.textures[1].colorSpace = NoColorSpace;
     this.quad = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
-      uniforms: { picture: { value: this.target.textures[0] }, ids: { value: this.target.textures[1] }, strength: { value: this.strength } },
+      uniforms: { picture: { value: this.target.textures[0] }, ids: { value: this.target.textures[1] }, strength: { value: this.strength }, opaque: { value: 1 } },
       depthTest: false, depthWrite: false,
       vertexShader: /* glsl */`
         varying vec2 vUv;
@@ -35,6 +35,7 @@ export class OutlinePass {
         uniform sampler2D picture;
         uniform sampler2D ids;
         uniform float strength;
+        uniform float opaque;
         varying vec2 vUv;
         float differs(vec3 id, ivec2 q, ivec2 size) {
           return step(0.002, distance(id, texelFetch(ids, clamp(q, ivec2(0), size), 0).rgb));
@@ -51,7 +52,7 @@ export class OutlinePass {
           float metres = here.a * ${OUTLINE_RANGE}.0;
           edge *= mix(1.0, 0.25, smoothstep(250.0, 1200.0, metres));
           vec4 colour = texture2D(picture, vUv);
-          gl_FragColor = vec4(mix(colour.rgb, colour.rgb * 0.35, edge * strength), 1.0);
+          gl_FragColor = vec4(mix(colour.rgb, colour.rgb * 0.35, edge * strength), max(colour.a, opaque));
           #include <colorspace_fragment>
         }`,
     }));
@@ -64,14 +65,15 @@ export class OutlinePass {
     this.target.setSize(Math.max(1, width), Math.max(1, height));
   }
 
-  /** Draw `scene` with outlines to the canvas; returns the scene pass's draw calls and triangles. */
-  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, after?: () => void): { calls: number; triangles: number } {
+  /** Draw `scene` with outlines to the canvas (or `into`); returns the scene pass's draw calls and triangles. */
+  render(renderer: WebGLRenderer, scene: Scene, camera: Camera, after?: () => void, into: WebGLRenderTarget | null = null): { calls: number; triangles: number } {
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     const counted = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
     after?.(); // more passes into the same target (간섭 보기 반투명)
-    renderer.setRenderTarget(null);
+    renderer.setRenderTarget(into);
     this.quad.material.uniforms.strength.value = this.strength;
+    this.quad.material.uniforms.opaque.value = into ? 0 : 1; // a picture into a target keeps an empty background see-through
     renderer.render(this.screen, this.camera);
     return counted;
   }

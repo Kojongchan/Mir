@@ -1,4 +1,6 @@
 import { supabase } from './supabase';
+import { deleteAttachmentsOf } from './attachments';
+import type { DayProgress } from './sim45d/today';
 
 // =====================================================================
 // 사업관리 포털 — 사업개요 대시보드 데이터층 (Phase 11 / S21).
@@ -27,6 +29,18 @@ export interface CrewLine { trade: string; company: string; count: number }
 /** 공사일보 장비 한 줄: 장비명·규격·대수. */
 export interface EquipLine { name: string; spec: string; count: number }
 
+/**
+ * 공사일보의 안전 기록(메뉴 연계 ② — 그날 TBM 에서 불러온 것, 0055): TBM 별 서명·몸 상태 나쁨·작업 위치,
+ * 서명 인원 합, 몸 상태 나쁨(이름), 근로자 질문·위험 제보, 폭염 단계.
+ */
+export interface DailySafety {
+  tbm: { id: string; title: string; crew: string | null; leader: string | null; status: string; acks: number; bad: number; place: string | null; hazards: string[]; area: boolean }[];
+  attendees: number;
+  bad: string[];
+  reports: { name: string; lang: string; text: string }[];
+  heat: string | null;
+}
+
 export interface DailyLog {
   id: string;
   project_id: string;
@@ -39,6 +53,11 @@ export interface DailyLog {
   content: string | null;
   crews?: CrewLine[];
   equipments?: EquipLine[];
+  /** 안전 기록(TBM 에서) · 내일 작업 예정(다음 날 TBM 초안) — 0055. */
+  safety?: DailySafety | null;
+  tomorrow?: string | null;
+  /** 공정 실적(4D 작업 진행·완료) — 0056. */
+  progress?: DayProgress[] | null;
   created_at: string;
   updated_at?: string | null;
 }
@@ -46,6 +65,8 @@ export interface DailyLog {
 export type DailyLogInput = {
   log_date: string; manpower: number; equipment: number; weather?: string; content?: string;
   crews?: CrewLine[]; equipments?: EquipLine[];
+  /** undefined = 건드리지 않음(TBM 시험 메뉴가 없는 현장의 화면). */
+  safety?: DailySafety | null; tomorrow?: string | null; progress?: DayProgress[] | null;
 };
 
 export interface MonthlyRecord {
@@ -126,7 +147,7 @@ export async function reorderMilestones(orderedIds: string[]): Promise<void> {
 export async function listDailyLogs(projectId: string, limit = 60): Promise<DailyLog[]> {
   const { data, error } = await supabase
     .from('daily_logs')
-    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, created_at, updated_at')
+    .select('id, project_id, log_date, manpower, equipment, weather, content, crews, equipments, safety, tomorrow, progress, created_at, updated_at')
     .eq('project_id', projectId)
     .order('log_date', { ascending: false })
     .limit(limit);
@@ -134,9 +155,17 @@ export async function listDailyLogs(projectId: string, limit = 60): Promise<Dail
   return (data ?? []) as DailyLog[];
 }
 
-export async function addDailyLog(projectId: string, log: DailyLogInput): Promise<void> {
+/** 안전 기록·내일 작업은 넘긴 것만 쓴다(없는 칸을 모르는 화면이 지우지 않게). */
+const extraCols = (log: DailyLogInput) => ({
+  ...(log.safety !== undefined ? { safety: log.safety } : {}),
+  ...(log.tomorrow !== undefined ? { tomorrow: log.tomorrow } : {}),
+  ...(log.progress !== undefined ? { progress: log.progress?.length ? log.progress : null } : {}),
+});
+
+/** 새 일보 — 만든 일보 id(첨부를 바로 붙이려고). */
+export async function addDailyLog(projectId: string, log: DailyLogInput): Promise<string> {
   const { data: userData } = await supabase.auth.getUser();
-  const { error } = await supabase.from('daily_logs').insert({
+  const { data, error } = await supabase.from('daily_logs').insert({
     project_id: projectId,
     log_date: log.log_date,
     manpower: log.manpower,
@@ -145,9 +174,11 @@ export async function addDailyLog(projectId: string, log: DailyLogInput): Promis
     content: log.content ?? null,
     crews: log.crews ?? [],
     equipments: log.equipments ?? [],
+    ...extraCols(log),
     created_by: userData.user?.id ?? null,
-  });
+  }).select('id').single();
   if (error) throw error;
+  return (data as { id: string }).id;
 }
 
 export async function updateDailyLog(id: string, log: DailyLogInput): Promise<void> {
@@ -159,12 +190,15 @@ export async function updateDailyLog(id: string, log: DailyLogInput): Promise<vo
     content: log.content ?? null,
     crews: log.crews ?? [],
     equipments: log.equipments ?? [],
+    ...extraCols(log),
     updated_at: new Date().toISOString(),
   }).eq('id', id);
   if (error) throw error;
 }
 
+/** 일보와 그 현장 사진(첨부)까지 — 첨부는 외래키가 없어 따로 지운다(예전에는 사진이 남았다). */
 export async function deleteDailyLog(id: string): Promise<void> {
+  await deleteAttachmentsOf('daily_log', id);
   const { error } = await supabase.from('daily_logs').delete().eq('id', id);
   if (error) throw error;
 }
@@ -240,8 +274,11 @@ export function formatAmount(won: number): string {
   return won.toLocaleString();
 }
 
+/**
+ * 오늘(이 기기의 날짜) YYYY-MM-DD. 예전에는 자정을 UTC 로 바꿔 한국(UTC+9)에서는 늘 「어제」가 나왔다
+ * (공사일보 기본 날짜가 하루 전 — 그날 TBM 을 못 찾음). 날짜 칸을 그대로 쓴다.
+ */
 export function todayISO(): string {
   const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

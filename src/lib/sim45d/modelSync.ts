@@ -1,6 +1,7 @@
 // 7단계 모델 반영(D36, (가) 방식): 확정 공정표 + 6단계 연결 → 객체별 공단 BIM 속성 값(A3 코드·A5 계획 시작·종료일).
 // 플랫폼은 모델을 직접 고치지 않는다 — 반영 CSV 와 Revit(Dynamo) 스크립트를 내주고, 사람이 원본 RVT 에 적용해 다시 올리면
 // 같은 비교로 반영을 확인한다(IFC 만 고치면 원본과 따로 놀기 때문). A5 실시공정(실적)은 절대 건드리지 않는다.
+import { baseCode } from './spans';
 import type { LinkSet, SetupFile } from './setup.js';
 
 export const PARAM = { code: 'A3_WBS CODE (IPS)', start: 'A5_계획공정시작일', finish: 'A5_계획공정종료일' } as const;
@@ -43,7 +44,7 @@ export function buildSync(linkSets: LinkSet[], models: SetupFile[], activities: 
       const key = l.ifcGuid || l.ext;
       if (seen.has(key)) continue;
       seen.add(key);
-      const a = acts.get(l.code);
+      const a = acts.get(baseCode(l.code)); // 경간 작업(…#S3)은 P6 의 원작업 코드로
       if (!a) { noActivity.push({ key, code: l.code }); continue; }
       const uniqueId = rvt ? l.ext : '';
       const want = { code: a.code, start: day(a.start), finish: day(a.finish) };

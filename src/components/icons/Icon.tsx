@@ -11,11 +11,11 @@ export type IconName =
   | 'model-3d'
   | 'schedule-4d'
   | 'clash'
+  | 'crane'
   | 'qto'
   | 'drawing'
   | 'daily-report'
   | 'weather'
-  | 'subcontract'
   | 'board'
   | 'files'
   // 12개 세트 외 — 동일 톤(레드닷·currentColor)으로 채운 확장 아이콘
@@ -74,6 +74,15 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="12" cy="12" r="1.6" fill={DOT} stroke="none" />
     </>
   ),
+  crane: (
+    <>
+      <path d="M3 15H15V19H3Z" fill="currentColor" fillOpacity="0.12" />
+      <path d="M3 15H15V19H3Z M6 15V11H11L20 3 M20 3V9" />
+      <circle cx="6" cy="20" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="20" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="20" cy="11" r="1.8" fill={DOT} stroke="none" />
+    </>
+  ),
   qto: (
     <>
       <path d="M4 7L12 3L20 7V17L12 21L4 17V7Z" fill="currentColor" fillOpacity="0.12" />
@@ -108,13 +117,6 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M7 14C4.79 14 3 12.21 3 10C3 7.79 4.79 6 7 6C7.42 4.27 8.96 3 10.8 3C12.99 3 14.77 4.79 14.77 7C16.99 7 18.77 8.79 18.77 11C18.77 12.66 17.66 14 16 14H7Z" />
       <path d="M8 18L9 21 M13 18L14 21" strokeOpacity="0.6" />
       <path d="M18 17L19.5 21" stroke={DOT} strokeWidth="2.2" />
-    </>
-  ),
-  subcontract: (
-    <>
-      <path d="M5 4H15L19 8V20H5V4Z" fill="currentColor" fillOpacity="0.12" />
-      <path d="M5 4H15L19 8V20H5V4Z M15 4V8H19 M8 12H16 M8 15H14" />
-      <path d="M14 18L15.5 19.5L18 17" stroke={DOT} strokeWidth="2" />
     </>
   ),
   board: (

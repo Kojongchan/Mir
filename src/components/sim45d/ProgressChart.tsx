@@ -1,32 +1,44 @@
 import { useMemo } from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { sCurve, type TimedActivity } from '../../lib/sim45d/timeline';
+import { parseXerDate, type P6Schedule } from '../../lib/p6/schedule';
+import { progressOf } from '../../lib/sim45d/earned';
+import { DAY } from '../../lib/sim45d/timeline';
 import { TOOLTIP_ITEM, TOOLTIP_LABEL, TOOLTIP_STYLE } from '../TrendChart';
 
+/** 곡선을 나눈 점 수. */
+const STEPS = 80;
+
 /**
- * 차트 탭: 계획 공정률 S-curve(+ 공사비가 연결되면 누적 공사비). 세로선 = 기준일, 차트를 누르면 그 날로.
- * 실적 곡선은 P6 실적일(act_start/end)이 들어온 공정표에서 함께 그린다.
+ * 차트 탭: 계획·실적 공정률 S-curve(+ 공사비가 연결되면 계획 누적 공사비). 세로선 = 기준일, 차트를 누르면 그 날로.
+ * 실적 곡선은 기록(P6 실적일 · 모델 속성 · 공사일보 진도율)이 있을 때 데이터 기준일까지만 — 공정현황과 같은 계산.
  */
-export function ProgressChart({ acts, range, time, onTime, cost }: {
-  acts: TimedActivity[];
+export function ProgressChart({ schedule, range, time, onTime, cost }: {
+  schedule: P6Schedule;
   range: { start: number; end: number };
   time: number;
   onTime: (t: number) => void;
   cost?: ReadonlyMap<string, number>;
 }) {
-  const data = useMemo(() => sCurve(acts, range, cost && cost.size ? cost : undefined).map(p => ({
-    t: p.t,
-    계획: Math.round(p.progress * 1000) / 10,
-    ...(p.cost !== null ? { 누적공사비: Math.round(p.cost) } : {}),
-  })), [acts, range, cost]);
   const hasCost = !!cost && cost.size > 0;
+  const { data, hasActual } = useMemo(() => {
+    const by = cost ?? new Map<string, number>();
+    const span = Math.max(range.end - range.start, DAY), until = (parseXerDate(schedule.dataDate) ?? -Infinity) + DAY;
+    let any = false;
+    const rows = Array.from({ length: STEPS + 1 }, (_, i) => {
+      const t = range.start + (span * i) / STEPS, p = progressOf(schedule, by, t);
+      const actual = p.actual !== null && t <= until ? Math.round(p.actual * 1000) / 10 : null;
+      if (actual !== null) any = true;
+      return { t, 계획: Math.round(p.planned * 1000) / 10, 실적: actual, ...(by.size ? { 누적공사비: Math.round(p.planned * p.total) } : {}) };
+    });
+    return { data: rows, hasActual: any };
+  }, [schedule, range, cost]);
   const tick = { fill: 'var(--chart-axis)', fontSize: 11 };
   const ticks = useMemo(() => monthTicks(range), [range]);
   return (
     <div className="sim-chart">
       <div className="sim-chart__head">
         <strong>S-curve</strong>
-        <span className="muted">계획 공정률{hasCost ? ' · 누적 공사비' : ' (기간 가중 — 내역이 연결되면 공사비 가중으로 바뀝니다)'}</span>
+        <span className="muted">계획{hasActual ? '(점선)·실적' : ''} 공정률{hasCost ? ' · 계획 누적 공사비' : ' (기간 가중 — 내역이 연결되면 공사비 가중으로 변경됩니다)'}</span>
       </div>
       <div className="sim-chart__body">
         <ResponsiveContainer width="100%" height="100%">
@@ -42,7 +54,8 @@ export function ProgressChart({ acts, range, time, onTime, cost }: {
               formatter={(v, name) => (name === '누적공사비' ? won(Number(v)) : `${v}%`)} />
             {/* 기준일을 움직일 때마다 다시 그려지므로 애니메이션은 끔 */}
             {hasCost && <Area yAxisId="c" type="monotone" dataKey="누적공사비" stroke="var(--chart-2)" fill="var(--chart-2)" fillOpacity={0.12} strokeWidth={2} dot={false} isAnimationActive={false} />}
-            <Line yAxisId="p" type="monotone" dataKey="계획" stroke="var(--chart-1)" strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line yAxisId="p" type="monotone" dataKey="계획" stroke={hasActual ? 'var(--chart-2)' : 'var(--chart-1)'} strokeDasharray={hasActual ? '5 4' : undefined} strokeWidth={2} dot={false} isAnimationActive={false} />
+            {hasActual && <Line yAxisId="p" type="monotone" dataKey="실적" stroke="var(--chart-1)" strokeWidth={2} dot={false} isAnimationActive={false} />}
             <ReferenceLine yAxisId="p" x={time} stroke="var(--color-error)" strokeDasharray="4 3" />
           </ComposedChart>
         </ResponsiveContainer>

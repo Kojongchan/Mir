@@ -91,18 +91,6 @@ export function progressAt(acts: TimedActivity[], t: number, weight?: ReadonlyMa
   };
 }
 
-/** S-curve: 기간을 steps 개로 나눈 누적 진척(과 공사비). */
-export function sCurve(acts: TimedActivity[], range: { start: number; end: number }, weight?: ReadonlyMap<string, number>, steps = 80) {
-  const out: { t: number; progress: number; cost: number | null }[] = [];
-  const span = Math.max(range.end - range.start, DAY);
-  for (let i = 0; i <= steps; i++) {
-    const t = range.start + (span * i) / steps;
-    const p = progressAt(acts, t, weight);
-    out.push({ t, progress: p.progress, cost: p.cost });
-  }
-  return out;
-}
-
 export interface FourDColors {
   active: [number, number, number];
   late: [number, number, number];

@@ -41,16 +41,16 @@ ${list.length ? `<table><thead><tr><th>#</th><th>A</th><th>B</th><th>분류</th>
   @media print { body { margin: 10mm; } h2 { break-after: avoid; } tr { break-inside: avoid; } }
 </style></head><body>
 <h1>간섭 비교 보고서</h1>
-<div class="meta">${esc(meta.project)}<br>지금 결과: <b>${esc(meta.current)}</b><br>비교한 지난 결과: ${esc(meta.previous)}<br>
-같은 부재 쌍(부재 고유 ID, 순서 무관)으로 맞댐 · 작성 ${new Date().toLocaleString('ko-KR')}</div>
+<div class="meta">${esc(meta.project)}<br>현재 결과: <b>${esc(meta.current)}</b><br>비교한 이전 결과: ${esc(meta.previous)}<br>
+동일 부재 조합(부재 고유 ID, 순서 무관)으로 비교 · 작성 ${new Date().toLocaleString('ko-KR')}</div>
 <div class="kpis">
-  <div class="kpi added">새로 생김<b>${cmp.added.length.toLocaleString()}</b></div>
-  <div class="kpi remain">남음<b>${cmp.remaining.length.toLocaleString()}</b><span class="muted">깊어짐 ${deeper.length} · 얕아짐 ${shallower.length}</span></div>
+  <div class="kpi added">신규<b>${cmp.added.length.toLocaleString()}</b></div>
+  <div class="kpi remain">남음<b>${cmp.remaining.length.toLocaleString()}</b><span class="muted">깊이 증가 ${deeper.length} · 얕아짐 ${shallower.length}</span></div>
   <div class="kpi resolved">해결됨<b>${cmp.resolved.length.toLocaleString()}</b></div>
 </div>
-${table('새로 생김', 'added', cmp.added.slice().sort((a, b) => (b.depth ?? 0) - (a.depth ?? 0)), '<th>깊이(m)</th><th>상태</th>', (c) => `<td class="n">${m(c.depth)}</td><td>${esc(CLASH_STATUS_LABEL[c.status])}</td>`)}
+${table('신규', 'added', cmp.added.slice().sort((a, b) => (b.depth ?? 0) - (a.depth ?? 0)), '<th>깊이(m)</th><th>상태</th>', (c) => `<td class="n">${m(c.depth)}</td><td>${esc(CLASH_STATUS_LABEL[c.status])}</td>`)}
 <h2 class="remain">남음 <small>${cmp.remaining.length.toLocaleString()}건 — 깊이 변화 큰 순</small></h2>
-${cmp.remaining.length ? `<table><thead><tr><th>#</th><th>A</th><th>B</th><th>분류</th><th>지난 깊이(m)</th><th>지금 깊이(m)</th><th>상태</th></tr></thead><tbody>${remainingRows}</tbody></table>` : '<p class="muted">없음</p>'}
-${table('해결됨', 'resolved', cmp.resolved, '<th>지난 깊이(m)</th><th>지난 상태</th>', (c) => `<td class="n">${m(c.depth)}</td><td>${esc(CLASH_STATUS_LABEL[c.status])}</td>`)}
+${cmp.remaining.length ? `<table><thead><tr><th>#</th><th>A</th><th>B</th><th>분류</th><th>이전 깊이(m)</th><th>현재 깊이(m)</th><th>상태</th></tr></thead><tbody>${remainingRows}</tbody></table>` : '<p class="muted">없음</p>'}
+${table('해결됨', 'resolved', cmp.resolved, '<th>이전 깊이(m)</th><th>이전 상태</th>', (c) => `<td class="n">${m(c.depth)}</td><td>${esc(CLASH_STATUS_LABEL[c.status])}</td>`)}
 </body></html>`;
 }

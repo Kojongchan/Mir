@@ -1,4 +1,4 @@
-import { AlwaysStencilFunc, KeepStencilOp, NotEqualStencilFunc, ReplaceStencilOp, DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
+import { AlwaysStencilFunc, KeepStencilOp, MeshBasicMaterial, NotEqualStencilFunc, ReplaceStencilOp, DataTexture, FloatType, MeshLambertMaterial, RGBAFormat, ShaderMaterial, UnsignedByteType, NearestFilter, DoubleSide, type Material, type Texture } from 'three';
 
 /**
  * Per-object display state read by the shaders (second viewer, docs/3D뷰_2차_엔진.md). Every vertex carries its
@@ -83,6 +83,16 @@ export class ObjectStateTexture {
   /** Whether an object is hidden (walk mode passes through it). */
   isHidden(id: number): boolean {
     return id > 0 && id < this.capacity && this.data[id * 4 + 3] === 1;
+  }
+
+  /** Hide more objects for one pass (`draw`) and put everything back. */
+  without(ids: Iterable<number>, draw: () => void, shown: Iterable<number> = []): void {
+    const kept: [number, number][] = [], put = (list: Iterable<number>, a: number) => { for (const id of list) if (id > 0 && id < this.capacity) { kept.push([id, this.data[id * 4 + 3]]); this.data[id * 4 + 3] = a; } };
+    put(shown, 0);
+    put(ids, 1);
+    this.texture.needsUpdate = true;
+    // Put back in reverse: an object named twice gets its first (real) value again.
+    try { draw(); } finally { for (const [id, a] of kept.reverse()) this.data[id * 4 + 3] = a; this.texture.needsUpdate = true; }
   }
 
   /** Recompute every texel from the sets (precedence: hidden > selected > highlighted > paint). */
@@ -259,6 +269,36 @@ export function createFigureMaterial(color: number): MeshLambertMaterial {
     shader.fragmentShader = ID_OUTPUT + shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  writeOutlineId(vOutlineId);');
   };
   material.customProgramCacheKey = () => 'mir-figure';
+  return material;
+}
+
+/** Outline id of the machines placed on the model (장비 운용): one shape each, like the figure. */
+export const MACHINE_ID = 0xfffffc;
+
+/** Material of placed machines (equipLayer.ts): vertex colours with smooth normals, outlined as one shape. */
+export function createMachineMaterial(): MeshLambertMaterial {
+  // Stencil 2 where a machine shows: the ground paint, drawn as if nearer than it is, stays off it (surfaces mark 1).
+  const material = new MeshLambertMaterial({ vertexColors: true, stencilWrite: true, stencilRef: 2, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = withIdVaryings(shader.vertexShader, String(MACHINE_ID));
+    shader.fragmentShader = ID_OUTPUT + shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  writeOutlineId(vOutlineId);');
+  };
+  material.customProgramCacheKey = () => 'mir-machine';
+  return material;
+}
+
+/**
+ * Paint laid on the ground (장비 운용: 자리 칠하기 · 하중 원): blended, no depth write, depth-tested as if 1.5 m + 2 % of the
+ * distance nearer — the ground on screen may be a coarser level than the one its height was read from, and buried it.
+ * The outline ids under it stay (alpha 0 in the second output with normal blending), so it draws no lines.
+ */
+export function createDecalMaterial(opacity: number): MeshBasicMaterial {
+  const material = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, side: DoubleSide, stencilWrite: true, stencilRef: 2, stencilFunc: NotEqualStencilFunc });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  float mirFar = length(mvPosition.xyz);\n  mvPosition.xyz *= 1.0 - min(0.3, (1.5 + mirFar * 0.02) / mirFar);\n  gl_Position = projectionMatrix * mvPosition;');
+    shader.fragmentShader = 'layout(location = 1) out highp vec4 mirOutlineId;\n' + shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  mirOutlineId = vec4(0.0);');
+  };
+  material.customProgramCacheKey = () => 'mir-decal';
   return material;
 }
 

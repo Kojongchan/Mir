@@ -7,6 +7,7 @@ import {
   markRead,
   type AppNotification,
 } from '../lib/notifications';
+import { UiIcon } from './icons/UiIcon';
 
 /** 상단바 알림 종 — 미읽음 배지 + 드롭다운(최근 알림, 클릭 시 이슈로 이동). */
 export function NotificationBell() {
@@ -56,7 +57,7 @@ export function NotificationBell() {
   return (
     <div className="notif" ref={ref}>
       <button className="notif-bell" aria-label="알림" onClick={() => setOpen((o) => !o)}>
-        🔔
+        <UiIcon name="bell" size={18} />
         {unread > 0 && <span className="notif-badge">{unread > 9 ? '9+' : unread}</span>}
       </button>
       {open && (

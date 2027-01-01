@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { TilesViewer } from '../../viewer2/TilesViewer';
+import type { MirViewHost } from './viewHost';
 import { STATUS_LABEL, type Issue } from '../../lib/issues';
 import { ISSUE_TYPES, TYPE_LABEL, type IssueType } from '../../lib/issueTypes';
 import type { IssueCategory } from '../../lib/issueCategories';
@@ -25,7 +25,7 @@ const POP_W = 300; // 요약 창 폭(px)
  * `popup`: 연 이슈(`openId`)의 요약 창 — 그 핀 옆에 붙어 화면을 돌려도 따라간다(핀이 화면 밖이면 아래쪽 가운데).
  */
 export function MirIssuePins({ viewer, issues, anchors, boxes, onPinClick, openId, popup }: {
-  viewer: TilesViewer;
+  viewer: MirViewHost;
   issues: Issue[];
   /** global_id → 이 모델의 객체 번호(dbId). */
   anchors: ReadonlyMap<string, number>;
@@ -124,7 +124,7 @@ export function MirIssuePopup({ issue, projectId, canEdit, onFocus, onSaveView, 
           이슈로 이동
         </button>
         {canEdit && (
-          <button type="button" className="btn btn--sm" onClick={() => onSaveView(issue)} title="지금 3D 화면(시점·스냅샷)을 이 이슈의 뷰포인트로 저장">
+          <button type="button" className="btn btn--sm" onClick={() => onSaveView(issue)} title="현재 3D 화면(시점·캡처)을 이 이슈의 뷰포인트로 저장">
             현재 뷰 저장
           </button>
         )}
@@ -150,7 +150,7 @@ export function MirIssueForm({ categories, onSubmit, onClose }: {
     <div className="mir-issue-form__backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="mir-issue-form" role="dialog" aria-label="이 위치에 이슈">
         <strong>＋ 이 위치에 이슈</strong>
-        <div className="muted mir-issue-form__sub">선택한 3D 객체에 묶입니다. 지금 화면이 뷰포인트로 함께 저장됩니다.</div>
+        <div className="muted mir-issue-form__sub">선택한 3D 객체에 연결됩니다. 현재 화면이 뷰포인트로 함께 저장됩니다.</div>
         <label>
           제목
           <input autoFocus value={form.title} placeholder="예: 슬래브 배근 간섭 확인"

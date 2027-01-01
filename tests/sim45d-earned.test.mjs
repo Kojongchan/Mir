@@ -54,7 +54,7 @@ test('no actual dates: progress follows the schedule (on-plan) and says so', () 
   assert.equal(m.groups.find(g => g.group === '상부공').current, 0);
 });
 
-test('actual dates: finished = 1, started = partial (< 1), not started = 0; billing = this month only', () => {
+test('actual dates: only what is recorded counts — finished = 1, started = its recorded % (0 without one), not started = 0; billing = this month only', () => {
   const s = structuredClone(schedule);
   const a = s.activities.find(x => x.code === 'A'), b = s.activities.find(x => x.code === 'B');
   a.actualStart = '2026-11-02 08:00'; a.actualFinish = '2026-11-25 17:00';
@@ -62,9 +62,36 @@ test('actual dates: finished = 1, started = partial (< 1), not started = 0; bill
   const nov = earned.earnedMonth(s, cost, '2026-11');
   assert.equal(nov.actualsKnown, true);
   assert.equal(Math.round(nov.actualPct * 400), 100); // A 끝남
+  // B 는 시작 기록만 있다: 얼마나 했는지 모르므로 0 (기간으로 어림잡지 않는다 — D47)
+  assert.equal(earned.earnedMonth(s, cost, '2026-12').billing, 0);
+  assert.equal(earned.isUnmeasured(b, earned.monthEnd('2026-12')), true);
+  b.marks = [{ date: '2026-12-31', pct: 40 }];
+  assert.equal(earned.isUnmeasured(b, earned.monthEnd('2026-12')), false);
   const dec = earned.earnedMonth(s, cost, '2026-12');
-  assert.ok(dec.billing > 0 && dec.billing < 100, String(dec.billing)); // B 일부만
+  assert.equal(Math.round(dec.billing), 40); // B 40 %
   assert.ok(dec.actualPct < dec.plannedPct, '늦게 시작한 B 때문에 실적 < 계획');
   const sub = dec.groups.find(g => g.group === '하부공');
   assert.equal(sub.prev, 100);
+});
+
+test('P6 in-progress activities carry the P6 % complete of the data date (duration or physical); a daily log goes on from it', () => {
+  const doc = p6.buildXer({
+    project: { code: 'T', name: '시험', start: '2026-11-02' }, wbs: [{ code: 'BR', name: '연제교' }],
+    activities: [{ code: 'A', name: '기초', wbs: 'BR', durationDays: 10 }, { code: 'B', name: '교각', wbs: 'BR', durationDays: 10 }, { code: 'C', name: '코핑', wbs: 'BR', durationDays: 10 }],
+    relations: [],
+  });
+  const text = xer.serializeXer(doc), again = xer.parseXer(text);
+  const table = again.tables.find(t => t.name === 'TASK'), col = n => table.fields.indexOf(n);
+  const set = (code, v) => { const r = table.rows.find(x => x[col('task_code')] === code); for (const [k, x] of Object.entries(v)) r[col(k)] = x; };
+  const hours = table.rows[0][col('target_drtn_hr_cnt')];
+  set('A', { act_start_date: '2026-11-02 08:00', remain_drtn_hr_cnt: String(Number(hours) * 0.3) });
+  set('B', { act_start_date: '2026-11-02 08:00', complete_pct_type: 'CP_Phys', phys_complete_pct: '55' });
+  set('C', { act_start_date: '2026-11-02 08:00' });
+  const s = p6.readSchedule(again), day = s.dataDate.slice(0, 10), of = c => s.activities.find(a => a.code === c);
+  assert.deepEqual(of('A').marks, [{ date: day, pct: 70, from: 'p6' }]);
+  assert.equal(of('B').marks[0].pct, 55);
+  assert.equal(of('C').marks, undefined);
+  const acts = compile('src/lib/sim45d/modelActuals.ts', { './autolink.js': {}, './modelDates.js': {} });
+  const r = acts.applyActuals(s, { byCode: new Map([['A', { start: '2026-11-02', finish: null, objects: 1, done: 0, marks: [{ date: '2099-01-01', pct: 90 }] }]]), dated: 1, linked: 1, latest: '2099-01-01' });
+  assert.deepEqual(r.schedule.activities.find(a => a.code === 'A').marks.map(m => m.pct), [70, 90]);
 });

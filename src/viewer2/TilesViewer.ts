@@ -1,5 +1,5 @@
 import {
-  AmbientLight, Box3, Clock, Color, DirectionalLight, DoubleSide, Euler, FrontSide, Group, Matrix3, Matrix4, Mesh, PerspectiveCamera, Plane,
+  AmbientLight, Box3, Clock, Color, DirectionalLight, DoubleSide, Euler, FrontSide, Group, Matrix3, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera, Plane,
   Quaternion, Ray, Raycaster, Scene, Sphere, Spherical, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
   type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute, type Material, type MeshStandardMaterial, type Object3D,
 } from 'three';
@@ -7,7 +7,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import CameraControls from 'camera-controls';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, MeshBasicMaterial, Object3D as SceneObject, PlaneGeometry } from 'three';
-import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace } from 'three';
+import { BufferGeometry as StandInGeometry, DataTexture, Float32BufferAttribute, SRGBColorSpace, type Camera } from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -23,6 +23,10 @@ import {
   standingSpot, stepWalker, type Hit, type Walker,
 } from './walk';
 import { WorkerFigure } from './avatar';
+import { MarkLayer } from './marks';
+import type { BimMark } from '../lib/bimView';
+import { settled, type TileNode } from './arrive';
+import type { HeightMap } from '../lib/equip/heights';
 import { CollisionIndex } from './collision';
 import type { MeshBVH } from 'three-mesh-bvh';
 
@@ -77,6 +81,8 @@ const INDEX_AHEAD = 40, STAND_IN = 15;
 const NAV_SCALE = [1, 1, 0.85, 0.7, 0.55];
 const NAV_SLOW = 0.034, NAV_FAST = 0.019; // 움직이는 동안 평균 프레임 간격(s): 이보다 느리면 한 단계 가볍게, 빠르면 한 단계 되돌림
 const NAV_KEY = 'mir.viewer2.navStep';
+/** three.js layer of what is laid over the model (addExtra): drawn, never picked. */
+const EXTRA_LAYER = 1;
 
 export type ViewerStats = {
   fps: number; frames: number; drawCalls: number; triangles: number; geometries: number;
@@ -448,17 +454,43 @@ export class TilesViewer {
   }
 
   /** Resolves once no tile is loading (several checks in a row) or after `maxMs` — for still pictures of a view. */
-  async settle(maxMs = 8000): Promise<void> {
+  async settle(maxMs = 8000, signal?: AbortSignal): Promise<void> {
     const tiles = this.tiles;
     if (!tiles) return;
     const start = performance.now();
     let quiet = 0;
-    while (performance.now() - start < maxMs && quiet < 3) {
+    while (performance.now() - start < maxMs && quiet < 3 && !signal?.aborted) {
       await new Promise(resolve => setTimeout(resolve, 250));
       this.needsUpdate = this.dirty = true;
       const st = (tiles as unknown as { stats: TileStats & { queued?: number } }).stats;
       quiet = loading(tiles) || st.downloading > 0 || st.parsing > 0 || (st.queued ?? 0) > 0 ? 0 : quiet + 1;
     }
+  }
+
+  /**
+   * `cam`(setCamera 로 더한 것)이 보는 곳에 그 정밀도의 형상이 다 올라왔으면 참 — 재는 데 쓸 형상은 settle 이 아니라 이것으로 기다린다: settle 은
+   * 시간이 다 돼도, 보관 한도가 차거나 받기에 실패해도 그냥 끝난다. `maxMs` 가 지나거나 멈추면 거짓. `onLeft` 는 기다리는 동안 받고 있는 타일 수.
+   */
+  private async arrive(cam: Camera, maxMs: number, signal?: AbortSignal, onLeft?: (left: number) => void): Promise<boolean> {
+    const tiles = this.tiles, start = performance.now(), MB = 1048576;
+    if (!tiles) return false;
+    const inner = tiles as unknown as { root: TileNode | null; frameCount: number; cameras: Camera[]; cameraInfo: { frustum: unknown; pixelSize: number }[]; stats: TileStats & { queued: number; refused: number } }, most = Math.max(tiles.lruCache.maxBytesSize, Math.min(tiles.lruCache.maxBytesSize * 2, 1536 * MB));
+    let seen = inner.frameCount, ready = 0, raised = false;
+    try {
+      while (performance.now() - start < maxMs && !signal?.aborted && this.tiles === tiles) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        this.needsUpdate = true; // 훑기만 — 화면은 타일이 올라올 때 다시 그린다
+        if (inner.frameCount === seen) continue; // 느린 PC: 더한 카메라로 아직 훑지 않았다
+        seen = inner.frameCount;
+        const info = inner.cameraInfo[inner.cameras.indexOf(cam)], st = inner.stats;
+        // 라이브러리의 셈 그대로(calculateTileViewError) — 곱으로 바꾸면 끝자리가 달라 경계의 타일을 끝없이 기다린다.
+        ready = info?.pixelSize && settled(inner.root, info.frustum, error => error / info.pixelSize <= tiles.errorTarget) ? ready + 1 : 0;
+        if (ready >= 2) return true;
+        onLeft?.(Math.max(1, st.queued + st.downloading + st.parsing + st.refused));
+        if (!ready && st.refused > 0 && tiles.lruCache.maxBytesSize < most) { tiles.lruCache.maxBytesSize = Math.min(most, tiles.lruCache.maxBytesSize + 128 * MB); raised = true; } // 보관 한도 때문에 못 받는 것: 기다리는 동안만 늘린다
+      }
+      return false;
+    } finally { if (raised && this.tiles === tiles) this.applyProfile(tiles); }
   }
 
   /**
@@ -518,9 +550,18 @@ export class TilesViewer {
     this.dirty = true;
   }
 
+  // ── 모델 위에 얹는 것(장비 운용 D57) ─────────────────────────────────────────────────────────────────────────────
+  // 모델 좌표(Z 위)로 world 아래에 두고 layer 1 에 그린다: 화면을 그릴 때만 보이고, 클릭·깊이 읽기·반투명 단계(layer 0)에는
+  // 끼지 않아 클릭은 그 뒤의 모델·지면에 닿는다. 모델과 깊이가 맞아 앞뒤로 가려진다.
+  addExtra(o: Object3D): void { this.world.add(o); this.redrawExtra(o); }
+  removeExtra(o: Object3D): void { this.world.remove(o); this.dirty = true; }
+  /** 얹은 것이 바뀌었을 때(새로 붙인 자식도 layer 1 로). */
+  redrawExtra(o?: Object3D): void { o?.traverse(c => c.layers.set(EXTRA_LAYER)); this.dirty = true; }
+
   /** The ghost pass: ghosted objects only, blended over what the scene pass drew into the bound target. */
   private drawGhosts(): void {
     if (!this.state?.ghost.on || !this.ghostMaterial) return;
+    this.camera.layers.disable(EXTRA_LAYER);
     const r = this.renderer, autoClear = r.autoClear, background = this.scene.background;
     const figure = this.walkState?.figure?.group, shown = figure?.visible;
     if (figure) figure.visible = false;
@@ -569,13 +610,19 @@ export class TilesViewer {
 
   /** Draw the scene to the canvas now (with outlines when on); returns the scene's draw calls and triangles. */
   draw(): { calls: number; triangles: number } {
-    // 빠른 이동 1단계 이상: 움직이는 동안 외곽선 후처리(장면을 한 번 더 그리는 단계)를 건너뛴다.
-    if (this.outline && !(this.navLight && this.navStep >= 1)) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
-    this.renderer.render(this.scene, this.camera);
-    const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
-    this.drawGhosts();
-    return counted;
+    this.camera.layers.enable(EXTRA_LAYER);
+    try {
+      // 빠른 이동 1단계 이상: 움직이는 동안 외곽선 후처리(장면을 한 번 더 그리는 단계)를 건너뛴다.
+      if (this.outline && !(this.navLight && this.navStep >= 1)) return this.outline.render(this.renderer, this.scene, this.camera, () => this.drawGhosts());
+      this.renderer.render(this.scene, this.camera);
+      const counted = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+      this.drawGhosts();
+      return counted;
+    } finally { this.camera.layers.disable(EXTRA_LAYER); }
   }
+
+  /** The bottom inset in CSS pixels (setBottomInset). */
+  get bottomInset(): number { return this.inset; }
 
   /** Keep the view centred above a panel covering the bottom `px` CSS pixels (0 = none). */
   setBottomInset(px: number): void {
@@ -822,8 +869,9 @@ export class TilesViewer {
     type TileNode = { boundingVolume?: { box?: number[] }; children?: TileNode[]; extras?: { mir?: string } };
     const boxes: number[][] = [];
     const visit = (t: TileNode, depth: number) => {
-      if (t.boundingVolume?.box) boxes.push(t.boundingVolume.box);
-      if (depth < 3) for (const c of t.children ?? []) visit(c, depth + 1);
+      // 가장 아래로 본 상자만: 위 단계의 큰 상자까지 넣으면 비스듬한 노선에서 폭이 몇 배로 잡혀 모델이 실처럼 가늘게 보였다(2026-12-30).
+      if (depth < 3 && t.children?.length) for (const c of t.children) visit(c, depth + 1);
+      else if (t.boundingVolume?.box) boxes.push(t.boundingVolume.box);
     };
     // The site is the structures: the terrain (several km of photo) would shrink them to a line.
     const top = (this.tiles as unknown as { root: TileNode | null } | null)?.root;
@@ -835,6 +883,11 @@ export class TilesViewer {
       this.needsUpdate = this.dirty = true;
       return;
     }
+    this.sideView(boxes, animate);
+  }
+
+  /** 상자들(중심 + 반축 셋, 타일셋 좌표)의 주된 방향을 화면 가로로 두고 35° 위 옆에서 본다. */
+  private sideView(boxes: readonly number[][], animate: boolean): void {
     let mx = 0, my = 0;
     for (const b of boxes) { mx += b[0]; my += b[1]; }
     mx /= boxes.length; my /= boxes.length;
@@ -854,10 +907,12 @@ export class TilesViewer {
     }
     const along = (a0 + a1) / 2, across = (c0 + c1) / 2;
     const centre = new Vector3(u[0] * along + v[0] * across, u[1] * along + v[1] * across, (z0 + z1) / 2).applyMatrix4(this.world.matrixWorld);
-    const halfLength = (a1 - a0) / 2, halfWidth = Math.max((c1 - c0) / 2, (z1 - z0) / 2);
+    const halfLength = (a1 - a0) / 2, halfWidth = (c1 - c0) / 2;
     const vfov = (this.camera.fov * Math.PI) / 180, hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
     const elevation = (35 * Math.PI) / 180;
-    const distance = Math.max(halfLength / Math.tan(hfov / 2), halfWidth / Math.tan(vfov / 2)) * 1.1 + halfWidth;
+    // 화면 세로로 보이는 반높이: 폭은 내려다보는 만큼, 높이는 옆에서 보이는 만큼.
+    const halfScreen = halfWidth * Math.sin(elevation) + ((z1 - z0) / 2) * Math.cos(elevation);
+    const distance = Math.max(halfLength / Math.tan(hfov / 2), halfScreen / Math.tan(vfov / 2)) * 1.1 + halfWidth * Math.cos(elevation);
     // From the side (−v) and above, in the tileset frame, then to the scene frame.
     const eye = new Vector3(-v[0] * Math.cos(elevation), -v[1] * Math.cos(elevation), Math.sin(elevation))
       .transformDirection(this.world.matrixWorld).multiplyScalar(distance).add(centre);
@@ -1030,7 +1085,13 @@ export class TilesViewer {
   }
 
   /** Fly the camera to look at `target` from `eye` (both in scene coordinates). */
-  lookAt(eye: Vector3, target: Vector3, animate = true): void {
+  /** `leftPx`: 보는 곳을 화면 가운데보다 이만큼 왼쪽에(오른쪽 창에 가리지 않게) — 카메라를 그만큼 옆으로 옮긴다. */
+  lookAt(eye: Vector3, target: Vector3, animate = true, leftPx = 0): void {
+    if (leftPx) {
+      const away = target.clone().sub(eye), per = (2 * Math.tan((this.camera.fov * Math.PI) / 360) * away.length()) / Math.max(1, this.canvas.clientHeight + this.inset);
+      const side = away.cross(this.camera.up).normalize().multiplyScalar(leftPx * per);
+      eye = eye.clone().add(side); target = target.clone().add(side);
+    }
     this.setWalk(false);
     this.dropSample();
     this.centreTarget();
@@ -1242,6 +1303,13 @@ export class TilesViewer {
     return { x: (p.x + 1) / 2 * this.canvas.clientWidth, y: (1 - p.y) / 2 * this.canvas.clientHeight };
   }
 
+  /** The pointer's ray through canvas point (x, y) (CSS px) in the model's coordinates: where it starts and its unit direction. */
+  rayAt(x: number, y: number): { from: [number, number, number]; dir: [number, number, number] } {
+    const eye = this.camera.position, p = this.pointAt(x, y, 10, { world: this.camera.matrixWorld, projectionInverse: this.camera.projectionMatrixInverse });
+    const from = this.sceneToModel(eye.x, eye.y, eye.z), to = this.sceneToModel(p.x, p.y, p.z), d = to.map((v, i) => v - from[i]), len = Math.hypot(...d) || 1;
+    return { from, dir: [d[0] / len, d[1] / len, d[2] / len] };
+  }
+
   /** A scene point in the tileset frame (Z-up, the model's coordinates). */
   sceneToModel(x: number, y: number, z: number): [number, number, number] {
     const p = new Vector3(x, y, z).applyMatrix4(this.world.matrixWorld.clone().invert());
@@ -1266,6 +1334,8 @@ export class TilesViewer {
   private gizmo: TransformControls | null = null;
   /** `extent`: the plane's drawn size (m) — around where it was made, not the whole structure (the gizmo stays in view). */
   private section: { mode: 'plane' | 'box'; obj: SceneObject; flip: boolean; extent?: number } | null = null;
+  /** 위험 표시(번호·선·구역·원) — 그림 맨 위, 화면 사진에도(D44). */
+  private readonly marks = new MarkLayer();
   /** True after a pointer-down on the gizmo until the next pointer-up (the page skips its click selection). */
   gizmoHeld = false;
   /** 단면이 바뀔 때(손잡이로 끌 때 포함). */
@@ -1315,6 +1385,261 @@ export class TilesViewer {
     r.render(this.overlay, this.camera);
     r.autoClear = autoClear;
     r.clippingPlanes = planes;
+  }
+
+  /**
+   * 모델 좌표 (x, y) 의 바닥 높이 — `zFrom` 에서 아래로 쏜 첫 맞은 곳(지형·구조물). 못 맞으면 null.
+   * 교각 옆에서 재면 기초·말뚝(땅속)이 아니라 실제 지면이 나온다(위험 구역을 땅 위에 놓기).
+   */
+  groundAt(x: number, y: number, zFrom: number, reach = 300): number | null {
+    const o = this.modelToScene(x, y, zFrom);
+    const down = this.modelToScene(x, y, zFrom - 1).sub(o).normalize();
+    const hit = this.castRay(o, down, 0, reach);
+    return hit ? this.sceneToModel(hit.point.x, hit.point.y, hit.point.z)[2] : null;
+  }
+
+  /** 구역 [x0, y0, x1, y1](모델 좌표)을 위에서 곧게 내려다보는 카메라 — 붙여 둔 동안 그 구역의 타일도 오차 `detail` m 까지 받는다. `off` 로 뗀다. */
+  private above(tiles: TilesRenderer, [x0, y0, x1, y1]: readonly [number, number, number, number], detail: number): { cam: OrthographicCamera; top: number; reach: number; off: () => void } {
+    const W = x1 - x0, H = y1 - y0, box = this.structureBox(), top = (box ? box[5] : 500) + 60, reach = (box ? top - box[2] : 1000) + 260;
+    const cam = new OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.1, reach), at = this.modelToScene(x0 + W / 2, y0 + H / 2, top);
+    cam.position.copy(at);
+    cam.up.copy(this.modelToScene(x0 + W / 2, y0 + H / 2 + 1, top).sub(at));
+    cam.lookAt(this.modelToScene(x0 + W / 2, y0 + H / 2, top - 1));
+    cam.updateMatrixWorld();
+    // 오차(화소) × 화소 크기 = detail m.
+    const perPx = Math.max(detail / Math.max(tiles.errorTarget, 0.5), 0.005);
+    tiles.setCamera(cam);
+    tiles.setResolution(cam, W / perPx, H / perPx);
+    this.needsUpdate = this.dirty = true;
+    return { cam, top, reach, off: () => { tiles.deleteCamera(cam); this.needsUpdate = this.dirty = true; } };
+  }
+
+  /**
+   * objectMesh 와 같되 오차 `detail` m 까지 — 화면 밖이거나 멀어서 거친 단계로 와 있는 객체도, 그 구역(모델 좌표)을 위에서 보며 받은 뒤 떼어 온다.
+   * `whole` 이 거짓이면 `maxWait` 안에 다 오지 않아 아직 거친 형상이다.
+   */
+  async objectMeshIn(area: readonly [number, number, number, number], ids: ReadonlySet<number>, detail = 0.05, maxWait = 40000): Promise<{ mesh: BufferGeometry | null; whole: boolean } | null> {
+    const tiles = this.tiles;
+    if (!tiles) return null;
+    const eye = this.above(tiles, area, detail);
+    try { const whole = await this.arrive(eye.cam, maxWait); return this.tiles === tiles ? { mesh: this.objectMesh(ids), whole } : null; } finally { eye.off(); }
+  }
+
+  /**
+   * 위에서 곧게 내려다본 구역 [x0, y0, x1, y1](모델 좌표): 칸(`cell` m)마다 가장 위 표면의 높이와 객체 번호(0 = 지형) — 장비 운용(D57)의
+   * 높이 지도. 화면에 보이는 것만 들어간다(숨김·단면 그대로), `without` 은 빼고. 그 구역의 타일을 오차 `detail` m 까지 받아 둔 뒤 그린다.
+   * `peel` 이면 그 네모(모델 좌표)를 여러 번 읽어 뺄 것을 더 찾고(`find` 가 돌려준 객체 — peeled), 마지막 지도에서도 뺀다.
+   * `reveal` 은 화면에서는 숨겨 두었지만 여기서는 있는 것으로 볼 객체(앞서 읽은 결과로 스스로 숨긴 것) — 읽을 때마다 묻는다.
+   * `whole` 이 거짓이면 `maxWait` 안에 타일이 다 오지 않아 거친 단계가 섞인 지도다. `onLeft` 는 기다리는 동안 남은 타일 수.
+   */
+  async lookDown(area: readonly [number, number, number, number], cell: number, { detail = 0.15, without = [], reveal, peel, maxWait = 60000, signal, onLeft }: {
+    detail?: number; without?: Iterable<number>; reveal?: () => Iterable<number>; maxWait?: number; signal?: AbortSignal; onLeft?: (left: number) => void;
+    peel?: { area: readonly [number, number, number, number]; find: (look: (without: Iterable<number>) => HeightMap) => number[] };
+  } = {}): Promise<{ map: HeightMap; peeled: number[]; whole: boolean } | null> {
+    const tiles = this.tiles;
+    if (!tiles || !this.pickMaterial || !this.state) return null;
+    const [x0, y0, x1, y1] = area, w = Math.max(1, Math.round((x1 - x0) / cell)), h = Math.max(1, Math.round((y1 - y0) / cell));
+    const { cam, top, reach, off } = this.above(tiles, [x0, y0, x0 + w * cell, y0 + h * cell], detail);
+    try {
+      const whole = await this.arrive(cam, maxWait, signal, onLeft);
+      if (signal?.aborted || this.tiles !== tiles || !this.pickMaterial) return null;
+      const r = this.renderer;
+      /** 지도의 칸 네모(왼쪽 아래 i, j 와 칸 수)만 그려 읽는다. */
+      const read = (skip: Iterable<number>, i = 0, j = 0, n = w, m = h): HeightMap => {
+        const target = new WebGLRenderTarget(n, m, { depthBuffer: true, stencilBuffer: true }), background = this.scene.background;
+        const pass = (mode: number) => {
+          this.pickMaterial!.uniforms.mode.value = mode;
+          this.pickMaterial!.uniforms.far.value = reach;
+          r.setRenderTarget(target);
+          r.setClearColor(0x000000, 0);
+          r.clear();
+          r.render(this.scene, cam);
+          const out = new Uint8Array(n * m * 4);
+          r.readRenderTargetPixels(target, 0, 0, n, m, out);
+          return out;
+        };
+        let ids!: Uint8Array, depth!: Uint8Array;
+        cam.setViewOffset(w, h, i, h - j - m, n, m);
+        try {
+          this.scene.background = null;
+          this.scene.overrideMaterial = this.pickMaterial;
+          this.state!.without(skip, () => { ids = pass(0); depth = pass(1); }, reveal?.());
+        } finally { this.scene.overrideMaterial = null; this.scene.background = background; r.setRenderTarget(null); target.dispose(); cam.clearViewOffset(); }
+        const map: HeightMap = { x0: x0 + i * cell, y0: y0 + j * cell, cell, w: n, h: m, z: new Float32Array(n * m), id: new Uint32Array(n * m) };
+        for (let k = 0; k < n * m; k++) {
+          const o = k * 4, none = !depth[o] && !depth[o + 1] && !depth[o + 2] && !depth[o + 3];
+          map.z[k] = none ? NaN : top - unpackDepth(depth, o) * reach;
+          map.id[k] = none ? 0 : (ids[o] << 16) | (ids[o + 1] << 8) | ids[o + 2];
+        }
+        return map;
+      };
+      const fixed = [...without];
+      let peeled: number[] = [];
+      if (peel) {
+        const clamp = (v: number, most: number) => Math.min(most, Math.max(0, v)), i0 = clamp(Math.floor((peel.area[0] - x0) / cell), w - 1), j0 = clamp(Math.floor((peel.area[1] - y0) / cell), h - 1);
+        const n = Math.max(1, clamp(Math.ceil((peel.area[2] - x0) / cell), w) - i0), m = Math.max(1, clamp(Math.ceil((peel.area[3] - y0) / cell), h) - j0);
+        peeled = peel.find(more => read([...fixed, ...more], i0, j0, n, m));
+      }
+      return { map: read([...fixed, ...peeled]), peeled, whole };
+    } finally { off(); }
+  }
+
+  /**
+   * 작업계획서의 그림(D57): 곧은(직교) 카메라로 본 `size` m — 얹은 것(장비·부재)과 외곽선까지, 그 크기에 맞는 타일을 받아 둔 뒤 그린다.
+   * JPEG, `clear` 면 빈 곳이 비치는 PNG.
+   * `at` 그림 가운데 · `look` 보는 방향 · `up` 그림의 위쪽(모델 좌표), `depth` 가운데에서 [앞, 뒤]로 그릴 깊이 m, `px` 그림 폭 화소.
+   * `staged` 는 그리는 동안만 장비를 알맞은 자세로 두는 일.
+   */
+  async drawing({ at, look, up, size, depth, px, clear = false, staged = draw => draw(), maxWait = 30000 }: {
+    at: readonly number[]; look: readonly number[]; up: readonly number[]; size: readonly [number, number]; depth: readonly [number, number]; px: number; clear?: boolean;
+    staged?: (draw: () => void) => void; maxWait?: number;
+  }): Promise<Blob | null> {
+    const tiles = this.tiles, [W, H] = size, w = Math.max(1, Math.round(px)), h = Math.max(1, Math.round((px * H) / W));
+    if (!tiles) return null;
+    const cam = new OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.05, depth[0] + depth[1]), eye = at.map((v, i) => v - look[i] * depth[0]), scene = (p: readonly number[]) => this.modelToScene(p[0], p[1], p[2]);
+    cam.position.copy(scene(eye));
+    cam.up.copy(scene(eye.map((v, i) => v + up[i])).sub(cam.position));
+    cam.lookAt(scene(at));
+    cam.updateMatrixWorld();
+    cam.layers.enable(EXTRA_LAYER);
+    // 그림의 한 화소 반만큼 자세하게.
+    const perPx = Math.max(0.03, (W / w) * 1.5) / Math.max(tiles.errorTarget, 0.5);
+    tiles.setCamera(cam);
+    tiles.setResolution(cam, W / perPx, H / perPx);
+    this.needsUpdate = this.dirty = true;
+    try {
+      await this.arrive(cam, maxWait);
+      if (this.tiles !== tiles) return null;
+      const r = this.renderer, pass = new OutlinePass(4), target = new WebGLRenderTarget(w, h), background = this.scene.background, pixels = new Uint8Array(w * h * 4);
+      pass.setSize(w, h);
+      target.texture.colorSpace = SRGBColorSpace;
+      try {
+        this.scene.background = clear ? null : new Color(0xffffff);
+        r.setClearColor(0xffffff, 0);
+        staged(() => pass.render(r, this.scene, cam, undefined, target));
+        r.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+      } finally { this.scene.background = background; r.setRenderTarget(null); target.dispose(); pass.dispose(); }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const g = canvas.getContext('2d');
+      if (!g) return null;
+      const image = g.createImageData(w, h);
+      for (let y = 0; y < h; y++) image.data.set(pixels.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      g.putImageData(image, 0, 0);
+      return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, clear ? 'image/png' : 'image/jpeg', 0.9));
+    } finally {
+      tiles.deleteCamera(cam);
+      this.needsUpdate = this.dirty = true;
+    }
+  }
+
+  /** 화면에 받아 둔 타일에서 그 객체들의 형상만(모델 좌표, 색 포함, userData.ids = 세모꼴마다 객체 번호) — 크레인에 매달 부재. 받은 것이 없으면 null. */
+  objectMesh(ids: ReadonlySet<number>): BufferGeometry | null {
+    if (!this.tiles) return null;
+    const pos: number[] = [], col: number[] = [], of: number[] = [], p = new Vector3(), toModel = this.world.matrixWorld.clone().invert(), m = new Matrix4();
+    this.tiles.group.updateMatrixWorld(true);
+    this.tiles.group.traverseVisible(o => {
+      const mesh = o as Mesh;
+      const feature = mesh.isMesh ? mesh.geometry.getAttribute('_feature_id_0') : null;
+      if (!feature || !mesh.geometry.index) return;
+      const position = mesh.geometry.getAttribute('position'), colour = mesh.geometry.getAttribute('color'), index = mesh.geometry.index;
+      m.multiplyMatrices(toModel, mesh.matrixWorld);
+      for (let i = 0; i < index.count; i += 3) {
+        const id = Math.round(feature.getX(index.getX(i)));
+        if (!ids.has(id)) continue;
+        of.push(id);
+        for (let k = 0; k < 3; k++) {
+          const v = index.getX(i + k);
+          p.fromBufferAttribute(position, v).applyMatrix4(m);
+          pos.push(p.x, p.y, p.z);
+          col.push(colour ? colour.getX(v) : 0.7, colour ? colour.getY(v) : 0.7, colour ? colour.getZ(v) : 0.7);
+        }
+      }
+    });
+    if (!pos.length) return null;
+    const geometry = new StandInGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(col, 3));
+    geometry.computeVertexNormals();
+    geometry.userData.ids = of;
+    return geometry;
+  }
+
+  /** 위험 표시(모델 좌표)를 그린다 — null 이면 지운다. */
+  setMarks(marks: readonly BimMark[] | null): void {
+    this.marks.set(marks, (x, y, z) => this.modelToScene(x, y, z));
+    this.dirty = true;
+  }
+
+  private drawMarks(zoom = 1): void {
+    if (this.marks.empty) return;
+    this.marks.update(this.camera, this.canvas.clientWidth, this.canvas.clientHeight, zoom);
+    const r = this.renderer, planes = r.clippingPlanes, autoClear = r.autoClear;
+    r.clippingPlanes = [];
+    r.autoClear = false;
+    r.setRenderTarget(null);
+    r.render(this.marks.scene, this.camera);
+    r.autoClear = autoClear;
+    r.clippingPlanes = planes;
+  }
+
+  /**
+   * 그 구간을 옆에서: 모델 좌표 상자를 `axis`(모델 좌표 수평 방향 — 교량·터널이 뻗은 쪽)에 수직인 쪽에서 `elevation`° 내려다보며
+   * 화면에 맞춘다. `away`(모델 좌표 점 — 앞을 가리는 쌍둥이 구조물 등)가 있으면 그 반대쪽에서, 없으면 지금 카메라 쪽에서.
+   */
+  frameSide(box: ArrayLike<number>, axis: [number, number] | null, elevation = 28, away: [number, number, number] | null = null, animate = true, leftPx = 0): void {
+    this.setWalk(false);
+    const c = [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2];
+    let ax = axis ?? ((box[3] - box[0]) >= (box[4] - box[1]) ? [1, 0] : [0, 1]);
+    const len = Math.hypot(ax[0], ax[1]) || 1;
+    ax = [ax[0] / len, ax[1] / len];
+    let side: [number, number] = [-ax[1], ax[0]];
+    if (away) {
+      if ((away[0] - c[0]) * side[0] + (away[1] - c[1]) * side[1] > 0) side = [-side[0], -side[1]];
+    } else {
+      const eye = this.sceneToModel(this.camera.position.x, this.camera.position.y, this.camera.position.z);
+      if ((eye[0] - c[0]) * side[0] + (eye[1] - c[1]) * side[1] < 0) side = [-side[0], -side[1]];
+    }
+    const corners = new Box3();
+    for (const x of [box[0], box[3]]) for (const y of [box[1], box[4]]) for (const z of [box[2], box[5]]) corners.expandByPoint(this.modelToScene(x, y, z));
+    const sphere = corners.getBoundingSphere(new Sphere());
+    const fov = (this.camera.fov * Math.PI) / 180, hfov = 2 * Math.atan(Math.tan(fov / 2) * this.camera.aspect);
+    const dist = Math.max(sphere.radius * 1.08 / Math.sin(Math.min(fov, hfov) / 2), 6);
+    const el = (elevation * Math.PI) / 180;
+    const dir = [side[0] * Math.cos(el), side[1] * Math.cos(el), Math.sin(el)];
+    const eyeModel = [c[0] + dir[0] * dist, c[1] + dir[1] * dist, c[2] + dir[2] * dist];
+    this.lookAt(this.modelToScene(eyeModel[0], eyeModel[1], eyeModel[2]), sphere.center.clone(), animate, leftPx);
+  }
+
+  /**
+   * 길게 뻗은 구조물의 토막 하나를 화면 너비에 꽉 차게(옆 위 `elevation` 도에서). 그 토막이 차지하는 화면 세로 범위(0 위 ~ 1 아래)를 돌려준다.
+   * 토막 좌표는 뻗은 방향 u · 옆 v · 높이 z(bimStrips.ts).
+   */
+  frameStrip(s: { axis: [number, number]; u: [number, number]; v: [number, number]; z: [number, number] }, elevation = 24): { top: number; bottom: number } {
+    const [ax, ay] = s.axis, at = (u: number, v: number, z: number) => this.modelToScene(u * ax - v * ay, u * ay + v * ax, z);
+    const mid = (r: [number, number]) => (r[0] + r[1]) / 2, half = (r: [number, number]) => (r[1] - r[0]) / 2;
+    const el = (elevation * Math.PI) / 180, fov = (this.camera.fov * Math.PI) / 180, tan = Math.tan(fov / 2);
+    const tall = half(s.z) * Math.cos(el) + half(s.v) * Math.sin(el), deep = half(s.v) * Math.cos(el) + half(s.z) * Math.sin(el);
+    const dist = Math.max((half(s.u) * 1.03) / (tan * this.camera.aspect), (tall * 1.1) / tan, 4) + deep;
+    this.lookAt(at(mid(s.u), mid(s.v) - Math.cos(el) * dist, mid(s.z) + Math.sin(el) * dist), at(mid(s.u), mid(s.v), mid(s.z)), false);
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    let top = 1, bottom = -1;
+    for (const u of s.u) for (const v of s.v) for (const z of s.z) { const y = at(u, v, z).project(this.camera).y; top = Math.min(top, -y); bottom = Math.max(bottom, -y); }
+    const pad = Math.max(0.04, (bottom - top) * 0.12);
+    return { top: Math.max(0, (top - pad + 1) / 2), bottom: Math.min(1, (bottom + pad + 1) / 2) };
+  }
+
+  /** 지금 화면 그대로의 그림(사진을 여러 장 이어 붙일 때). */
+  grab(): HTMLCanvasElement {
+    this.controls.update(0);
+    this.camera.updateMatrixWorld();
+    this.draw(); // read in this task, before the browser composites
+    this.dirty = true;
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width; out.height = this.canvas.height;
+    out.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    return out;
   }
 
   /** Scene direction of a tileset axis (0 x, 1 y, 2 z / 높이). */
@@ -1497,6 +1822,12 @@ export class TilesViewer {
     return { x: (p.x + 1) / 2 * el.clientWidth, y: (1 - p.y) / 2 * el.clientHeight, distance };
   }
 
+  /** Are all these points (tileset frame) on the canvas, left of a side panel `rightPx` wide? */
+  inView(points: readonly (readonly [number, number, number])[], rightPx = 0): boolean {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    return points.every(([x, y, z]) => { const s = this.toScreen(x, y, z); return !!s && s.x >= 0 && s.x <= w - rightPx && s.y >= 0 && s.y <= h; });
+  }
+
   /** The camera (scene frame) for a viewpoint: where it is and where it looks. */
   getView(): { position: [number, number, number]; target: [number, number, number] } {
     const p = this.camera.position, t = this.controls.getTarget(new Vector3(), false);
@@ -1515,6 +1846,8 @@ export class TilesViewer {
     if (!this.walkState) this.controls.update(0);
     this.camera.updateMatrixWorld();
     this.draw(); // read in this task, before the browser composites (no preserveDrawingBuffer needed)
+    this.drawMarks(1.6); // 위험 표시는 사진에도(단면 손잡이는 빼고) — 휴대폰에서 작게 보여 번호표·선을 크게
+    this.dirty = true; // 다음 화면은 원래 크기로
     const src = this.canvas, scale = Math.min(1, maxWidth / Math.max(1, src.width));
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(src.width * scale)); out.height = Math.max(1, Math.round(src.height * scale));
@@ -1943,6 +2276,7 @@ export class TilesViewer {
     this.dirty = false;
     this.frame = this.draw();
     this.drawOverlay();
+    this.drawMarks();
     this.frames++;
     this.frameTimes.push(now);
     while (this.frameTimes.length > 2 && now - this.frameTimes[0] > 1000) this.frameTimes.shift();

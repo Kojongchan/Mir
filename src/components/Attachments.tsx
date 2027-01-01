@@ -9,6 +9,7 @@ import {
   type Attachment,
 } from '../lib/attachments';
 import { errMessage } from '../lib/errors';
+import { UiIcon } from './icons/UiIcon';
 
 interface Props {
   projectId: string;
@@ -103,7 +104,7 @@ export function Attachments({ projectId, targetType, targetId, canEdit, label = 
                 {isImage(a) && urls[a.id] ? (
                   <img className="attach-thumb" src={urls[a.id]} alt={a.name} />
                 ) : (
-                  <span className="attach-file">📄 {a.name}</span>
+                  <span className="attach-file"><UiIcon name="file-text" size={16} className="ui-inline" />{a.name}</span>
                 )}
               </a>
               {canEdit && <button className="attach-del" onClick={() => onDelete(a)} title="삭제">×</button>}

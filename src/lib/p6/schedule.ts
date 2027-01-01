@@ -22,6 +22,9 @@ export interface P6Wbs {
   path: string;
 }
 
+/** 진도율 기록 하나(누계 %, 그날 작업을 마친 뒤). 공사일보에 적은 값은 applyActuals 가 붙이고, 진행 중 작업의 P6 진척률은 from 'p6'. */
+export interface ProgressMark { date: string; pct: number; from?: 'p6' }
+
 export interface P6Activity {
   /** XER 내부 task_id(파일마다 바뀜 — 저장 키로 쓰지 않는다). */
   taskId: string;
@@ -50,6 +53,10 @@ export interface P6Activity {
   codes: Record<string, string>;
   /** UDF 라벨 → 값(숫자 UDF 는 number). */
   udfs: Record<string, string | number>;
+  /** 진도율 기록(날짜순). 있으면 실적 진척은 기간 비례가 아니라 이 값으로 본다(sim45d/earned.ts). */
+  marks?: readonly ProgressMark[];
+  /** 경간 작업(sim45d/spans.ts 가 펼친 것): 경간·길이(m)·원작업 코드. P6 파일에는 없다. */
+  span?: { id: string; length: number; of: string };
 }
 
 export interface P6Relation {
@@ -68,6 +75,14 @@ export interface P6Schedule {
   wbs: P6Wbs[];
   activities: P6Activity[];
   relations: P6Relation[];
+}
+
+/** 진행 중 작업의 P6 진척률(데이터 기준일 값) — 물리 진척률 방식이면 그 값, 아니면 기간 진척률(1 − 잔여/원래 기간). 0 이면 없음. */
+function p6Mark(t: Record<string, string>, dataDate: string | undefined): ProgressMark | null {
+  if (!t.act_start_date || t.act_end_date || !dataDate) return null;
+  const target = num(t.target_drtn_hr_cnt);
+  const pct = t.complete_pct_type === 'CP_Phys' ? num(t.phys_complete_pct) : target > 0 ? (1 - num(t.remain_drtn_hr_cnt) / target) * 100 : 0;
+  return pct > 0 ? { date: dataDate.slice(0, 10), pct: Math.min(100, Math.round(pct * 10) / 10), from: 'p6' } : null;
 }
 
 /** XER 문서에서 프로젝트 하나를 읽는다(projectId 생략 시 첫 프로젝트). */
@@ -126,6 +141,7 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
   const codeOf = new Map(tasks.map(t => [t.task_id, t.task_code]));
   const activities: P6Activity[] = tasks.map(t => {
     const hpd = calHours.get(t.clndr_id) ?? hoursPerDay;
+    const mark = p6Mark(t, project.last_recalc_date);
     return {
       taskId: t.task_id,
       code: t.task_code,
@@ -146,6 +162,7 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
       constraint: t.cstr_type ? { type: t.cstr_type, date: t.cstr_date || null } : null,
       codes: taskCodes.get(t.task_id) ?? {},
       udfs: taskUdfs.get(t.task_id) ?? {},
+      ...(mark ? { marks: [mark] } : {}),
     };
   });
 
@@ -165,6 +182,37 @@ export function readSchedule(doc: XerDoc, projectId?: string): P6Schedule {
     wbs,
     activities,
     relations,
+  };
+}
+
+/**
+ * 공정표에서 이 대상의 범위만 남긴다 — 노선 전체(설계·용지·노반·궤도…, 수천 작업) XER 에서 한 구조물·한 공구만 쓸 때.
+ * paths = WBS 코드 경로(P6Wbs.path, 예 '31.1.C5.C') 여러 개. 그 아래 작업과, 양쪽이 모두 남은 관계만 남긴다. WBS 표는 위쪽 단계까지 둔다.
+ * 하나도 맞지 않으면 null — 전체를 대신 쓰면 노선 전체의 숫자가 이 대상 것처럼 나온다.
+ */
+export function scopeXer(doc: XerDoc, paths: readonly string[]): { doc: XerDoc; missed: string[] } | null {
+  if (!paths.length) return { doc, missed: [] };
+  const s = readSchedule(doc);
+  const byId = new Map(s.wbs.map(w => [w.id, w])), known = new Set(s.wbs.map(w => w.path));
+  const missed = paths.filter(p => !known.has(p)), want = paths.filter(p => known.has(p));
+  if (!want.length) return null;
+  const inside = (path: string) => want.some(p => path === p || path.startsWith(`${p}.`));
+  const tasks = new Set(s.activities.filter(a => inside(a.wbsPath)).map(a => a.taskId));
+  const wbs = new Set<string>();
+  for (const w of s.wbs) if (inside(w.path) || w.path === '') for (let x: P6Wbs | undefined = w; x && !wbs.has(x.id); x = x.parentId ? byId.get(x.parentId) : undefined) wbs.add(x.id);
+  const keep: Record<string, [string, ReadonlySet<string>][]> = {
+    PROJWBS: [['wbs_id', wbs]], TASK: [['task_id', tasks]], TASKACTV: [['task_id', tasks]], TASKRSRC: [['task_id', tasks]], TASKMEMO: [['task_id', tasks]],
+    TASKPRED: [['task_id', tasks], ['pred_task_id', tasks]], UDFVALUE: [['fk_id', tasks]],
+  };
+  return {
+    missed,
+    doc: {
+      header: doc.header,
+      tables: doc.tables.map(t => {
+        const rules = keep[t.name]?.map(([f, set]) => [t.fields.indexOf(f), set] as const).filter(([i]) => i >= 0);
+        return rules?.length ? { ...t, rows: t.rows.filter(r => rules.every(([i, set]) => set.has(r[i]))) } : t;
+      }),
+    },
   };
 }
 
@@ -237,6 +285,8 @@ export function diffSchedules(before: P6Schedule, after: P6Schedule): ScheduleDi
 
 export interface DraftWbs {
   code: string;
+  /** XER 의 WBS 코드(형제 안에서만 다르면 된다). 없으면 code. */
+  short?: string;
   name: string;
   /** 상위 WBS 코드(없으면 프로젝트 바로 아래). */
   parent?: string;
@@ -258,6 +308,8 @@ export interface DraftActivity {
   notBefore?: string;
   /** 작업 금지 기간(YYYY-MM-DD, 끝 날 미포함). 걸치면 기간 뒤로 밀고, P6 에는 밀린 시작일을 CS_MSOA 로 쓴다. */
   blocked?: { from: string; to: string }[];
+  /** 이미 정해진 날짜(엑셀 공정표, YYYY-MM-DD) — 모든 작업에 있으면 CPM 으로 매기지 않고 그대로 쓴다. pct 는 기준일의 진도율(누계 %). */
+  dates?: { start: string; finish: string; actualStart?: string; actualFinish?: string; pct?: number };
 }
 
 export interface DraftRelation {
@@ -268,7 +320,7 @@ export interface DraftRelation {
 }
 
 export interface DraftSchedule {
-  project: { code: string; name: string; start: string /* YYYY-MM-DD */ };
+  project: { code: string; name: string; start: string /* YYYY-MM-DD */; /** 데이터 기준일(없으면 시작일). */ dataDate?: string };
   wbs: DraftWbs[];
   activities: DraftActivity[];
   relations: DraftRelation[];
@@ -306,17 +358,21 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
   else put('OBS', [{ obs_id: '1', parent_obs_id: '', seq_num: '0', obs_name: 'Enterprise', obs_descr: '' }]);
   const obsId = records(obs)[0]?.obs_id ?? '1';
 
-  // 날짜(CPM)
-  const { cpm, rels } = draftCpm(draft);
+  // 날짜: 정해져 있으면(엑셀 공정표) 그대로, 아니면 CPM
+  const dated = draft.activities.length > 0 && draft.activities.every(a => a.dates);
+  const { cpm, rels } = dated
+    ? { cpm: null, rels: draft.relations.map(r => ({ pred: r.pred, succ: r.succ, type: r.type ?? 'FS', lag: r.lagDays ?? 0 }) as CpmRelation) }
+    : draftCpm(draft);
   const startOf = (offset: number) => `${addDays(draft.project.start, offset)} ${WORK_START}`;
   const endOf = (offset: number, dur: number) => (dur > 0 ? `${addDays(draft.project.start, offset - 1)} ${WORK_END}` : startOf(offset));
   const projectStart = startOf(0);
-  const projectEnd = cpm.duration > 0 ? `${addDays(draft.project.start, cpm.duration - 1)} ${WORK_END}` : projectStart;
+  const projectEnd = !cpm ? `${draft.activities.reduce((m, a) => (a.dates!.finish > m ? a.dates!.finish : m), draft.project.start)} ${WORK_END}`
+    : cpm.duration > 0 ? `${addDays(draft.project.start, cpm.duration - 1)} ${WORK_END}` : projectStart;
 
   put('PROJECT', [{
     ...PROJECT_DEFAULTS,
     proj_id: PROJ, proj_short_name: draft.project.code, clndr_id: cal.id,
-    plan_start_date: projectStart, last_recalc_date: projectStart, scd_end_date: projectEnd, add_date: now,
+    plan_start_date: projectStart, last_recalc_date: draft.project.dataDate ? `${draft.project.dataDate} ${WORK_END}` : projectStart, scd_end_date: projectEnd, add_date: now,
   }]);
   tables.push(...cal.tables);
 
@@ -328,7 +384,7 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
     { ...WBS_DEFAULTS, wbs_id: ROOT_WBS, proj_id: PROJ, obs_id: obsId, seq_num: 0, proj_node_flag: 'Y', wbs_short_name: draft.project.code, wbs_name: draft.project.name, parent_wbs_id: '' },
     ...draft.wbs.map((w, i) => ({
       ...WBS_DEFAULTS, wbs_id: wbsIds.get(w.code), proj_id: PROJ, obs_id: obsId, seq_num: (i + 1) * 10, proj_node_flag: 'N',
-      wbs_short_name: w.code, wbs_name: w.name, parent_wbs_id: (w.parent && wbsIds.get(w.parent)) || ROOT_WBS,
+      wbs_short_name: w.short ?? w.code, wbs_name: w.name, parent_wbs_id: (w.parent && wbsIds.get(w.parent)) || ROOT_WBS,
     })),
   ]);
 
@@ -383,20 +439,35 @@ export function buildXer(draft: DraftSchedule, template?: XerDoc): XerDoc {
   // 작업
   const taskIds = new Map(draft.activities.map((a, i) => [a.code, String(1001 + i)]));
   put('TASK', draft.activities.map(a => {
-    const t = cpm.times.get(a.code)!;
-    const dur = a.milestone ? 0 : a.durationDays;
-    const es = startOf(t.es), ef = endOf(t.ef, dur), ls = startOf(t.ls), lf = endOf(t.lf, dur);
     if (!wbsIds.has(a.wbs)) throw new Error(`작업 ${a.code}: 없는 WBS '${a.wbs}'`);
-    return {
+    const dur = a.milestone ? 0 : a.durationDays;
+    const ids = {
       ...TASK_DEFAULTS,
       task_id: taskIds.get(a.code), proj_id: PROJ, wbs_id: wbsIds.get(a.wbs), clndr_id: cal.id,
       task_type: a.milestone === 'start' ? 'TT_Mile' : a.milestone === 'finish' ? 'TT_FinMile' : 'TT_Task',
-      task_code: a.code, task_name: a.name,
+      task_code: a.code, task_name: a.name, target_drtn_hr_cnt: hours(dur, hpd), create_date: now, update_date: now,
+    };
+    if (!cpm) {
+      const d = a.dates!, at = a.milestone === 'start' ? WORK_START : WORK_END;
+      const s = `${d.start} ${a.milestone === 'finish' ? WORK_END : WORK_START}`, f = `${d.finish} ${at}`;
+      const as = d.actualStart ? `${d.actualStart} ${WORK_START}` : '', af = d.actualFinish ? `${d.actualFinish} ${WORK_END}` : '';
+      const pct = af ? 100 : d.pct ?? 0;
+      return {
+        ...ids, total_float_hr_cnt: '', status_code: af ? 'TK_Complete' : as ? 'TK_Active' : 'TK_NotStart',
+        ...(pct > 0 ? { complete_pct_type: 'CP_Phys', phys_complete_pct: String(pct) } : {}),
+        remain_drtn_hr_cnt: hours(af ? 0 : dur * (1 - pct / 100), hpd),
+        act_start_date: as || (af ? af : ''), act_end_date: af,
+        early_start_date: s, early_end_date: f, restart_date: s, reend_date: f, target_start_date: s, target_end_date: f,
+      };
+    }
+    const t = cpm.times.get(a.code)!;
+    const es = startOf(t.es), ef = endOf(t.ef, dur), ls = startOf(t.ls), lf = endOf(t.lf, dur);
+    return {
+      ...ids,
       ...(a.notBefore || a.blocked?.length ? { cstr_type: 'CS_MSOA', cstr_date: es } : {}),
-      total_float_hr_cnt: hours(t.float, hpd), remain_drtn_hr_cnt: hours(dur, hpd), target_drtn_hr_cnt: hours(dur, hpd),
+      total_float_hr_cnt: hours(t.float, hpd), remain_drtn_hr_cnt: hours(dur, hpd),
       early_start_date: es, early_end_date: ef, late_start_date: ls, late_end_date: lf,
       restart_date: es, reend_date: ef, target_start_date: es, target_end_date: ef, rem_late_start_date: ls, rem_late_end_date: lf,
-      create_date: now, update_date: now,
     };
   }));
 

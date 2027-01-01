@@ -23,6 +23,8 @@ export interface LinkObject {
   comment?: string;
   /** IFC 분류(IfcBeam 등) — IFC 로 받은 모델에만. */
   ifcClass?: string;
+  /** 위치로 찾은 경간 번호(spans.ts objectSpans) — 이름에 경간이 없는 모델. */
+  span?: number;
 }
 
 export type LinkPart = 'special' | 'deck' | 'bearing' | 'coping' | 'foundation' | 'abutment' | 'pier' | 'girder';
@@ -44,11 +46,11 @@ export interface LinkResult {
 // 부위 판정 순서가 중요: '교각 P2 말뚝'·'교대 A1 버림콘크리트' 는 기초, '하로교 공동구' 는 상판, '상선 교좌 P01' 은 받침.
 const PART_RULES: [LinkPart, RegExp][] = [
   ['deck', /공동구|방호벽|레벨링|슬래브/],
-  ['special', /하로교|하교로|사재교/],
+  ['special', /하로교|하교로|사재교|상현재|하로U/i], // 상현재·하로U 는 사재교·하로교의 부재 이름
   ['bearing', /받침|교좌/],
   ['coping', /코핑/],
   ['foundation', /말뚝|파일|PHC|기초|현장타설|버림/i], // 버림콘크리트는 기초 작업에 든다
-  ['abutment', /교대/],
+  ['abutment', /교대|드래그\s*플레이트/],
   ['pier', /교각|기둥/],
   ['girder', /거더|WPC|PSC|가로보|거치/i],
 ];
@@ -134,7 +136,7 @@ export function autoLink(objects: LinkObject[], activities: LinkActivity[]): Lin
       const pref = hit.filter(a => /말뚝/.test(a.n) === pile);
       if (pref.length) hit = pref;
     }
-    const span = rule.atPlace ? null : spanOf(label) ?? spanOf(comment) ?? spanOf(name);
+    const span = rule.atPlace ? null : spanOf(label) ?? spanOf(comment) ?? o.span ?? spanOf(name);
     if (hit.length > 1 && span !== null) {
       const inSpan = hit.filter(a => a.spans && span >= a.spans.lo && span <= a.spans.hi);
       if (inSpan.length) hit = inSpan;
@@ -144,7 +146,7 @@ export function autoLink(objects: LinkObject[], activities: LinkActivity[]): Lin
     }
     return hit.length
       ? none(`${LINK_PART_LABEL[part]}: 작업 후보 ${hit.length}개`, hit.map(a => a.code))
-      : none(`${LINK_PART_LABEL[part]}${place ? ` ${place}` : ''}: 맞는 작업 없음`);
+      : none(`${LINK_PART_LABEL[part]}${place ? ` ${place}` : ''}: 대응 작업 없음`);
   });
 }
 

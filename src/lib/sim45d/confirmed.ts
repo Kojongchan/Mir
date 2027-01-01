@@ -39,13 +39,13 @@ export type ConfirmedSource =
 /** 지금 확정 공정표가 무엇인가 — P6 수정본이 우선. 둘 다 없으면 null. */
 export function confirmedSource(data: SetupData): ConfirmedSource | null {
   const f = data.files.p6?.[0];
-  if (f) return { kind: 'p6', file: f, label: `올린 P6 공정표 ${f.name}` };
+  if (f) return { kind: 'p6', file: f, label: `등록 공정표 ${f.name}` };
   const a = data.plan?.adopted;
   if (a && data.site && data.plan?.start) return { kind: 'draft', title: a.title, at: a.at, label: `채택한 개략 IPS(${a.title})` };
   return null;
 }
 
-export const NO_CONFIRMED = '확정 공정표가 아직 없습니다 — 4단계 개략 IPS 에서 안을 채택하거나, 이미 짠(또는 P6 에서 고친) 공정표를 5단계에 올리세요.';
+export const NO_CONFIRMED = '확정 공정표가 없습니다 — 4단계 개략 IPS 에서 안을 채택하거나, 기작성(또는 P6에서 수정한) 공정표를 5단계에 등록하세요.';
 
 /** 채택안 공정표(P6 와 같은 형태 — 검토·BIM 연결·4D 가 그대로 쓴다). raw: 엔진 코드 그대로(6단계 코드 맞춤용). */
 export function adoptedSchedule(data: SetupData, opts: { raw?: boolean } = {}): P6Schedule | null {

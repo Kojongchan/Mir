@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
+import { UiIcon } from '../components/icons/UiIcon';
 import { useProjectRole, ROLE_LABEL } from '../auth/useProjectRole';
 import { errMessage } from '../lib/errors';
 import {
@@ -32,6 +34,9 @@ export function ProjectMembers() {
 
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [users, setUsers] = useState<ProfileRow[]>([]);
+  // 사용자 명부는 멤버 목록보다 늦게 온다 — 그동안 이름 자리에 내부 번호가 보이지 않게.
+  const [named, setNamed] = useState(false);
+  const [listed, setListed] = useState(false);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -42,11 +47,13 @@ export function ProjectMembers() {
   const [nu, setNu] = useState({ username: '', fullName: '', password: '', role: 'viewer' as MemberRole });
 
   const reload = () => {
-    listMembers(projectId).then(setMembers).catch(() => setMembers([]));
-    listAssignableUsers(projectId).then((r) => setUsers(r.users)).catch(() => setUsers([]));
+    listMembers(projectId).then(setMembers).catch((e) => { setMembers([]); setMsg(`구성원을 불러오지 못했습니다: ${errMessage(e)}`); }).finally(() => setListed(true));
+    listAssignableUsers(projectId).then((r) => setUsers(r.users)).catch((e) => { setUsers([]); setMsg(`사용자 명부를 불러오지 못했습니다: ${errMessage(e)}`); }).finally(() => setNamed(true));
   };
 
   useEffect(() => {
+    setNamed(false);
+    setListed(false);
     if (canManage) reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, canManage]);
@@ -79,7 +86,7 @@ export function ProjectMembers() {
         role: nu.role,
       });
       setNu({ username: '', fullName: '', password: '', role: 'viewer' });
-      ok('새 사용자를 만들고 이 프로젝트에 배정했습니다.');
+      ok('신규 사용자를 등록하고 이 프로젝트에 배정했습니다.');
       reload();
     } catch (e) { err(e); } finally { setBusy(false); }
   };
@@ -144,7 +151,7 @@ export function ProjectMembers() {
 
       {/* 신규 계정 생성 + 배정 */}
       <section className="admin-card">
-        <h3 style={{ marginTop: 0, fontSize: 14 }}>신규 사용자 만들기 (이 프로젝트에 배정)</h3>
+        <h3 style={{ marginTop: 0, fontSize: 14 }}>신규 사용자 등록 (이 프로젝트에 배정)</h3>
         <div className="admin-form-row">
           <input placeholder="아이디 (한글 가능)" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
           <input placeholder="표시이름" value={nu.fullName} onChange={(e) => setNu({ ...nu, fullName: e.target.value })} />
@@ -175,10 +182,10 @@ export function ProjectMembers() {
               {members.map((m) => {
                 const u = usersById.get(m.user_id);
                 const sys = !!u?.is_admin;
-                const displayName = u?.full_name || u?.username || m.user_id.slice(0, 8);
+                const displayName = u?.full_name || u?.username || (named ? `이름 없음(${m.user_id.slice(0, 8)})` : null);
                 return (
                   <tr key={m.user_id}>
-                    <td>{displayName}{sys && <span className="tag tag-sysadmin">시스템 관리자</span>}</td>
+                    <td>{displayName ?? <span className="skeleton member-name" role="status" aria-label="이름 불러오는 중" />}{sys && <span className="tag tag-sysadmin">시스템 관리자</span>}</td>
                     <td>
                       <input
                         className="member-org-input"
@@ -206,7 +213,7 @@ export function ProjectMembers() {
                     </td>
                     <td className="right nowrap">
                       {sys ? (
-                        <span className="muted" title="시스템 관리자는 Supabase에서만 관리">🔒</span>
+                        <span className="muted" title="시스템 관리자는 Supabase에서만 관리">시스템 관리자</span>
                       ) : (
                         <>
                           <button onClick={() => rename(u!)} disabled={!u}>아이디 변경</button>
@@ -218,7 +225,8 @@ export function ProjectMembers() {
                   </tr>
                 );
               })}
-              {members.length === 0 && <tr><td colSpan={5}><EmptyState compact icon="👥" title="배정된 멤버가 없습니다" desc="아래에서 사용자를 배정하세요." /></td></tr>}
+              {!listed && <tr><td colSpan={5}><LoadingRows label="구성원 불러오는 중" /></td></tr>}
+              {listed && members.length === 0 && <tr><td colSpan={5}><EmptyState compact icon={<UiIcon name="user" size={26} />} title="배정된 멤버가 없습니다" desc="위에서 사용자를 배정하세요." /></td></tr>}
             </tbody>
           </table>
         </div>

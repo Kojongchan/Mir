@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { buildFolderTree, type Folder } from '../../lib/cde';
+import { UiIcon } from '../icons/UiIcon';
 
 interface Props {
   folders: Folder[];
@@ -27,7 +28,7 @@ export function FolderTree({ folders, selectedId, onSelect, rootLabel = '전체 
             className={`cde-tree-node${selectedId === null ? ' is-active' : ''}`}
             onClick={() => onSelect(null)}
           >
-            <span className="cde-tree-ico">🗂</span>
+            <span className="cde-tree-ico"><UiIcon name="folder" size={16} /></span>
             <span className="cde-tree-label">{rootLabel}</span>
           </button>
         )}
@@ -92,7 +93,7 @@ function Node({
           onClick={() => onSelect(folder.id)}
           title={folder.name}
         >
-          <span className="cde-tree-ico">📁</span>
+          <span className="cde-tree-ico"><UiIcon name="folder" size={16} /></span>
           <span className="cde-tree-label">{folder.name}</span>
         </button>
       </div>

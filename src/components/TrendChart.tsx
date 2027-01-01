@@ -30,7 +30,7 @@ export interface TrendSeries {
 }
 
 interface Props {
-  data: Record<string, string | number>[];
+  data: Record<string, string | number | null>[];
   /** Field holding the x label (e.g. 'YYYY-MM'). */
   x: string;
   series: TrendSeries[];

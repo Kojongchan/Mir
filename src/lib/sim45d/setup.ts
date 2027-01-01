@@ -2,7 +2,10 @@
 // 순서는 실제 업무 순서: 설계현황 → AI 개략 IPS → P6 보완 → 확정 IPS 로 BIM 속성 부여 → 4D/5D.
 // 자료는 자료관리(ACC) 파일을 가리킨다(파일 자체는 ACC 에, 여기에는 어느 파일인지만).
 import type { BridgeSite, CriticalPoint, Levers, RateKey, Support } from '../p6/bridgePlan';
+import type { SheetMap } from '../p6/sheet';
 import type { QtySplitData } from './qtySplit';
+import type { QtyCheck } from './qtyCheck';
+import type { SpanPlan } from './spans';
 
 export type StepKey = 'target' | 'files' | 'design' | 'draft' | 'p6' | 'link' | 'export' | 'sim' | 'report';
 
@@ -52,35 +55,35 @@ export const SLOTS: SlotDef[] = [
   { key: 'qtoSummary', step: 'files', label: '개소별·자재 집계표', hint: '수량산출서 안에 있으면 생략', need: 'optional', accept: [...DOCS, ...SHEETS], multiple: true },
   { key: 'boq', step: 'files', label: '산출내역서', hint: '5D 공사비(엑셀)', need: 'recommended', accept: SHEETS, multiple: false },
   { key: 'model', step: 'files', label: 'BIM 모델', hint: 'ACC 에 올린 모델(상선·하선처럼 여러 개 가능) — 6단계 연결·물량 대사', need: 'required', accept: MODELS, multiple: true },
-  { key: 'viewModel', step: 'files', label: '4D 화면 모델', hint: '3D 화면이 준비된 현장 통합 모델(예: 5공구_통합모델.nwd) — 8단계 4D 를 이 모델로 봄. 비우면 BIM 모델을 엶', need: 'optional', accept: MODELS, multiple: false },
+  { key: 'viewModel', step: 'files', label: '4D 화면 모델', hint: '3D 화면이 준비된 현장 통합 모델(예: 5공구_통합모델.nwd) — 8단계 4D 에 이 모델을 사용. 미선택 시 BIM 모델 사용', need: 'optional', accept: MODELS, multiple: false },
   { key: 'ipsStandard', step: 'files', label: 'IPS 구성 표준·WBS 정의서', hint: '공단 표준(개략 IPS 의 틀)', need: 'recommended', accept: [...DOCS, ...SHEETS, 'pptx'], multiple: true },
-  { key: 'p6', step: 'p6', label: 'P6 공정표 올리기', hint: '사람이 이미 짠 공정표가 있거나 P6 에서 고쳤을 때 — 올리면 이것이 확정 공정표, 안 올리면 4단계 채택안', need: 'optional', accept: ['xer', ...SHEETS], multiple: false },
+  { key: 'p6', step: 'p6', label: '공정표 등록', hint: '기작성 공정표(P6 XER · 엑셀)가 있거나 P6 에서 수정한 경우 — 등록 시 확정 공정표로 사용, 미등록 시 4단계 채택안 사용', need: 'optional', accept: ['xer', ...SHEETS], multiple: false },
 ];
 
 export const STEPS: StepDef[] = [
-  { key: 'target', title: '대상 선택', short: '대상', desc: '공정·공사비를 만들 구조물을 고르고, 진행 방식을 정합니다.', built: true, needs: [],
-    guide: '대상(예: 연제교 상선)을 고르거나 추가합니다. 공정표를 새로 만들지, 이미 짠 공정표를 올려 검토할지 고르면 필요 없는 단계는 건너뜁니다.' },
-  { key: 'files', title: '자료 준비', short: '자료', desc: '필요한 자료를 자료관리에서 고르거나 지금 올립니다.', built: true, needs: ['overview', 'plan', 'bridgeDesign', 'drawings', 'qto', 'qtoSummary', 'boq', 'model', 'viewModel', 'ipsStandard'],
-    guide: '칸마다 자료관리(ACC) 파일을 고릅니다. 필수(시공계획·수량산출서·BIM 모델)를 고르면 완료 — 권장 자료(도면·내역서 등)는 AI 가 근거를 찾는 데 씁니다.' },
-  { key: 'design', title: '설계현황', short: '설계현황', desc: '구조물·개소(A1, P1…, 경간)·말뚝·교각 높이를 표로 만들고 확인합니다(수량산출서·도면에서 AI 로 채우기).', built: true, needs: ['qto', 'qtoSummary', 'drawings', 'bridgeDesign', 'overview'],
-    guide: '개소 표를 만들고(직접 또는 AI) 말뚝·기초·교각 기둥 높이를 근거와 함께 채운 뒤 저장하면 완료. 개략 IPS 의 수량이 됩니다.',
-    skippable: '이미 짠 공정표를 올려 검토만 할 때(개략 IPS 를 만들지 않음)' },
+  { key: 'target', title: '대상 선택', short: '대상', desc: '공정·공사비를 산정할 구조물을 선택하고 진행 방식을 정합니다.', built: true, needs: [],
+    guide: '대상(예: 연제교 상선)을 선택하거나 추가합니다. 공정표 신규 작성 또는 기작성 공정표 검토를 선택하면 불필요한 단계는 생략합니다.' },
+  { key: 'files', title: '자료 준비', short: '자료', desc: '필요한 자료를 자료관리에서 선택하거나 업로드합니다.', built: true, needs: ['overview', 'plan', 'bridgeDesign', 'drawings', 'qto', 'qtoSummary', 'boq', 'model', 'viewModel', 'ipsStandard'],
+    guide: '항목별로 자료관리(ACC) 파일을 선택합니다. 필수(시공계획·수량산출서·BIM 모델)를 선택하면 완료 — 권장 자료(도면·내역서 등)는 AI 가 근거를 찾는 데 사용합니다.' },
+  { key: 'design', title: '설계현황', short: '설계현황', desc: '구조물·개소(A1, P1…, 경간)·말뚝·교각 높이를 표로 작성하고 확인합니다(수량산출서·도면에서 AI 로 작성 가능).', built: true, needs: ['qto', 'qtoSummary', 'drawings', 'bridgeDesign', 'overview'],
+    guide: '개소 표를 작성하고(직접 또는 AI) 말뚝·기초·교각 기둥 높이를 근거와 함께 입력한 뒤 저장하면 완료. 개략 IPS 의 수량으로 사용합니다.',
+    skippable: '기작성 공정표 검토만 진행하는 경우(개략 IPS 미작성)' },
   { key: 'draft', title: 'AI 개략 IPS', short: '개략 IPS', desc: '과업시작일 기준 3안 또는 종료일 맞춤. 공기 = 수량 × 단위공기(출처), 크리티컬 포인트는 제약으로.', built: true, needs: ['qto', 'plan', 'ipsStandard'],
-    guide: '과업시작일을 넣고 「공정표 만들기」 → 안을 비교해 「이 안으로 확정」하면 완료. 확정한 안이 확정 공정표입니다(P6 업로드 불필요).',
-    skippable: '이미 짠 공정표를 5단계에 올릴 때' },
-  { key: 'p6', title: 'P6 검토', short: 'P6 검토', desc: '확정 공정표(4단계 채택안, 또는 올린 P6 공정표)를 선후행·구조 순서 역전과 표준 위반으로 검토합니다.', built: true, needs: ['p6'],
-    guide: '사람이 이미 짠 공정표가 있거나 채택안을 P6 에서 고쳤으면 여기에 올립니다(올리면 그것이 확정). 안 올리면 채택안을 검토합니다. 「확정 공정표 열어서 검토」로 결과와 AI 설명을 봅니다.',
-    skippable: '채택안을 그대로 쓰고 검토를 나중에 할 때' },
-  { key: 'link', title: 'BIM 연결', short: 'BIM 연결', desc: '확정 IPS 의 Activity ID 를 객체에 붙입니다(규칙 → 남는 것 AI). 모델의 기존 코드와 비교합니다.', built: true, needs: ['model', 'p6'],
-    guide: '모델과 대상 WBS 를 고르면 규칙이 붙이고, 남은 객체는 AI·사람이 고릅니다. 저장하면 완료(4D 색칠·5D 배분에 씀).',
-    skippable: '4D/5D 없이 공정표만 필요할 때' },
-  { key: 'export', title: '모델 반영', short: '모델 반영', desc: '확정 공정표의 코드·일자를 객체별 공단 BIM 속성(A3 코드·A5 계획일)으로 넣을 파일을 만들고, 원본에 적용해 다시 올리면 반영을 확인합니다.', built: true, needs: ['model', 'p6'],
-    guide: '반영 CSV 와 Dynamo 스크립트를 받아 Revit 원본(RVT)에 적용 → 저장 → 2단계에서 같은 이름으로 다시 올림(새 버전) → 「반영 확인」에서 모두 같으면 완료. 플랫폼은 모델을 직접 고치지 않습니다.',
-    skippable: '모델에 코드·일자를 넣지 않고 플랫폼 안에서만 4D/5D 를 볼 때' },
-  { key: 'sim', title: '4D/5D', short: '4D/5D', desc: '3D 에서 기준일의 시공 상태와 공사비를 봅니다.', built: true, needs: [],
-    guide: '시트를 접고 3D 와 하단 공정 막대로 기준일의 시공 상태를 봅니다.' },
+    guide: '과업시작일을 입력하고 「공정표 작성」 → 안을 비교해 「이 안으로 확정」하면 완료. 확정한 안이 확정 공정표입니다(P6 업로드 불필요).',
+    skippable: '기작성 공정표를 5단계에 등록하는 경우' },
+  { key: 'p6', title: '공정표 검토', short: '공정표 검토', desc: '확정 공정표(4단계 채택안 또는 등록한 P6 · 엑셀 공정표)의 선후행·시공 순서 역전과 표준 위반을 검토합니다.', built: true, needs: ['p6'],
+    guide: '기작성 공정표가 있거나 채택안을 P6 에서 수정한 경우 여기에 등록합니다(등록 시 확정 공정표로 사용). 미등록 시 채택안을 검토합니다. 「확정 공정표 열어서 검토」에서 결과와 AI 설명을 확인합니다.',
+    skippable: '채택안을 그대로 사용하고 검토를 이후에 진행하는 경우' },
+  { key: 'link', title: 'BIM 연결', short: 'BIM 연결', desc: '확정 IPS 의 Activity ID 를 객체에 연결합니다(규칙 → 미연결분 AI). 모델의 기존 코드와 비교합니다.', built: true, needs: ['model', 'p6'],
+    guide: '모델과 대상 WBS 를 선택하면 규칙으로 자동 연결하고, 미연결 객체는 AI 또는 담당자가 지정합니다. 저장하면 완료(4D 표시·5D 배분에 사용).',
+    skippable: '4D/5D 없이 공정표만 필요한 경우' },
+  { key: 'export', title: '모델 반영', short: '모델 반영', desc: '확정 공정표의 코드·일자를 객체별 공단 BIM 속성(A3 코드·A5 계획일)으로 입력할 파일을 작성하고, 원본에 적용해 다시 업로드하면 반영 여부를 확인합니다.', built: true, needs: ['model', 'p6'],
+    guide: '반영 CSV 와 Dynamo 스크립트를 다운로드해 Revit 원본(RVT)에 적용 → 저장 → 2단계에서 같은 파일명으로 업로드(새 버전) → 「반영 확인」에서 모두 일치하면 완료. 플랫폼은 모델을 직접 수정하지 않습니다.',
+    skippable: '모델에 코드·일자를 반영하지 않고 플랫폼에서만 4D/5D 를 사용하는 경우' },
+  { key: 'sim', title: '4D/5D', short: '4D/5D', desc: '3D 모델에서 기준일의 시공 상태와 공사비를 확인합니다.', built: true, needs: [],
+    guide: '시트를 접고 3D 모델과 하단 공정 막대에서 기준일의 시공 상태를 확인합니다.' },
   { key: 'report', title: '검증·질의', short: '검증', desc: '검토·연결 요약, 작업일보 실적 제안, 내역 분류, 공정·공사비 질의.', built: true, needs: ['p6', 'boq'],
-    guide: '검토·연결 요약과 저장 기록을 보고, 작업일보 실적 제안·내역 분류·질의를 합니다.' },
+    guide: '검토·연결 요약과 저장 이력을 확인하고, 작업일보 실적 제안·내역 분류·질의를 진행합니다.' },
 ];
 
 export const slotDef = (key: SlotKey): SlotDef => SLOTS.find(s => s.key === key)!;
@@ -178,6 +181,16 @@ export interface SetupData {
   skipped?: StepKey[];
   /** 7단계 마지막 반영 확인(모델 현재 값 ↔ 반영할 값). */
   modelSync?: ModelSyncCheck;
+  /** 올린 공정표가 엑셀일 때 사람이 확인한 열 맞춤(p6/sheet.ts). 없으면 짐작한 대로 읽는다. */
+  p6Sheet?: SheetMap;
+  /** 올린 공정표에서 이 대상이 쓰는 범위 — WBS 코드 경로(예 '31.1.C5.C'). 없으면 공정표 전체. */
+  p6Scope?: string[];
+  /** 노선에 하나뿐인 거더 거치·공동구 작업을 경간 작업으로 펼치는 계획(spans.ts). 없으면 공정표 그대로. */
+  spans?: SpanPlan;
+  /** 산출서 ↔ 모델 수량 차이에 대한 사람의 판정(qtyCheck.ts). */
+  qtyChecks?: Record<string, QtyCheck>;
+  /** 마지막으로 견줬을 때 남은 것(기성 마감 전에 알린다 — 모델을 다시 읽지 않고). */
+  qtyOpen?: { at: string; off: number; todo: number };
 }
 
 export interface ModelSyncCheck {
@@ -270,11 +283,41 @@ export function normalizeSetup(raw: unknown): SetupData {
         ...(l.cols && typeof l.cols === 'object' ? { cols: Object.fromEntries(Object.entries(l.cols).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))) } : {}),
         ...(typeof l.page === 'number' ? { page: l.page } : {}), ...(Array.isArray(l.path) ? { path: l.path.filter(p => typeof p === 'string') } : {}),
         ...(typeof l.note === 'string' && l.note ? { note: l.note } : {}),
+        ...(l.at && typeof l.at === 'object' ? { at: l.at, by: l.by && typeof l.by === 'object' ? l.by : {} } : {}),
       })),
       shares: qs.shares && typeof qs.shares === 'object' ? Object.fromEntries(Object.entries(qs.shares).filter(([, v]) => v && Number.isFinite(v.share) && v.share >= 0 && v.share <= 1)) : {},
       ...(qs.overrides && typeof qs.overrides === 'object' ? { overrides: qs.overrides } : {}),
+      ...(qs.base === '상선' || qs.base === '하선' ? { base: qs.base } : {}),
+      ...(num(qs.total) > 0 ? { total: qs.total } : {}),
+      ...(qs.place && typeof qs.place.source === 'string' && qs.place.lines && typeof qs.place.lines === 'object' ? { place: qs.place } : {}),
     };
   }
+  const sm = r.p6Sheet as SheetMap | undefined;
+  if (sm && typeof sm.sheet === 'string' && Number.isInteger(sm.header) && sm.header >= 0 && sm.cols && typeof sm.cols === 'object') {
+    out.p6Sheet = {
+      sheet: sm.sheet, header: sm.header, headerRows: sm.headerRows === 2 ? 2 : 1,
+      cols: Object.fromEntries(Object.entries(sm.cols).filter(([, v]) => typeof v === 'string')),
+      groups: Array.isArray(sm.groups) ? sm.groups.filter(g => typeof g === 'string') : [],
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(sm.dataDate ?? '') ? { dataDate: sm.dataDate } : {}),
+    };
+  }
+  if (Array.isArray(r.p6Scope)) {
+    const ok = (r.p6Scope as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 50);
+    if (ok.length) out.p6Scope = ok;
+  }
+  const sp = r.spans as SpanPlan | undefined;
+  if (sp && Array.isArray(sp.items) && sp.acts && typeof sp.acts === 'object') {
+    const items = sp.items.filter(x => x && typeof x.id === 'string' && /^S\d+$/.test(x.id) && Number(x.length) > 0).map(x => ({ id: x.id, length: Number(x.length) }));
+    const acts = Object.fromEntries(Object.entries(sp.acts).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.filter(id => typeof id === 'string')]));
+    if (items.length && Object.keys(acts).length) out.spans = { source: str(sp.source), items, acts };
+  }
+  if (r.qtyChecks && typeof r.qtyChecks === 'object') {
+    const ok = Object.entries(r.qtyChecks as Record<string, QtyCheck>).filter(([, c]) => c && ['sheet', 'model', 'scope', 'hold'].includes(c.verdict) && Number.isFinite(c.design) && (c.model === null || Number.isFinite(c.model)))
+      .map(([k, c]) => [k, { verdict: c.verdict, note: str(c.note).slice(0, 500), by: str(c.by), at: str(c.at), design: c.design, model: c.model }] as const);
+    if (ok.length) out.qtyChecks = Object.fromEntries(ok);
+  }
+  const qo = r.qtyOpen as SetupData['qtyOpen'];
+  if (qo && typeof qo.at === 'string' && Number.isFinite(qo.off) && Number.isFinite(qo.todo)) out.qtyOpen = { at: qo.at, off: qo.off, todo: qo.todo };
   const ms = r.modelSync as ModelSyncCheck | undefined;
   if (ms && typeof ms.at === 'string' && typeof ms.modelItemId === 'string' && [ms.rows, ms.same, ms.missing].every(Number.isFinite)) out.modelSync = ms;
   if (Array.isArray(r.skipped)) {
@@ -329,6 +372,11 @@ const isAdopted = (v: unknown): v is AdoptedPlan => {
 /** 확정 공정표가 있나: P6 수정본을 올렸거나, 개략 IPS 안을 채택했다(설계현황·과업시작일과 함께). */
 export const hasConfirmedSchedule = (data: SetupData): boolean =>
   filled(data, 'p6') || (!!data.site && !!data.plan?.start && !!data.plan.adopted);
+
+/** 바로 「보기」(4D/5D)로 열 수 있는 대상: 확정 공정표(채택안 또는 올린 XER·엑셀)와 BIM 연결이 있다. */
+export const readyToView = (data: SetupData): boolean => {
+  return hasConfirmedSchedule(data) && !!data.links?.some(l => l.links.length > 0);
+};
 
 /**
  * 단계 상태: 기능이 없는 단계는 'planned'(필요 자료만 알려줌). 대상은 이름이 있으면, 자료·P6 단계는 필수 자료를

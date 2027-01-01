@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
+import { UiIcon } from './icons/UiIcon';
 
 /** 공통 빈 상태 표시(U1 디자인 시스템) — 아이콘 + 문구 + 선택 CTA.
  *  스타일은 index.css `.empty-state` (DESIGN_SYSTEM.md §3). */
 export function EmptyState({
-  icon = '📭',
+  icon = <UiIcon name="file-text" size={26} />,
   title,
   desc,
   cta,

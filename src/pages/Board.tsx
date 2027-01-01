@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
 import { useProjectRole } from '../auth/useProjectRole';
@@ -11,6 +12,7 @@ import {
 import { listProjectMembers, type ProjectMember } from '../lib/members';
 import { formatDate } from '../lib/dashboard';
 import { Attachments } from '../components/Attachments';
+import { UiIcon } from '../components/icons/UiIcon';
 
 type Form = { title: string; body: string; pinned: boolean };
 const EMPTY: Form = { title: '', body: '', pinned: false };
@@ -34,6 +36,7 @@ export function Board() {
   const [commentCounts, setCommentCounts] = useState<Map<string, number>>(new Map());
   const [comments, setComments] = useState<PostComment[]>([]);
   const [draft, setDraft] = useState('');
+  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(async () => {
     const [p, r, c] = await Promise.all([
@@ -41,7 +44,7 @@ export function Board() {
       listPostReads(projectId).catch(() => new Map<string, Set<string>>()),
       countPostComments(projectId).catch(() => new Map<string, number>()),
     ]);
-    setPosts(p); setReads(r); setCommentCounts(c);
+    setPosts(p); setReads(r); setCommentCounts(c); setLoaded(true);
   }, [projectId]);
   useEffect(() => {
     void refresh();
@@ -70,7 +73,7 @@ export function Board() {
     try {
       if (formOpen && formOpen !== 'new') await updatePost(formOpen, { title: form.title.trim(), body: form.body, pinned: form.pinned });
       else await createPost(projectId, { title: form.title.trim(), body: form.body, pinned: form.pinned }, authorName);
-      setMsg(formOpen === 'new' ? '게시글을 등록했습니다.' : '게시글을 고쳤습니다.');
+      setMsg(formOpen === 'new' ? '게시글을 등록했습니다.' : '게시글을 수정했습니다.');
       setForm(EMPTY); setFormOpen(null);
       await refresh();
     } catch (e) {
@@ -85,7 +88,7 @@ export function Board() {
   };
 
   const onDelete = async (p: Post) => {
-    if (!window.confirm(`「${p.title}」을 삭제할까요? 댓글·첨부도 함께 지워집니다.`)) return;
+    if (!window.confirm(`「${p.title}」을 삭제할까요? 댓글·첨부도 함께 삭제됩니다.`)) return;
     try { await deletePost(p.id); if (open === p.id) setOpen(null); await refresh(); }
     catch (e) { setMsg(`삭제 실패: ${errMessage(e)}`); }
   };
@@ -101,7 +104,7 @@ export function Board() {
     } catch (e) { setMsg(`댓글 실패: ${errMessage(e)}`); }
   };
   const onDeleteComment = async (c: PostComment) => {
-    if (!window.confirm('이 댓글을 지울까요?')) return;
+    if (!window.confirm('이 댓글을 삭제할까요?')) return;
     try {
       await deletePostComment(c.id);
       setComments((l) => l.filter((x) => x.id !== c.id));
@@ -157,14 +160,14 @@ export function Board() {
             <article key={p.id} className={`card board-item${p.pinned ? ' is-pinned' : ''}`}>
               <button type="button" className="board-head" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
                 <span className="board-title">
-                  {p.pinned && <span className="board-pin">📌</span>}
+                  {p.pinned && <span className="board-pin" title="맨 위 고정"><UiIcon name="bookmark" size={15} /></span>}
                   {p.title}
-                  {nComments > 0 && <span className="board-count" title="댓글">💬 {nComments}</span>}
+                  {nComments > 0 && <span className="board-count" title="댓글">댓글 {nComments}</span>}
                   {unreadMe && <span className="board-new" title="아직 읽지 않은 글">새 글</span>}
                 </span>
                 <span className="muted board-meta">
                   {r && r.total > 0 && <span className="board-reads" title={r.unread.length ? `안 읽음: ${r.unread.map((m) => m.name).join(', ')}` : '모두 읽음'}>읽음 {r.n}/{r.total} · </span>}
-                  {p.author_name || '—'} · {formatDate(p.created_at.slice(0, 10))}{p.updated_at ? ' (수정됨)' : ''}
+                  {p.author_name || '—'} · {formatDate(p.created_at)}{p.updated_at ? ' (수정됨)' : ''}
                 </span>
               </button>
               {open === p.id && (
@@ -206,7 +209,8 @@ export function Board() {
             </article>
           );
         })}
-        {posts.length === 0 && <EmptyState icon="📋" title="게시글이 없습니다" desc="공지·알림 글을 등록하면 여기에 표시됩니다." />}
+        {!loaded && <LoadingRows label="게시글 불러오는 중" />}
+        {loaded && posts.length === 0 && <EmptyState icon={<UiIcon name="clipboard" size={26} />} title="게시글이 없습니다" desc="공지·알림 글을 등록하면 여기에 표시됩니다." />}
       </section>
 
       {msg && <p className="muted dash-msg" role="status">{msg}</p>}

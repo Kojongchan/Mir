@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { BimViewCard } from '../components/model/BimViewCard';
+import { openBimView, type BimView } from '../lib/bimView';
+import { getTbmAreaImage } from '../lib/tbm/data';
 import { linkedClashOf } from '../lib/clashApi';
 import { CLASH_STATUS_LABEL, type ClashStatus } from '../lib/clash';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import { errMessage } from '../lib/errors';
 import { useAuth } from '../auth/AuthProvider';
 import {
@@ -104,7 +108,7 @@ function TypeIcon({ type, size = 14, invert = false }: { type: IssueType; size?:
 function TypeBadge({ type, compact = false }: { type: IssueType; compact?: boolean }) {
   const c = TYPE_COLOR[type];
   return (
-    <span className="issue-type-badge" style={{ background: c.bg, color: c.fg }}>
+    <span className="issue-type-badge" style={{ '--type-bg': c.bg, '--type-fg': c.fg, '--type-fg-dark': c.dark } as CSSProperties}>
       <TypeIcon type={type} size={13} />
       {compact ? '' : TYPE_LABEL[type]}
     </span>
@@ -180,6 +184,8 @@ export function Issues() {
     }
   }, [focusIssueId]);
 
+  // 처음 읽는 동안 「이슈가 없습니다」·0건으로 보이지 않게.
+  const [loaded, setLoaded] = useState(false);
   const refresh = async () => {
     try {
       const list = await listIssues(projectId);
@@ -187,8 +193,11 @@ export function Issues() {
       listUnreadIssues(list.map((i) => i.id))
         .then(setUnread)
         .catch(() => setUnread(new Set()));
-    } catch {
+    } catch (e) {
       setIssues([]);
+      setMsg(`이슈를 불러오지 못했습니다: ${errMessage(e)}`);
+    } finally {
+      setLoaded(true);
     }
   };
 
@@ -376,7 +385,7 @@ export function Issues() {
               <h3 className="ic" style={{ flex: 1, margin: 0 }}><UiIcon name="plus" size={16} /> 새 이슈</h3>
               <button className="ic-only" onClick={() => setShowForm(false)} aria-label="닫기"><UiIcon name="x" size={16} /></button>
             </div>
-            <div className="modal-body">
+            <div className="modal-body issue-new">
               <label style={{ display: 'block', marginBottom: 8 }}>제목
                 <input value={form.title} placeholder="예: 3층 보-슬래브 간섭 지적" onChange={(e) => setForm({ ...form, title: e.target.value })} style={{ width: '100%' }} autoFocus />
               </label>
@@ -476,17 +485,17 @@ export function Issues() {
       <div className="issue-filterbar">
         <div className="issue-type-chips">
           <button className={typeFilter === 'all' ? 'active' : ''} onClick={() => setTypeFilter('all')}>
-            전체 <b>{issues.length}</b>
+            전체 {loaded && <b>{issues.length}</b>}
           </button>
           {ISSUE_TYPES.map((t) => {
             const n = issues.filter((i) => i.type === t).length;
             return (
               <button
                 key={t}
-                className={`ic${typeFilter === t ? ' active' : ''}${n === 0 ? ' is-empty' : ''}`}
+                className={`ic${typeFilter === t ? ' active' : ''}${loaded && n === 0 ? ' is-empty' : ''}`}
                 onClick={() => setTypeFilter(t)}
               >
-                <TypeIcon type={t} size={14} invert={typeFilter === t} /> {TYPE_LABEL[t]} <b>{n}</b>
+                <TypeIcon type={t} size={14} invert={typeFilter === t} /> {TYPE_LABEL[t]} {loaded && <b>{n}</b>}
               </button>
             );
           })}
@@ -557,8 +566,9 @@ export function Issues() {
                     detail={detail}
                   />
                 ))}
-                {shown.length === 0 && (
-                  <tr><td colSpan={9}><EmptyState compact icon="🗂" title="이슈가 없습니다" desc="새 이슈를 등록하면 여기에 표시됩니다." /></td></tr>
+                {!loaded && <tr><td colSpan={9}><LoadingRows rows={5} height={32} label="이슈 불러오는 중" /></td></tr>}
+                {loaded && shown.length === 0 && (
+                  <tr><td colSpan={9}><EmptyState compact icon={<UiIcon name="list" size={26} />} title="이슈가 없습니다" desc="새 이슈를 등록하면 여기에 표시됩니다." /></td></tr>
                 )}
               </tbody>
             </table>
@@ -856,7 +866,7 @@ function PinBoard({
         <div className="issue-block__b">
           {byDrawing.size === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              도면에 연결된 이슈 핀이 없습니다. 도면(2D)에서 핀을 찍고 이슈를 연결하세요.
+              도면에 연결된 이슈 핀이 없습니다. 도면(2D)에서 핀을 등록하고 이슈를 연결하세요.
             </p>
           )}
           {[...byDrawing.entries()].map(([dId, g]) => (
@@ -1287,7 +1297,7 @@ function IssueDetail({
             <p className="muted" style={{ margin: 0 }}>내용 없음</p>
           )}
           <p className="muted issue-meta" style={{ margin: '8px 0 0' }}>
-            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at.slice(0, 10))}
+            등록 {issue.created_by_name || '—'} · {formatDate(issue.created_at)}
             {site && (
               <> · <UiIcon name="pin" size={11} /> GPS {site.lat.toFixed(6)}, {site.lng.toFixed(6)} ({new Date(site.taken_at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })})</>
             )}
@@ -1337,7 +1347,7 @@ function IssueDetail({
                   onClick={() =>
                     navigate(`/project/${issue.project_id}/drawings`, { state: { openDrawingId: p.drawing_id } })
                   }
-                  title="이 이슈가 핀으로 찍힌 도면 열기"
+                  title="이 이슈의 핀이 등록된 도면 열기"
                   className="ic"
                 >
                   <UiIcon name="ruler" size={14} /> 도면에서 보기 — {p.drawing_name} (p.{p.page})
@@ -1348,13 +1358,16 @@ function IssueDetail({
         </div>
       </section>
 
+      {/* TBM 근로자 제보에서 만든 이슈 — 그 TBM 의 작업 위치(BIM 화면)·위험 표시(메뉴 연계 ⑤, D44) */}
+      <TbmSourceCard issue={issue} />
+
       {/* 3D 뷰포인트/마크업 — 협의 근거 화면(카메라 state + 도형)을 이슈에 잔존 */}
       <section className="issue-block">
         <div className="issue-block__h">3D 뷰포인트 · {viewpoints.length}</div>
         <div className="issue-block__b">
           {viewpoints.length === 0 && (
             <p className="muted" style={{ margin: 0 }}>
-              저장된 3D 뷰가 없습니다. 통합모델(3D)에서 이슈 핀 팝업의 '📌 현재 뷰 저장'으로 추가합니다.
+              저장된 3D 뷰가 없습니다. 통합모델(3D)에서 이슈 핀 창의 「현재 뷰 저장」으로 추가합니다.
             </p>
           )}
           {viewpoints.length > 0 && (
@@ -1779,7 +1792,7 @@ function CategoryManager({
             <div style={{ marginBottom: 10 }}>
               <p className="muted" style={{ margin: '0 0 6px' }}>아직 항목이 없습니다.</p>
               <button className="ic" disabled={busy} onClick={() => void run(async () => { await seedDefaultCategories(projectId); })}>
-                <UiIcon name="plus" size={14} /> 기본 세트 만들기 (보고서·토공·교량·터널·가시설·도면·기타 문서·시뮬레이션)
+                <UiIcon name="plus" size={14} /> 기본 세트 생성 (보고서·토공·교량·터널·가시설·도면·기타 문서·시뮬레이션)
               </button>
             </div>
           )}
@@ -1804,7 +1817,7 @@ function CategoryManager({
           </div>
           {cats.length > 0 && (
             <button className="ic" style={{ marginTop: 8 }} disabled={busy} onClick={() => void run(async () => { await seedDefaultCategories(projectId); })}>
-              <UiIcon name="plus" size={14} /> 기본 세트에서 빠진 항목 채우기
+              <UiIcon name="plus" size={14} /> 기본 세트에서 누락된 항목 채우기
             </button>
           )}
           {err && <p className="muted" style={{ color: 'var(--color-danger, #dc2626)' }}>{err}</p>}
@@ -1895,8 +1908,36 @@ function LinkedClashNote({ issueId, status }: { issueId: string; status: IssueSt
   }, [issueId, status]);
   if (!info) return null;
   return (
-    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 바꾸면 간섭 결과의 상태도 함께 바뀝니다(완료 = 해결, 종료 = 승인)">
+    <span className="muted" style={{ alignSelf: 'center', fontSize: 12 }} title="이슈 상태를 변경하면 간섭 결과의 상태도 함께 변경됩니다(완료 = 해결, 종료 = 승인)">
       간섭 결과 「{info.testName}」 · 간섭 상태 <b>{CLASH_STATUS_LABEL[info.status]}</b>
     </span>
+  );
+}
+
+/** TBM 제보에서 만든 이슈: 작업 위치(BIM) 카드 + TBM 링크. 사진은 TBM 에 있는 것을 보여 준다(두 번 저장하지 않음). */
+function TbmSourceCard({ issue }: { issue: Issue }) {
+  const navigate = useNavigate();
+  const tbm = issue.meta?.tbm as { id?: string; title?: string; date?: string; worker?: string } | undefined;
+  const bim = issue.meta?.bim as BimView | undefined;
+  const [img, setImg] = useState<string | null>(null);
+  useEffect(() => {
+    setImg(null);
+    if (!tbm?.id || !bim) return;
+    let live = true;
+    void getTbmAreaImage(tbm.id).then((v) => { if (live) setImg(v); }).catch(() => {});
+    return () => { live = false; };
+  }, [tbm?.id, bim]);
+  if (!tbm?.id) return null;
+  return (
+    <section className="issue-block issue-tbm">
+      <div className="issue-block__h">TBM 제보 — {tbm.date} 「{tbm.title}」{tbm.worker ? ` · ${tbm.worker}` : ''}</div>
+      <div className="issue-block__b">
+        {bim ? (
+          <BimViewCard title="작업 위치 (BIM)" purpose="작업 위치" view={bim} image={img} canEdit={false}
+            onPick={() => {}} onClear={() => {}} onShow={() => openBimView(navigate, issue.project_id, bim)} />
+        ) : <p className="muted" style={{ margin: 0 }}>이 TBM 에는 작업 위치(3D)가 없습니다.</p>}
+        <p style={{ margin: '8px 0 0' }}><Link to={`/project/${issue.project_id}/tbm?open=${tbm.id}`}>TBM 열기 →</Link></p>
+      </div>
+    </section>
   );
 }

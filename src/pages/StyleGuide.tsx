@@ -40,7 +40,6 @@ const DOMAIN_ICONS: { name: IconName; label: string }[] = [
   { name: 'drawing', label: '도면' },
   { name: 'daily-report', label: '공사일보' },
   { name: 'weather', label: '기상이력' },
-  { name: 'subcontract', label: '하도급' },
   { name: 'board', label: '게시판' },
   { name: 'files', label: '자료관리' },
   { name: 'issue', label: '협업·이슈' },
@@ -174,7 +173,7 @@ export function StyleGuide() {
         <Section title="Bento 대시보드 — hero KPI + 컬러 시맨틱 + 차트(Recharts)">
           <section className="bento-grid">
             <article className="bento-hero">
-              <div className="kpi__label">전체 진행률</div>
+              <div className="kpi__label">전체 공정률</div>
               <div className="kpi__value tabular">67<span className="unit">%</span></div>
               <progress className="progress-bar" value={67} max={100} />
               <div className="kpi__meta">밀양강 교량 상·하부공 병행 시공 중</div>
@@ -211,7 +210,7 @@ export function StyleGuide() {
             </article>
 
             <article className="bento-chart card">
-              <h3>공사일지 현황 <span className="muted">(투입 인력 추이)</span></h3>
+              <h3>공사일보 현황 <span className="muted">(투입 인력 추이)</span></h3>
               <div className="dash-chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={MANPOWER} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
@@ -410,25 +409,6 @@ export function StyleGuide() {
               <div className="card">로드 완료</div>
             </div>
           )}
-        </Section>
-
-        <Section title="모바일 하단 탭바 — .app-bottom-tabbar (<640)">
-          <div style={{ maxWidth: 380, margin: '0 auto', border: '1px solid var(--color-border-default)', borderRadius: 'var(--radius-lg)', overflow: 'hidden' }}>
-            <nav className="app-bottom-tabbar" style={{ display: 'flex', position: 'static', height: 64 }} aria-label="하단 탭바 미리보기">
-              {([
-                { name: 'dashboard', label: '사업개요', active: true },
-                { name: 'schedule', label: '공정' },
-                { name: 'model-3d', label: '3D' },
-                { name: 'daily-report', label: '일보' },
-                { name: 'issue', label: '이슈' },
-              ] as { name: IconName; label: string; active?: boolean }[]).map((t) => (
-                <span key={t.name} className={`bottom-tab${t.active ? ' is-active' : ''}`}>
-                  <span className="bottom-tab__ico" aria-hidden><Icon name={t.name} size={22} /></span>
-                  <span className="bottom-tab__label">{t.label}</span>
-                </span>
-              ))}
-            </nav>
-          </div>
         </Section>
 
         <Section title="Toast — .toast (role=status/alert)">

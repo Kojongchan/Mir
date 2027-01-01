@@ -1,11 +1,13 @@
 // =====================================================================
-// MIR — AI 연결(MCP) 저장소: 대상(sim45d_setup)·권한·작업일보·도구 기록·유사 사례.
+// MIR — AI 연결(MCP) 저장소: 대상(sim45d_setup)·권한·작업일보·도구 기록·유사 사례·안전 TBM(0051).
 // 운영: Supabase(service role — 권한은 여기서 직접 확인). 로컬 시험: MCP_DEV_STORE(JSON 파일).
 // 0041 이 아직 없으면 기록·사례는 조용히 건너뛰고(도구는 계속 동작) 사례 도구는 안내를 돌려준다.
 // =====================================================================
 import fs from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { normalizeSetup, type SetupData } from '../src/lib/sim45d/setup.js';
+import type { SitePhrase, TbmLine, TbmWeather, Translations } from '../src/lib/tbm/core.js';
+import type { LangCode } from '../src/lib/tbm/langs.js';
 
 export type McpRole = 'admin' | 'editor' | 'viewer';
 
@@ -28,6 +30,11 @@ export interface CaseInput {
 
 export interface CaseRow extends CaseInput { id: string; createdAt: string; projectName: string }
 
+/** 안전 TBM(0051 tbm_sessions) — 목록은 가벼운 칸만, 하나 읽기는 줄·번역까지. */
+export interface TbmListRow { id: string; workDate: string; title: string; area: string | null; status: 'draft' | 'published' | 'closed'; languages: LangCode[]; updatedAt: string }
+export interface TbmRow extends TbmListRow { lines: TbmLine[]; translations: Translations; weather: TbmWeather }
+export interface TbmSite { phrases: Map<string, Pick<SitePhrase, 'translations' | 'reviewed'>>; glossary: { term: string; standard: string }[] }
+
 export interface McpStore {
   role(userId: string, projectId: string): Promise<McpRole | null>;
   projectName(projectId: string): Promise<string>;
@@ -39,6 +46,13 @@ export interface McpStore {
   addCase(c: CaseInput): Promise<boolean>;
   /** 0041 이 없으면 null. excludeSetup: 그 대상 자신의 사례는 뺀다(지금 작업 중인 대상). */
   findCases(q: { kind?: string; text?: string; structureKind?: string; excludeSetup?: string; limit: number }): Promise<CaseRow[] | null>;
+  /** 0051 이 없으면 null. 작업일·고친 시각 최근 순. */
+  tbmList(projectId: string, limit: number): Promise<TbmListRow[] | null>;
+  tbmGet(projectId: string, id: string): Promise<TbmRow | null>;
+  /** 현장 표준 문장(고침·검수)·현장 은어 사전. */
+  tbmSite(projectId: string): Promise<TbmSite>;
+  /** 번역 칸만 저장 — 읽은 뒤 다른 사람이 고쳤으면(updated_at 다름) 'conflict'. */
+  tbmSaveTranslations(projectId: string, id: string, translations: Translations, expectUpdatedAt: string): Promise<'ok' | 'conflict'>;
 }
 
 const missingTable = (e: { code?: string; message?: string } | null) => !!e && (e.code === 'PGRST205' || e.code === '42P01' || /does not exist|schema cache/i.test(e.message ?? ''));
@@ -109,9 +123,45 @@ export function supabaseStore(url: string, serviceRole: string): McpStore {
         title: r.title, body: r.body, source: r.source, tags: r.tags ?? [], createdBy: r.created_by, createdAt: r.created_at, projectName: await store.projectName(r.project_id),
       })));
     },
+    async tbmList(projectId, limit) {
+      const { data, error } = await db.from('tbm_sessions').select('id, work_date, title, area, status, languages, updated_at')
+        .eq('project_id', projectId).order('work_date', { ascending: false }).order('updated_at', { ascending: false }).limit(limit);
+      if (missingTable(error)) return null;
+      if (error) throw new Error(`TBM 읽기 실패: ${error.message}`);
+      return (data ?? []).map(tbmListRow);
+    },
+    async tbmGet(projectId, id) {
+      if (!UUID.test(id)) return null;
+      const { data, error } = await db.from('tbm_sessions').select('id, work_date, title, area, status, languages, lines, translations, weather, updated_at')
+        .eq('project_id', projectId).eq('id', id).maybeSingle();
+      if (missingTable(error)) return null;
+      if (error) throw new Error(`TBM 읽기 실패: ${error.message}`);
+      return data ? { ...tbmListRow(data), lines: (data.lines ?? []) as TbmLine[], translations: (data.translations ?? {}) as Translations, weather: (data.weather ?? {}) as TbmWeather } : null;
+    },
+    async tbmSite(projectId) {
+      const [ph, gl] = await Promise.all([
+        db.from('safety_phrases').select('base_key, translations, reviewed').eq('project_id', projectId),
+        db.from('site_glossary').select('term, standard').eq('project_id', projectId),
+      ]);
+      const phrases = new Map<string, Pick<SitePhrase, 'translations' | 'reviewed'>>();
+      for (const r of ph.data ?? []) if (r.base_key) phrases.set(r.base_key as string, { translations: r.translations ?? {}, reviewed: r.reviewed ?? {} });
+      return { phrases, glossary: (gl.data ?? []).map(g => ({ term: g.term as string, standard: g.standard as string })) };
+    },
+    async tbmSaveTranslations(projectId, id, translations, expectUpdatedAt) {
+      const { data, error } = await db.from('tbm_sessions').update({ translations, updated_at: new Date().toISOString() })
+        .eq('project_id', projectId).eq('id', id).eq('updated_at', expectUpdatedAt).select('id');
+      if (error) throw new Error(`TBM 번역 저장 실패: ${error.message}`);
+      return data?.length ? 'ok' : 'conflict';
+    },
   };
   return store;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const tbmListRow = (r: Record<string, unknown>): TbmListRow => ({
+  id: r.id as string, workDate: r.work_date as string, title: (r.title as string) ?? '', area: (r.area as string | null) ?? null,
+  status: r.status as TbmListRow['status'], languages: (r.languages ?? []) as LangCode[], updatedAt: r.updated_at as string,
+});
 
 /** 로컬 시험용 — JSON 파일 하나(projects·members·setups·dailyLogs·logs·cases). */
 export function fileStore(file: string): McpStore {
@@ -122,8 +172,11 @@ export function fileStore(file: string): McpStore {
     dailyLogs: { project: string; date: string; text: string }[];
     logs: (ToolLog & { at: string })[];
     cases: (CaseInput & { id: string; createdAt: string })[];
+    tbm: (TbmRow & { project: string })[];
+    phrases: { project: string; base_key: string; translations: SitePhrase['translations']; reviewed: SitePhrase['reviewed'] }[];
+    glossary: { project: string; term: string; standard: string }[];
   };
-  const read = (): Db => ({ projects: {}, members: [], setups: [], dailyLogs: [], logs: [], cases: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) });
+  const read = (): Db => ({ projects: {}, members: [], setups: [], dailyLogs: [], logs: [], cases: [], tbm: [], phrases: [], glossary: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) });
   const write = (db: Db) => fs.writeFileSync(file, JSON.stringify(db, null, 1));
   return {
     async role(u, p) { return read().members.find(m => m.user === u && m.project === p)?.role ?? null; },
@@ -148,6 +201,32 @@ export function fileStore(file: string): McpStore {
       return db.cases.filter(c => (!q.kind || c.kind === q.kind) && (!q.structureKind || c.structureKind === q.structureKind)
         && (!q.excludeSetup || c.setupId !== q.excludeSetup) && (!t || `${c.title}${c.structure}`.replace(/\s/g, '').includes(t)))
         .slice(-q.limit).reverse().map(c => ({ ...c, projectName: db.projects[c.projectId]?.name ?? c.projectId }));
+    },
+    async tbmList(p, limit) {
+      return read().tbm.filter(t => t.project === p)
+        .sort((a, b) => b.workDate.localeCompare(a.workDate) || b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+        .map(t => ({ id: t.id, workDate: t.workDate, title: t.title, area: t.area, status: t.status, languages: t.languages, updatedAt: t.updatedAt }));
+    },
+    async tbmGet(p, id) {
+      const t = read().tbm.find(x => x.project === p && x.id === id);
+      if (!t) return null;
+      const { project: _p, ...row } = t;
+      void _p;
+      return row;
+    },
+    async tbmSite(p) {
+      const db = read();
+      return {
+        phrases: new Map(db.phrases.filter(x => x.project === p).map(x => [x.base_key, { translations: x.translations, reviewed: x.reviewed }])),
+        glossary: db.glossary.filter(g => g.project === p).map(g => ({ term: g.term, standard: g.standard })),
+      };
+    },
+    async tbmSaveTranslations(p, id, translations, expect) {
+      const db = read();
+      const t = db.tbm.find(x => x.project === p && x.id === id);
+      if (!t || t.updatedAt !== expect) return 'conflict';
+      t.translations = translations; t.updatedAt = new Date().toISOString(); write(db);
+      return 'ok';
     },
   };
 }

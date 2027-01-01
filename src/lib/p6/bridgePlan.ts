@@ -321,7 +321,7 @@ function splitLong(acts: DraftActivity[], rels: DraftRelation[], basis: BasisRow
     const days = Array.from({ length: n }, (_, i) => Math.floor(a.durationDays / n) + (i < a.durationDays % n ? 1 : 0));
     const at = acts.indexOf(a), b = basis.find(x => x.code === a.code);
     const pieces = codes.map((code, i) => ({ ...a, code, name: `${a.name} (${i + 1}/${n})`, durationDays: days[i],
-      udfs: { ...(a.udfs ?? {}), 산정근거: `${a.udfs?.산정근거 ?? ''} — ${MAX_ACTIVITY_DAYS}일 넘어 ${n}개로 나눔(${i + 1}/${n})` } }));
+      udfs: { ...(a.udfs ?? {}), 산정근거: `${a.udfs?.산정근거 ?? ''} — ${MAX_ACTIVITY_DAYS}일 초과로 ${n}개로 분할(${i + 1}/${n})` } }));
     acts.splice(at, 1, ...pieces);
     for (const r of rels) if (r.pred === a.code) r.pred = codes[n - 1];
     for (let i = 1; i < n; i++) rels.push({ pred: codes[i - 1], succ: codes[i], type: 'FS', lagDays: 0 });

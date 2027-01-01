@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TilesViewer } from '../../viewer2/TilesViewer';
+import type { MirViewHost } from './viewHost';
 import { MarkupOverlay, type MarkupTool } from '../MarkupOverlay';
 import {
   REDLINE_COLORS, addMirViewpoint, bakeMarkup, deleteViewpoint, getMirHome, listMirViewpoints, renameMirViewpoint, setMirHome,
@@ -9,7 +9,7 @@ import {
 // =====================================================================
 // 통합모델(3D) 자체 엔진 도구 — 기존 Autodesk 뷰어의 홈뷰·관측점·측정·마크업을 옮긴 것.
 // 홈뷰·관측점은 현장 공유(DB, 0045 — 실무자 이상 저장, 구성원 모두 보기). 예전에 이 브라우저에만 저장한 것은
-// 창에서 「현장 공유로 올리기」로 옮긴다.
+// 창에서 「현장 공유로 등록」로 옮긴다.
 // =====================================================================
 
 export type { MirView } from '../../lib/viewpoints';
@@ -26,7 +26,7 @@ export async function loadHomeView(projectId: string, scope: MirViewScope): Prom
   return shared ?? read<MirView | null>(HOME_KEY(`${projectId}:${scope}`), null);
 }
 
-async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
+async function thumbnailOf(viewer: MirViewHost): Promise<string | null> {
   try {
     const blob = await viewer.snapshot(240);
     return await new Promise(resolve => { const r = new FileReader(); r.onload = () => resolve(typeof r.result === 'string' ? r.result : null); r.onerror = () => resolve(null); r.readAsDataURL(blob); });
@@ -34,8 +34,10 @@ async function thumbnailOf(viewer: TilesViewer): Promise<string | null> {
 }
 
 /** 홈뷰(이 화면을 열면 처음 보이는 시점)와 관측점(이름 붙인 시점) 창 — 현장 공유. */
-export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorName, onClose, onStatus }: {
-  viewer: TilesViewer; projectId: string; scope: MirViewScope; canEdit: boolean; authorName: string | null;
+export function MirViewpointPanel({ viewer, projectId, scope, canEdit, canSetHome = canEdit, authorName, onClose, onStatus }: {
+  viewer: MirViewHost; projectId: string; scope: MirViewScope; canEdit: boolean; authorName: string | null;
+  /** 홈뷰 지정·초기화(기본 = canEdit). 3D 시험(신엔진)은 같은 관측점을 쓰되 통합모델의 시작 시점은 바꾸지 않는다. */
+  canSetHome?: boolean;
   onClose: () => void; onStatus: (text: string) => void;
 }) {
   const localKey = `${projectId}:${scope}`;
@@ -65,7 +67,7 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
     setBusy(false);
   };
   const remove = async (vp: MirViewpoint) => {
-    if (!window.confirm(`관측점 「${vp.name}」을 지울까요? 현장의 모두에게서 사라집니다.`)) return;
+    if (!window.confirm(`관측점 「${vp.name}」을 삭제할까요? 모든 사용자에게서 삭제됩니다.`)) return;
     try { await deleteViewpoint(vp.id); setList(l => (l ?? []).filter(x => x.id !== vp.id)); }
     catch (e) { onStatus(`삭제 실패: ${(e as Error).message}`); }
   };
@@ -75,14 +77,14 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
     setEditing(null);
     if (!next) return;
     try { await renameMirViewpoint(editing.id, next); setList(l => (l ?? []).map(x => (x.id === editing.id ? { ...x, name: next } : x))); }
-    catch (e) { onStatus(`이름 바꾸기 실패: ${(e as Error).message}`); }
+    catch (e) { onStatus(`이름 변경 실패: ${(e as Error).message}`); }
   };
   const saveHome = async (view: MirView | null) => {
     try {
       await setMirHome(projectId, scope, view, authorName);
       setHome(view);
       write(HOME_KEY(localKey), null); // 예전 이 브라우저 홈뷰는 공유 홈뷰로 대체
-      onStatus(view ? '지금 시점을 현장 홈뷰로 저장했습니다. 이 화면을 여는 모두가 이 시점에서 시작합니다.' : '홈뷰를 지웠습니다(처음엔 현장 전체).');
+      onStatus(view ? '현재 시점을 현장 홈뷰로 저장했습니다. 모든 사용자의 초기 시점으로 적용됩니다.' : '홈뷰를 초기화했습니다(초기 시점: 현장 전체).');
     } catch (e) { onStatus(`홈뷰 저장 실패: ${(e as Error).message}`); }
   };
   /** 예전에 이 브라우저에만 저장한 관측점을 현장 공유로 옮긴다. */
@@ -97,7 +99,7 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
     write(VP_KEY(localKey), left.length ? left : null);
     setLocal(left);
     await reload();
-    onStatus(left.length ? `${local.length - left.length}개를 올렸고 ${left.length}개는 실패했습니다.` : `이 브라우저의 관측점 ${local.length}개를 현장 공유로 올렸습니다.`);
+    onStatus(left.length ? `${local.length - left.length}개를 등록했고 ${left.length}개는 실패했습니다.` : `이 브라우저의 관측점 ${local.length}개를 현장 공유로 등록했습니다.`);
     setBusy(false);
   };
 
@@ -112,23 +114,23 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
       <div className="mir-vp__body">
         <div className="mir-vp__home">
           <button type="button" className="btn btn--sm" onClick={() => { if (home) viewer.setView(home); else viewer.frameAll(); }}>홈뷰로</button>
-          {canEdit && <button type="button" className="btn btn--sm" onClick={() => void saveHome(viewer.getView())}>지금 시점을 홈뷰로</button>}
-          {canEdit && home && <button type="button" className="btn btn--sm" onClick={() => void saveHome(null)}>홈뷰 초기화</button>}
+          {canSetHome && <button type="button" className="btn btn--sm" onClick={() => void saveHome(viewer.getView())}>현재 시점을 홈뷰로</button>}
+          {canSetHome && home && <button type="button" className="btn btn--sm" onClick={() => void saveHome(null)}>홈뷰 초기화</button>}
         </div>
         {canEdit ? (
           <div className="mir-vp__add">
             <input value={name} onChange={e => setName(e.target.value)} placeholder="관측점 이름 (예: P12 교각 하부)" onKeyDown={e => { if (e.key === 'Enter') void add(); }} />
-            <button type="button" className="btn btn--sm btn--primary" onClick={() => void add()} disabled={busy}>지금 시점 추가</button>
+            <button type="button" className="btn btn--sm btn--primary" onClick={() => void add()} disabled={busy}>현재 시점 추가</button>
           </div>
-        ) : <p className="muted mir-vp__empty">관측점 저장·홈뷰 지정은 실무자 이상이 할 수 있습니다. 저장된 관측점은 눌러서 이동하세요.</p>}
+        ) : <p className="muted mir-vp__empty">관측점 저장·홈뷰 지정은 실무자 이상이 할 수 있습니다. 저장된 관측점은 클릭해 이동하세요.</p>}
         {canEdit && local.length > 0 && (
           <div className="mir-vp__local">
             <span>이 브라우저에만 있는 관측점 {local.length}개</span>
-            <button type="button" className="btn btn--sm" onClick={() => void uploadLocal()} disabled={busy}>현장 공유로 올리기</button>
+            <button type="button" className="btn btn--sm" onClick={() => void uploadLocal()} disabled={busy}>현장 공유로 등록</button>
           </div>
         )}
         {list === null ? <p className="muted mir-vp__empty">불러오는 중…</p>
-          : list.length === 0 && <p className="muted mir-vp__empty">저장한 관측점이 없습니다. 저장하면 현장의 모두가 함께 씁니다.</p>}
+          : list.length === 0 && <p className="muted mir-vp__empty">저장한 관측점이 없습니다. 저장하면 현장 구성원과 공유됩니다.</p>}
         <ul className="mir-vp__list">
           {(list ?? []).map(vp => (
             <li key={vp.id}>
@@ -145,7 +147,7 @@ export function MirViewpointPanel({ viewer, projectId, scope, canEdit, authorNam
                 </button>
               )}
               {canEdit && editing?.id !== vp.id && <>
-                <button type="button" className="ic-only" onClick={() => setEditing({ id: vp.id, name: vp.name })} aria-label={`${vp.name} 이름 바꾸기`} title="이름 바꾸기">✎</button>
+                <button type="button" className="ic-only" onClick={() => setEditing({ id: vp.id, name: vp.name })} aria-label={`${vp.name} 이름 변경`} title="이름 변경">✎</button>
                 <button type="button" className="ic-only" onClick={() => void remove(vp)} aria-label={`${vp.name} 삭제`} title="삭제">✕</button>
               </>}
             </li>
@@ -175,7 +177,7 @@ export function measureLabel(m: Measure): string {
     if (m.axis === 'v') return `수직 ${Math.abs(dz).toFixed(3)} m`;
     // 장면은 y 가 위: 수평 성분 = x·z.
     const h = Math.hypot(v[0], v[2]);
-    return `${d.toFixed(3)} m${Math.abs(dz) >= 0.001 ? ` · 수평 ${h.toFixed(3)} · 높이차 ${dz >= 0 ? '+' : ''}${dz.toFixed(3)} m` : ''}`;
+    return `${d.toFixed(3)} m${Math.abs(dz) >= 0.001 ? ` · 수평 ${h.toFixed(3)} · 고저차 ${dz >= 0 ? '+' : ''}${dz.toFixed(3)} m` : ''}`;
   }
   if (m.kind === 'angle') {
     const u = sub(m.pts[0], m.pts[1]), v = sub(m.pts[2], m.pts[1]);
@@ -189,12 +191,12 @@ export function measureLabel(m: Measure): string {
     const c = cross(a, b); s = [s[0] + c[0], s[1] + c[1], s[2] + c[2]];
     perimeter += len(sub(b, a));
   }
-  return `${(len(s) / 2).toFixed(3)} m² · 둘레 ${perimeter.toFixed(2)} m`;
+  return `${(len(s) / 2).toFixed(3)} m² · 둘레길이 ${perimeter.toFixed(2)} m`;
 }
 
 /** 측정선·결과 표시(카메라를 따라 다시 그린다). `pending`: 그리는 중인 점들. */
 export function MirMeasureLayer({ viewer, measures, pending, kind, hover }: {
-  viewer: TilesViewer; measures: Measure[]; pending: P3[]; kind: MeasureKind;
+  viewer: MirViewHost; measures: Measure[]; pending: P3[]; kind: MeasureKind;
   /** 마우스 아래 스냅 미리보기: 점(□ 꼭짓점 · ◇ 모서리 · ○ 면). 그리는 중이면 마지막 점에서 고무줄 선. */
   hover?: { p: P3; kind: 'vertex' | 'edge' | 'face' } | null;
 }) {
@@ -239,7 +241,7 @@ export function MirMeasureLayer({ viewer, measures, pending, kind, hover }: {
 }
 
 const TOOLS: { tool: MarkupTool; label: string }[] = [
-  { tool: 'arrow', label: '화살표' }, { tool: 'line', label: '선' }, { tool: 'rect', label: '사각형' }, { tool: 'text', label: '글자' }, { tool: 'select', label: '선택·이동' },
+  { tool: 'arrow', label: '화살표' }, { tool: 'line', label: '선' }, { tool: 'rect', label: '사각형' }, { tool: 'text', label: '텍스트' }, { tool: 'select', label: '선택·이동' },
 ];
 
 /** 마크업: 지금 화면 위에 도형·글자를 그려 PNG 로 저장. */
@@ -266,8 +268,8 @@ export function MirMarkupEditor({ image, fileName, onClose }: { image: string; f
           {REDLINE_COLORS.map(c => <button key={c} type="button" className={`mir-markup__color${color === c ? ' is-on' : ''}`} style={{ background: `var(--redline-${c})` }} onClick={() => setColor(c)} aria-label={c} />)}
         </span>
         {selected !== null && <button type="button" className="btn btn--sm" onClick={() => { setShapes(s => s.filter((_, i) => i !== selected)); setSelected(null); }}>선택 삭제</button>}
-        <button type="button" className="btn btn--sm" disabled={!shapes.length} onClick={() => { setShapes(s => s.slice(0, -1)); setSelected(null); }}>되돌리기</button>
-        <span className="muted mir-markup__note">마크업 중에는 다른 도구가 잠깁니다(단면·숨기기 등은 켠 상태 그대로 찍힘)</span>
+        <button type="button" className="btn btn--sm" disabled={!shapes.length} onClick={() => { setShapes(s => s.slice(0, -1)); setSelected(null); }}>실행 취소</button>
+        <span className="muted mir-markup__note">마크업 중에는 다른 도구를 사용할 수 없습니다(단면·숨김 상태는 그대로 캡처)</span>
         <div className="spacer" />
         <button type="button" className="btn btn--sm btn--primary" onClick={() => void download()} disabled={busy}>{busy ? '저장 중…' : 'PNG 저장'}</button>
         <button type="button" className="btn btn--sm" onClick={onClose}>닫기</button>
@@ -287,7 +289,7 @@ export function MirMarkupEditor({ image, fileName, onClose }: { image: string; f
  * 가로로 돌려 그리고, 누르면 그곳으로 시점을 옮긴다. 화면 밖 카메라는 테두리에 화살표로.
  */
 export function MirMinimap({ viewer, boxes, onClose }: {
-  viewer: TilesViewer; boxes: Float32Array; onClose: () => void;
+  viewer: MirViewHost; boxes: Float32Array; onClose: () => void;
 }) {
   const W = 300, H = 150, PAD = 10;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -369,10 +371,10 @@ export function MirMinimap({ viewer, boxes, onClose }: {
   return (
     <div className="mir-minimap" aria-label="미니맵">
       <div className="mir-minimap__head">
-        <strong>미니맵</strong><span className="muted">빨간 점 = 카메라 · 원 = 보는 곳 · 누르면 이동</span>
+        <strong>미니맵</strong><span className="muted">적색 점 = 카메라 · 원 = 시야 중심 · 클릭하면 이동</span>
         <button type="button" className="ic-only" onClick={onClose} aria-label="미니맵 닫기">✕</button>
       </div>
-      <canvas ref={canvasRef} style={{ width: W, height: H }} onClick={onClick} title="누르면 그곳으로 시점을 옮깁니다" />
+      <canvas ref={canvasRef} style={{ width: W, height: H }} onClick={onClick} title="클릭한 위치로 시점을 이동합니다" />
     </div>
   );
 }
@@ -400,13 +402,13 @@ export function MirLevelPanel({ load, onPick, onShowAll, onClose }: {
       <div className="threed-test__panel-h">
         <strong>층 필터</strong>
         <div className="spacer" />
-        {picked && <button type="button" className="btn btn--sm" onClick={() => { setPicked(null); onShowAll(); }}>모두 보이기</button>}
+        {picked && <button type="button" className="btn btn--sm" onClick={() => { setPicked(null); onShowAll(); }}>전체 표시</button>}
         <button type="button" className="ic-only" onClick={onClose} aria-label="닫기">✕</button>
       </div>
       <div className="mir-vp__body">
         {error && <p className="muted">층 정보를 읽지 못했습니다: {error}</p>}
         {!levels && !error && <p className="muted">{progress || '층 정보 읽는 중…'}</p>}
-        {levels && levels.length === 0 && <p className="muted">이 모델에는 층(레벨) 속성이 없습니다. 토목 모델은 보통 층 대신 「단면」이나 모델 트리로 나눠 봅니다.</p>}
+        {levels && levels.length === 0 && <p className="muted">이 모델에는 층(레벨) 속성이 없습니다. 토목 모델은 「단면」 또는 모델 트리로 구분해 검토하세요.</p>}
         {levels && levels.length > 0 && (
           <ul className="mir-vp__list">
             {levels.map(l => (

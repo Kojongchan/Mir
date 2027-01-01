@@ -1,40 +1,42 @@
-import { lazy, Suspense, type ComponentType, type ReactElement } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { UiIconSprite } from './components/icons/UiIcon';
 import { DialogHost } from './components/DialogHost';
 import { RouteFallback } from './components/RouteFallback';
+import { loadPage } from './components/loadPage';
 // 셸/경량 페이지는 즉시 로드(첫 진입 지연 최소화).
 import { Login } from './pages/Login';
 import { ProjectSelect } from './pages/ProjectSelect';
 import { ProjectShell } from './pages/ProjectShell';
 
 // Q1 코드 스플리팅 — 무거운 의존성(APS 뷰어·web-ifc·pdfjs·mammoth/xlsx·recharts)을 안은
-// 페이지는 지연 로드해 초기 번들에서 분리한다. named export → default 로 감싼다.
-const named = <T extends string>(p: Promise<Record<T, ComponentType<any>>>, key: T) =>
-  p.then((m) => ({ default: m[key] }));
+// 페이지는 지연 로드해 초기 번들에서 분리한다.
 // 포털 화면도 지연 로드: 사업개요·공정·기성(recharts), 이슈(xlsx 내보내기·pdf 미리보기)가 로그인 화면 번들에
 // 끌려오지 않게(전에는 첫 화면이 charts·pdf·docs 청크 ≈1.1MB 를 함께 받음).
-const Dashboard = lazy(() => named(import('./pages/Dashboard'), 'Dashboard'));
-const Schedule = lazy(() => named(import('./pages/Schedule'), 'Schedule'));
-const DailyLogs = lazy(() => named(import('./pages/DailyLogs'), 'DailyLogs'));
-const Issues = lazy(() => named(import('./pages/Issues'), 'Issues'));
-const Billing = lazy(() => named(import('./pages/Billing'), 'Billing'));
-const Subcontracts = lazy(() => named(import('./pages/Subcontracts'), 'Subcontracts'));
-const Board = lazy(() => named(import('./pages/Board'), 'Board'));
-const ProjectMembers = lazy(() => named(import('./pages/ProjectMembers'), 'ProjectMembers'));
-const DocumentManager = lazy(() => named(import('./pages/DocumentManager'), 'DocumentManager'));
-const Drawings = lazy(() => named(import('./pages/Drawings'), 'Drawings'));
-const Quantities = lazy(() => named(import('./pages/Quantities'), 'Quantities'));
-const Admin = lazy(() => named(import('./pages/Admin'), 'Admin'));
-const FileViewer = lazy(() => named(import('./pages/FileViewer'), 'FileViewer'));
-const StyleGuide = lazy(() => named(import('./pages/StyleGuide'), 'StyleGuide'));
+const Dashboard = lazy(() => loadPage(import('./pages/Dashboard'), 'Dashboard'));
+const Schedule = lazy(() => loadPage(import('./pages/Schedule'), 'Schedule'));
+const DailyLogs = lazy(() => loadPage(import('./pages/DailyLogs'), 'DailyLogs'));
+const Issues = lazy(() => loadPage(import('./pages/Issues'), 'Issues'));
+const Billing = lazy(() => loadPage(import('./pages/Billing'), 'Billing'));
+const Board = lazy(() => loadPage(import('./pages/Board'), 'Board'));
+const ProjectMembers = lazy(() => loadPage(import('./pages/ProjectMembers'), 'ProjectMembers'));
+const DocumentManager = lazy(() => loadPage(import('./pages/DocumentManager'), 'DocumentManager'));
+const Drawings = lazy(() => loadPage(import('./pages/Drawings'), 'Drawings'));
+const Quantities = lazy(() => loadPage(import('./pages/Quantities'), 'Quantities'));
+const Admin = lazy(() => loadPage(import('./pages/Admin'), 'Admin'));
+const FileViewer = lazy(() => loadPage(import('./pages/FileViewer'), 'FileViewer'));
+const StyleGuide = lazy(() => loadPage(import('./pages/StyleGuide'), 'StyleGuide'));
 // 3D뷰(신규 테스트) — 자체 뷰어 엔진(Three.js+web-ifc)을 네이티브 메뉴로 검증.
-const ThreeDTest = lazy(() => named(import('./pages/ThreeDTest'), 'ThreeDTest'));
+const ThreeDTest = lazy(() => loadPage(import('./pages/ThreeDTest'), 'ThreeDTest'));
 // 3D뷰(신규 테스트 2차) — 표준 3D Tiles + three.js 엔진 시제품(D23). 기존 화면과 비교용.
-const ThreeDTest2 = lazy(() => named(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
-const ModelRoute = lazy(() => named(import('./pages/ModelRoute'), 'ModelRoute'));
-const FourDFiveDRoute = lazy(() => named(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
+const ThreeDTest2 = lazy(() => loadPage(import('./pages/ThreeDTest2'), 'ThreeDTest2'));
+const ModelRoute = lazy(() => loadPage(import('./pages/ModelRoute'), 'ModelRoute'));
+const FourDFiveDRoute = lazy(() => loadPage(import('./pages/ModelRoute'), 'FourDFiveDRoute'));
+// 신엔진 시험(D41): 시험 메뉴를 켠 현장에만(메뉴 설정 'lab'). 기존 통합모델(3D)과 코드·상태·데이터가 따로.
+const LabModel = lazy(() => loadPage(import('./pages/LabModel'), 'LabModel'));
+const Tbm = lazy(() => loadPage(import('./pages/Tbm'), 'Tbm'));
+const TbmPublic = lazy(() => loadPage(import('./pages/TbmPublic'), 'TbmPublic'));
 
 function Protected({ children }: { children: ReactElement }) {
   const { session, loading } = useAuth();
@@ -94,7 +96,6 @@ export default function App() {
             <Route path="logs" element={<DailyLogs />} />
             <Route path="issues" element={<Issues />} />
             <Route path="billing" element={<Billing />} />
-            <Route path="subcontracts" element={<Subcontracts />} />
             <Route path="board" element={<Board />} />
             {/* Modules with their own sub-tree — rendered inside the shell so the
                 left module rail stays put and only the right side changes. */}
@@ -109,6 +110,8 @@ export default function App() {
             <Route path="model" element={<ModelRoute key="model" />} />
             {/* 예전 공정관리(4D) 주소 → 공정·공사비(4D/5D)(D40). */}
             <Route path="viewer" element={<Navigate to="../4d5d" replace />} />
+            {/* 예전 하도급내역 주소(D42 로 메뉴·기능 삭제) → 사업개요. */}
+            <Route path="subcontracts" element={<Navigate to=".." replace />} />
             {/* 간섭검토 = APS(ACC) 모델 위 간섭(S49). */}
             {/* 간섭검토: 현장별 뷰어(0043) — 자체 엔진(간섭 모델 acc_clash), 'aps' 현장·타일 없는 모델은 기존 뷰어. */}
             <Route path="clash" element={<ModelRoute key="clash" purpose="clash" />} />
@@ -120,6 +123,11 @@ export default function App() {
             {/* 공정·공사비(4D/5D): 3차 뷰어 + 하단 도크(공정표·차트·5D 내역·물량·연결). docs/IPS_4D5D.md */}
             {/* Autodesk 뷰어 현장('aps')은 예전 4D 화면. 화면 상태는 이 화면 안에만(다른 메뉴로 새지 않음). */}
             <Route path="4d5d" element={<FourDFiveDRoute />} />
+            <Route path="lab" element={<LabModel />} />
+            {/* 장비 운용(시험, D57) — 통합모델 위에서 크레인 자리·하중·간섭 검토. */}
+            <Route path="equip" element={<ModelRoute key="equip" purpose="equip" />} />
+            {/* 안전·TBM(시험, D43) — 다국어 TBM 작성·게시 */}
+            <Route path="tbm" element={<Tbm />} />
             {/* 예전 물량 산출(QTO, IFC 기반) — 메뉴에서 뺐고 주소로만(보관). 새 물량은 4D/5D 「물량」 탭. */}
             <Route path="quantities" element={<Quantities />} />
             <Route path="drawings" element={<Drawings />} />
@@ -144,6 +152,8 @@ export default function App() {
           />
           {/* U1 디자인 시스템 데모(토큰·공통 컴포넌트) — 데이터 접근 없음 */}
           <Route path="/styleguide" element={<StyleGuide />} />
+          {/* TBM 근로자 화면(로그인 없음, D43) — 게시한 TBM 만 공개 코드로 */}
+          <Route path="/tbm/:code" element={<TbmPublic />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>

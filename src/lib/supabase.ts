@@ -9,7 +9,7 @@ export const isSupabaseConfigured = Boolean(url && anonKey);
 // Username login is mapped onto an internal e-mail so we can use Supabase Auth
 // (secure password hashing, sessions) while users only ever type a username.
 // ASCII usernames pass through unchanged ("admin" -> "admin@mir.local").
-// Non-ASCII usernames (e.g. Korean "고종찬") are encoded to a reversible,
+// Non-ASCII usernames (e.g. Korean "홍길동") are encoded to a reversible,
 // ASCII-safe "u-<hex>" local part, because GoTrue's e-mail validation rejects
 // non-ASCII local parts. The e-mail is internal; users only see the username.
 // KEEP IN SYNC with scripts/username-email.mjs.

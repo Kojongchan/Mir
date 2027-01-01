@@ -25,7 +25,7 @@ function describe(p: CriticalPoint): string {
     case 'night': return `${p.supports.join(', ')} 코핑·거치 야간`;
     case 'blocked': return `${p.supports.join(', ')} ${p.from}~${p.to} 작업 금지`;
     case 'notBefore': return `${p.supports.join(', ')} ${p.date} 이후 착수`;
-    case 'priority': return `${p.supports.join(', ')} 먼저 시공`;
+    case 'priority': return `${p.supports.join(', ')} 우선 시공`;
     case 'deadline': return `${p.name} ${p.date}까지(${p.scope === 'substructure' ? '하부' : p.scope === 'superstructure' ? '상부' : '전체'})`;
   }
 }
@@ -66,7 +66,7 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
     const r = await ai.call<{ points: AiPoint[]; questions: string[] }>('criticalPoints', { text: plan.criticalText, start: plan.start, supports: ids }, '크리티컬 포인트 해석');
     if (!r) return;
     const pts = r.points.map(toPoint).filter((p): p is CriticalPoint => !!p);
-    setAiQuestions([...r.questions, ...(r.points.length > pts.length ? [`${r.points.length - pts.length}개는 개소·날짜를 읽지 못해 빼었습니다 — 직접 추가하세요.`] : [])]);
+    setAiQuestions([...r.questions, ...(r.points.length > pts.length ? [`${r.points.length - pts.length}개는 개소·날짜를 읽지 못해 제외했습니다 — 직접 추가하세요.`] : [])]);
     save({ ...plan, criticalPoints: [...plan.criticalPoints, ...pts] });
   };
 
@@ -99,7 +99,7 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
 
   const generate = () => {
     if (!site) return;
-    if (!plan.start) { setStatus('과업시작일을 넣으세요.'); return; }
+    if (!plan.start) { setStatus('과업시작일을 입력하세요.'); return; }
     // 6단계에서 모델의 실제 IPS 코드로 맞춘 작업은 그 코드로(내려받는 XER 도 같은 ID)
     const input = { site, start: plan.start, rates, criticalPoints: plan.criticalPoints, codeMap: codeMapOf(data) };
     try {
@@ -109,8 +109,8 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
         const fit = fitToDeadline(input, plan.finish);
         list = fit.options.map(o => ({ title: o.title, result: o.result }));
         setFitNote(fit.feasible
-          ? `종료예정일 ${plan.finish} 안에 끝나는 투입안 ${fit.options.length}개(투입이 적은 순). 작업 일수는 줄이지 않았습니다.`
-          : `작업조 6개·런처 2대로도 ${fit.shortfallDays}일 부족합니다 — 단위공기·크리티컬 포인트를 다시 보거나 종료일을 조정해야 합니다.`);
+          ? `종료예정일 ${plan.finish} 이내 완료되는 투입안 ${fit.options.length}개(투입 장비가 적은 순). 작업일수는 단축하지 않았습니다.`
+          : `작업조 6개·런처 2대로도 ${fit.shortfallDays}일 부족합니다 — 단위공기·크리티컬 포인트를 재검토하거나 종료일을 조정하세요.`);
       } else {
         list = proposePlans(input).map(p => ({ title: p.title, result: p.result }));
         setFitNote('');
@@ -132,7 +132,7 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
   const adopt = () => {
     if (!pick) return;
     save({ ...plan, adopted: { title: pickTitle, levers: pick.levers, at: new Date().toISOString() } });
-    setStatus(`확정: ${pickTitle} — 공기 ${pick.durationDays.toLocaleString()}일, ${pick.finish} 완료. P6 에서 고치지 않으면 이대로 검토·BIM 연결·4D 에 씁니다.`);
+    setStatus(`확정: ${pickTitle} — 공기 ${pick.durationDays.toLocaleString()}일, ${pick.finish} 완료. P6 에서 수정하지 않으면 이대로 검토·BIM 연결·4D 에 사용합니다.`);
   };
 
   if (!site) return <p className="sim-step__empty">먼저 3단계 설계현황(개소 표)을 저장하세요.</p>;
@@ -145,11 +145,11 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
           <label>과업시작일 *<input type="date" value={plan.start} disabled={!canEdit} onChange={e => save({ ...plan, start: e.target.value })} /></label>
           <fieldset className="sim-form__radio" disabled={!canEdit}>
             <label><input type="radio" checked={plan.mode === 'propose'} onChange={() => save({ ...plan, mode: 'propose' })} /> 방식 1 · 시작일 기준 3안</label>
-            <label><input type="radio" checked={plan.mode === 'fit'} onChange={() => save({ ...plan, mode: 'fit' })} /> 방식 2 · 종료일 안에 맞춤</label>
+            <label><input type="radio" checked={plan.mode === 'fit'} onChange={() => save({ ...plan, mode: 'fit' })} /> 방식 2 · 종료일 기준 맞춤</label>
           </fieldset>
           {plan.mode === 'fit' && <label>과업종료예정일 *<input type="date" value={plan.finish} disabled={!canEdit} onChange={e => save({ ...plan, finish: e.target.value })} /></label>}
         </div>
-        <p className="muted">방식 3(사람이 이미 짠 공정표 검토)은 이 단계를 건너뛰고 5단계 「P6 검토」에 올립니다 — 1단계 진행 방식 「이미 짠 공정표로」.</p>
+        <p className="muted">방식 3(기작성 공정표 검토)은 이 단계를 생략하고 5단계 「공정표 검토」에 등록합니다 — 1단계 진행 방식 「기작성 공정표 사용」.</p>
       </section>
 
       <section className="sim-step__block">
@@ -158,17 +158,17 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
           placeholder={'예) 하선 P38~종점 코핑·거더는 운행선 근접으로 야간 작업. P20·P21 하천 구간은 매년 6/21~9/20 홍수기 작업 불가. 궤도분야 인계 2026-08-10.'}
           onChange={e => setPlan({ ...plan, criticalText: e.target.value })} onBlur={() => save(plan)} />
         <div className="sim-step__actions">
-          <button className="btn btn--sm" disabled={!canEdit || !plan.criticalText.trim() || !!ai.busy} onClick={() => void interpret()}>AI 로 제약 만들기</button>
+          <button className="btn btn--sm" disabled={!canEdit || !plan.criticalText.trim() || !!ai.busy} onClick={() => void interpret()}>AI 로 제약조건 작성</button>
           <AiStatus busy={ai.busy} error={ai.error} />
         </div>
         {aiQuestions.length > 0 && (
-          <AiBox title="확인이 필요한 점" usage={ai.usage}><ul className="sim-list">{aiQuestions.map((q, i) => <li key={i}>{q}</li>)}</ul></AiBox>
+          <AiBox title="확인 필요 사항" usage={ai.usage}><ul className="sim-list">{aiQuestions.map((q, i) => <li key={i}>{q}</li>)}</ul></AiBox>
         )}
         <ul className="sim-chips">
           {plan.criticalPoints.map((p, i) => (
             <li key={i} className={`sim-chip is-${p.kind}`} title={p.note}>
               <span className="sim-chip__kind">{KIND_LABEL[p.kind]}</span> {describe(p)}
-              {canEdit && <button type="button" className="sim-setup__x" aria-label="빼기" onClick={() => save({ ...plan, criticalPoints: plan.criticalPoints.filter((_, k) => k !== i) })}>✕</button>}
+              {canEdit && <button type="button" className="sim-setup__x" aria-label="삭제" onClick={() => save({ ...plan, criticalPoints: plan.criticalPoints.filter((_, k) => k !== i) })}>✕</button>}
             </li>
           ))}
           {!plan.criticalPoints.length && <li className="muted">아직 없음</li>}
@@ -183,7 +183,7 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
               : <input value={manual.supports} placeholder="개소(예: P38~P46)" onChange={e => setManual({ ...manual, supports: e.target.value })} aria-label="개소" />}
             {manual.kind === 'blocked' && <>
               <input type="date" value={manual.from} onChange={e => setManual({ ...manual, from: e.target.value })} aria-label="시작" />
-              <input type="date" value={manual.to} onChange={e => setManual({ ...manual, to: e.target.value })} aria-label="끝(미포함)" />
+              <input type="date" value={manual.to} onChange={e => setManual({ ...manual, to: e.target.value })} aria-label="종료일(미포함)" />
             </>}
             {(manual.kind === 'notBefore' || manual.kind === 'deadline') && <input type="date" value={manual.date} onChange={e => setManual({ ...manual, date: e.target.value })} aria-label="날짜" />}
             <button className="btn btn--sm" onClick={addManual}>＋ 추가</button>
@@ -211,7 +211,7 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
             </table>
           </div>
           <div className="sim-step__actions">
-            <button className="btn btn--sm" disabled={!canEdit || !data.files.plan?.length || !!ai.busy} onClick={() => void extractRates()}>AI 로 근거 찾기 — 시공계획</button>
+            <button className="btn btn--sm" disabled={!canEdit || !data.files.plan?.length || !!ai.busy} onClick={() => void extractRates()}>AI 로 근거 검색 — 시공계획</button>
             {Object.keys(plan.rates).length > 0 && canEdit && <button className="btn btn--sm" onClick={() => save({ ...plan, rates: {} })}>기본값으로</button>}
           </div>
           {rateHints && (
@@ -236,10 +236,10 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
 
       <section className="sim-step__block">
         <div className="sim-step__actions">
-          <button className="btn btn--sm btn--primary" disabled={!plan.start} onClick={generate}>공정표 만들기</button>
-          <span className="muted">작업 {site.supports.length * 3 + site.spans.length}개 안팎 · 투입안: {PRESETS.map(p => p.title.split(' · ')[1]).join(' / ')}</span>
+          <button className="btn btn--sm btn--primary" disabled={!plan.start} onClick={generate}>공정표 작성</button>
+          <span className="muted">작업 {site.supports.length * 3 + site.spans.length}개 내외 · 투입안: {PRESETS.map(p => p.title.split(' · ')[1]).join(' / ')}</span>
         </div>
-        {adopted && !results && <p className="muted">확정 공정표: {adopted.title}({adopted.at.slice(0, 10)} 채택) — 「공정표 만들기」로 지금 입력 기준 일정을 다시 봅니다.</p>}
+        {adopted && !results && <p className="muted">확정 공정표: {adopted.title}({adopted.at.slice(0, 10)} 채택) — 「공정표 작성」을 클릭하면 현재 입력값으로 일정을 다시 산정합니다.</p>}
         {fitNote && <p className={results && results.length && fitNote.includes('부족') ? 'sim-error' : 'muted'}>{fitNote}</p>}
         {results && (
           <>
@@ -251,10 +251,10 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
                   <span className="muted">공기 {r.result.durationDays.toLocaleString()}일 · 주공정 작업 {r.result.critical.length}개</span>
                   <span className="muted">장비 {r.result.levers.rigs} · 교각조 {r.result.levers.pierCrews} · 코핑 거푸집 {r.result.levers.copingSets} · 런처 {r.result.levers.launchers}</span>
                   {i > 0 && results.slice(0, i).some(x => x.result.durationDays === r.result.durationDays) && (
-                    <span className="sim-warn">앞 안과 공기 같음 — 투입을 늘려도 주공정(교대·특수 경간 등)이 줄지 않음</span>
+                    <span className="sim-warn">이전 안과 공기 동일 — 투입을 늘려도 주공정(교대·특수 경간 등)이 단축되지 않음</span>
                   )}
                   {r.result.deadlines.map(d => (
-                    <span key={d.name} className={d.slackDays < 0 ? 'sim-error' : 'sim-ok'}>{d.name}: {d.planned} ({d.slackDays >= 0 ? `여유 ${d.slackDays}일` : `${-d.slackDays}일 늦음`})</span>
+                    <span key={d.name} className={d.slackDays < 0 ? 'sim-error' : 'sim-ok'}>{d.name}: {d.planned} ({d.slackDays >= 0 ? `여유 ${d.slackDays}일` : `${-d.slackDays}일 지연`})</span>
                   ))}
                 </button>
               ))}
@@ -263,13 +263,13 @@ export function DraftStep({ projectId, canEdit, data, persist, sim, setStatus }:
               <>
                 <div className="sim-step__actions">
                   <button className="btn btn--sm btn--primary" disabled={!canEdit || adoptedHere} onClick={adopt}
-                    title="이 안을 확정 공정표로 — 검토·BIM 연결·4D 가 씁니다">{adoptedHere ? '✓ 확정한 안' : '이 안으로 확정'}</button>
+                    title="이 안을 확정 공정표로 — 검토·BIM 연결·4D 에 사용합니다">{adoptedHere ? '✓ 확정한 안' : '이 안으로 확정'}</button>
                   <button className="btn btn--sm" onClick={() => { const b = xerBytes(); if (b) download(b, fileName()); }}>XER 내려받기(P6)</button>
-                  <button className="btn btn--sm" onClick={() => { const b = xerBytes(); if (b) void sim.openXer(new File([b as BlobPart], fileName())).then(() => setStatus('4D/5D 에 열었습니다 — 8단계에서 보세요.')); }}>4D/5D 로 열기</button>
+                  <button className="btn btn--sm" onClick={() => { const b = xerBytes(); if (b) void sim.openXer(new File([b as BlobPart], fileName())).then(() => setStatus('4D/5D 에 열었습니다 — 8단계에서 확인하세요.')); }}>4D/5D 로 열기</button>
                 </div>
                 <p className="muted">
-                  {adopted ? `확정 공정표: ${adopted.title}(${adopted.at.slice(0, 10)} 채택). ` : '아직 확정한 안이 없습니다. '}
-                  그대로 쓰면 올릴 것이 없고, P6 에서 고쳤을 때만 5단계에 수정본을 올립니다. XER 에는 활동마다 '산정근거' UDF 가 함께 갑니다.
+                  {adopted ? `확정 공정표: ${adopted.title}(${adopted.at.slice(0, 10)} 채택). ` : '확정한 안이 없습니다. '}
+                  그대로 사용하면 별도로 등록할 공정표가 없으며, P6 에서 수정한 경우에만 5단계에 수정본을 등록합니다. XER 에는 작업(Activity)별 '산정근거' UDF 가 포함됩니다.
                 </p>
                 <div className="sim-table-wrap sim-table-wrap--tall">
                   <table className="sim-table">

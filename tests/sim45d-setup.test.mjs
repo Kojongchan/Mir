@@ -253,7 +253,7 @@ test('confirmed schedule: adopted draft IPS counts without a P6 upload; an uploa
   // P6 에서 고쳐 올리면 그것이 확정
   const up = s.addFile(d, 'p6', file('x', '311.xer'));
   assert.equal(C.confirmedSource(up).kind, 'p6');
-  assert.equal(C.confirmedSource(up).label, '올린 P6 공정표 311.xer');
+  assert.equal(C.confirmedSource(up).label, '등록 공정표 311.xer');
 });
 
 test('skip: an already-made schedule skips design and draft; done wins over skipped; unknown keys dropped', () => {
@@ -314,7 +314,7 @@ test('model dates: RVT A5 dates join the draft by place+part; start aligned; ord
 });
 
 test('model sync: rows from confirmed schedule + links, compare with model, CSV, dates guard, stale codes excluded', () => {
-  const S = compile('src/lib/sim45d/modelSync.ts');
+  const S = compile('src/lib/sim45d/modelSync.ts', { './spans': compile('src/lib/sim45d/spans.ts', { './autolink.js': compile('src/lib/sim45d/autolink.ts') }) });
   const models = [{ accProjectId: 'p', accItemId: 'rvt', name: 'BR01.rvt', folderNames: [], size: 1, pickedAt: '' }, { accProjectId: 'p', accItemId: 'ifc', name: 'BR01.ifc', folderNames: [], size: 1, pickedAt: '' }];
   const links = [
     { modelItemId: 'rvt', wbsRoot: 'x', at: '', links: [{ ext: 'u1', ifcGuid: 'g1', code: 'T1-P1-F', by: 'rule' }, { ext: 'u2', ifcGuid: 'g2', code: 'T1-P1-C', by: 'ai' }, { ext: 'u9', ifcGuid: 'g9', code: 'OLD-CODE', by: 'rule' }] },
@@ -344,4 +344,11 @@ test('model sync: rows from confirmed schedule + links, compare with model, CSV,
   assert.match(csv, /\r\nu2,g2,교각,T1-P1-C,2024-05-09,2024-05-20,교각시공,WRONG,2025-01-01,2025-01-10,code\+start\+finish,ai\r\n/);
   assert.ok(!S.syncCsv(r.rows, false).includes('A5_계획공정시작일'), '날짜 끄면 A5 칸 없음(스크립트가 안 넣음)');
   assert.ok(!S.DYNAMO_SCRIPT.includes('A5_실시공정시작일') && S.DYNAMO_SCRIPT.includes('IfcGUID'));
+});
+
+test('올린 공정표의 열 맞춤·범위는 아는 모양만 남긴다', () => {
+  const d = s.normalizeSetup({ p6Scope: ['31.1.C5', 3, ''], p6Sheet: { sheet: 'TASK', header: 0, headerRows: 5, cols: { name: '작업명', start: 3 }, groups: ['가', null], dataDate: '어제' } });
+  assert.deepEqual(d.p6Scope, ['31.1.C5']);
+  assert.deepEqual(d.p6Sheet, { sheet: 'TASK', header: 0, headerRows: 1, cols: { name: '작업명' }, groups: ['가'] });
+  assert.equal(s.normalizeSetup({ p6Scope: [], p6Sheet: { sheet: 1 } }).p6Scope, undefined);
 });

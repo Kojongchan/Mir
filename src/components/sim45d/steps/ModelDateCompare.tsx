@@ -23,7 +23,7 @@ export function ModelDateCompare({ data, plan, rates, setStatus }: { data: Setup
   const site = data.site;
 
   const load = async () => {
-    if (!model?.urn) { setStatus(`${model?.name ?? '모델'}: 변환 URN 없이 골라졌습니다 — 2단계에서 다시 고르세요.`); return; }
+    if (!model?.urn) { setStatus(`${model?.name ?? '모델'}: 변환 URN 없이 선택되었습니다 — 2단계에서 다시 선택하세요.`); return; }
     setLoading('모델 속성 읽는 중…');
     try {
       setObjects({ id: model.accItemId, list: await fetchModelObjects(model.urn, n => setLoading(`ACC 가 속성을 준비 중입니다(${n})…`)) });
@@ -47,25 +47,25 @@ export function ModelDateCompare({ data, plan, rates, setStatus }: { data: Setup
     const days = best ? partDays(best.cmp.rows) : [];
     const tips: string[] = [];
     if (best && (best.cmp.order ?? 1) < 0.5 && order[0] && order[0] !== planOrder[0]) {
-      tips.push(`현장은 ${order.slice(0, 3).join('·')} 부터 시작했고 ${order.slice(-3).join('·')} 가 마지막 — 엔진은 시점 쪽부터 짓는다고 봅니다. 크리티컬 포인트 '우선 구간'(예: ${order[0]}~)으로 넣으면 순서가 맞아집니다.`);
+      tips.push(`현장은 ${order.slice(0, 3).join('·')} 부터 시작했고 ${order.slice(-3).join('·')} 가 마지막입니다. 자동 계산은 시점부터 시공하는 것으로 가정합니다. 크리티컬 포인트 '우선 구간'(예: ${order[0]}~)으로 입력하면 순서가 일치합니다.`);
     }
     for (const d of days) {
       const gap = d.plan - d.model;
       if (d.model > 0 && Math.abs(gap) / d.model >= 0.2) {
-        tips.push(`${PART_NAME[d.part]} 작업 기간: 현장 평균 ${d.model}일, 안 ${d.plan}일(${signed(gap)}) — ${d.part === 'pier' && gap < 0 ? '교각 높이(기둥)를 채웠는지, 교각 LOT 단위공기 확인' : '해당 단위공기를 현장 값으로 바꿀지 검토'}.`);
+        tips.push(`${PART_NAME[d.part]} 작업 기간: 현장 평균 ${d.model}일, 안 ${d.plan}일(${signed(gap)}) — ${d.part === 'pier' && gap < 0 ? '교각 높이(기둥)를 채웠는지, 교각 LOT 단위공기 확인' : '해당 단위공기의 현장 실적값 적용 검토'}.`);
       }
     }
     return { spans, ...r, best, order, days, tips, dated: objects.list.filter(o => (kind === 'actual' ? o.actualStart : o.plannedStart)).length };
   }, [objects, modelId, kind, site, plan, rates]);
 
   if (!site) return null;
-  if (!models.length) return <p className="muted">현장 일정과 비교하려면 2단계에서 BIM 모델(가능하면 원본 RVT)을 고르세요.</p>;
+  if (!models.length) return <p className="muted">현장 일정과 비교하려면 2단계에서 BIM 모델(가능하면 원본 RVT)을 선택하세요.</p>;
 
   return (
     <section className="sim-step__block">
       <h4>현장 일정과 비교 <span className="muted">(원본 모델의 공정 날짜 A5 ↔ 개략 IPS 안)</span></h4>
       <p className="muted">
-        모델 객체의 A5 날짜를 개소·부위(기초·교각·코핑·교대)로 묶어 안마다 비교합니다. 시작일은 모델의 첫 하부 작업일에 맞춰 다시 계산하므로
+        모델 객체의 A5 날짜를 개소·부위(기초·교각·코핑·교대)로 묶어 안별로 비교합니다. 시작일은 모델의 첫 하부 작업일에 맞춰 다시 계산하므로
         차이는 순서·속도·작업 기간 차이입니다. 상부는 객체에 경간 정보가 없어 전체 구간만 봅니다.
       </p>
       <div className="sim-form sim-form--inline">
@@ -78,19 +78,19 @@ export function ModelDateCompare({ data, plan, rates, setStatus }: { data: Setup
           <label><input type="radio" checked={kind === 'actual'} onChange={() => setKind('actual')} /> 실적(A5 실시공정)</label>
           <label><input type="radio" checked={kind === 'planned'} onChange={() => setKind('planned')} /> 계획(A5 계획공정)</label>
         </fieldset>
-        <button className="btn btn--sm" disabled={!!loading || !plan.start} onClick={() => void load()}>{objects?.id === modelId ? '다시 읽기' : '모델 날짜 읽어 비교'}</button>
+        <button className="btn btn--sm" disabled={!!loading || !plan.start} onClick={() => void load()}>{objects?.id === modelId ? '다시 읽기' : '모델 일자와 비교'}</button>
         {loading && <span className="muted">{loading}</span>}
-        {!plan.start && <span className="muted">과업시작일을 먼저 넣으세요.</span>}
+        {!plan.start && <span className="muted">과업시작일을 먼저 입력하세요.</span>}
       </div>
 
       {view && !view.aligned && (
-        <p className="sim-warn">이 모델에는 {kind === 'actual' ? '실적(A5 실시공정)' : '계획(A5 계획공정)'} 날짜가 든 하부 객체가 없습니다(날짜 있는 객체 {view.dated}개).
-          IFC 로 내보내며 사용자 속성이 빠졌을 수 있습니다 — 원본 RVT 를 고르세요.</p>
+        <p className="sim-warn">이 모델에는 {kind === 'actual' ? '실적(A5 실시공정)' : '계획(A5 계획공정)'} 일자가 있는 하부 객체가 없습니다(일자가 있는 객체 {view.dated}개).
+          IFC 로 내보내며 사용자 속성이 누락되었을 수 있습니다 — 원본 RVT 를 선택하세요.</p>
       )}
       {view?.aligned && view.best && (
         <>
           <p className="muted">
-            이은 개소·부위 {view.best.cmp.rows.length}개(모델에만 {view.best.cmp.modelOnly.length} · 안에만 {view.best.cmp.planOnly.length}) ·
+            연결된 개소·부위 {view.best.cmp.rows.length}개(모델에만 {view.best.cmp.modelOnly.length} · 안에만 {view.best.cmp.planOnly.length}) ·
             모델 하부 {view.best.cmp.sub.model?.start} ~ {view.best.cmp.sub.model?.finish} · 시작일 맞춤 기준 {view.aligned}
           </p>
           <div className="sim-table-wrap">

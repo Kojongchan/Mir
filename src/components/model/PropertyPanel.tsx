@@ -31,7 +31,9 @@ function groupsOf(data: ObjectProps | null): Section['groups'] {
  * With `selection` (pages that select several objects): Ctrl/Shift/⌘-click on a result adds or removes it, 「모두 선택」
  * selects every match (`onSelectMany`), and two or more selected objects are listed instead of properties.
  */
-export function PropertyPanel({ tree, selected, selection, unindexed, loadProps, searchValues, onSelect, onSelectMany, onZoom, onHighlight }: {
+export function PropertyPanel({ part, tree, selected, selection, unindexed, loadProps, searchValues, onSelect, onSelectMany, onZoom, onHighlight }: {
+  /** 새 배치(D55): 왼쪽 「찾기」 창은 검색만, 오른쪽 부재 창의 「속성」 탭은 속성만. */
+  part?: 'search' | 'props';
   tree: ModelTree;
   selected: number | null;
   selection?: readonly number[];
@@ -41,7 +43,8 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
   searchValues: ValueSearch;
   onSelect: (id: number, zoom: boolean, additive?: boolean) => void;
   /** Select every search match (`additive`: add them to the current selection). */
-  onSelectMany?: (ids: number[], additive: boolean) => void;
+  /** find: 이 목록이 나온 검색식(저장 묶음이 「찾는 방법」으로 남긴다). */
+  onSelectMany?: (ids: number[], additive: boolean, find?: { q: string; value: boolean }) => void;
   onZoom: (ids: number[]) => void;
   onHighlight: (ids: number[] | null) => void;
 }) {
@@ -110,7 +113,7 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
 
   return (
     <div className="prop-panel">
-      <div className="prop-panel__search">
+      {part !== 'props' && <div className="prop-panel__search">
         <input type="search" value={query} onChange={e => setQuery(e.target.value)}
           placeholder={byValue ? '이름 · 유형 · 속성 값 검색' : '객체 검색 (이름 · 유형)'} aria-label="객체 검색" />
         <label className="prop-panel__mode">
@@ -128,8 +131,8 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
               {highlighted ? '강조 해제' : '모두 강조'}
             </button>
             {onSelectMany && (
-              <button type="button" className="btn btn--sm" disabled={!result.total} onClick={e => onSelectMany(result.ids, additive(e))}
-                title="검색된 객체를 모두 선택합니다 — 선택한 뒤 숨기기·선택만 보기 (Ctrl+클릭: 지금 선택에 더하기)">모두 선택</button>
+              <button type="button" className="btn btn--sm" disabled={!result.total} onClick={e => onSelectMany(result.ids, additive(e), valuePending ? undefined : { q: term, value: byValue })}
+                title="검색된 객체를 모두 선택합니다 — 선택한 뒤 숨기기·선택만 보기 (Ctrl+클릭: 현재 선택에 추가)">모두 선택</button>
             )}
             <button type="button" className="btn btn--sm" disabled={!result.total} onClick={() => onZoom(result.ids)} title="검색된 객체가 모두 보이도록 확대">확대</button>
           </div>
@@ -149,13 +152,14 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
             {result.total > SHOWN && <li className="muted prop-panel__more">외 {(result.total - SHOWN).toLocaleString()}건 (강조·확대는 전체에 적용)</li>}
           </ul>
         )}
-      </div>
+        {part === 'search' && !result && <p className="muted prop-panel__hint">이름·유형으로 부재를 검색합니다. 여러 단어를 입력하면 모두 포함된 부재만 표시합니다.</p>}
+      </div>}
 
-      <div className="prop-panel__body">
+      {part !== 'search' && <div className="prop-panel__body">
         {selection && selection.length > 1 ? (
           <>
             <div className="prop-panel__title"><strong>{selection.length.toLocaleString()}개 선택</strong></div>
-            <p className="muted prop-panel__hint">속성은 하나를 고르면 표시됩니다. Ctrl+클릭으로 선택에 더하거나 뺍니다.</p>
+            <p className="muted prop-panel__hint">속성은 하나를 선택하면 표시됩니다. Ctrl+클릭으로 선택에 추가하거나 제외합니다.</p>
             <ul className="prop-panel__results prop-panel__chosen">
               {selection.slice(0, SHOWN).map(id => (
                 <li key={id}>
@@ -211,7 +215,7 @@ export function PropertyPanel({ tree, selected, selection, unindexed, loadProps,
             ))}
           </>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

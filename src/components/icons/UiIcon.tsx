@@ -30,7 +30,9 @@ export type UiIconName =
   | 'user'
   | 'clipboard'
   | 'cube'
-  | 'ruler';
+  | 'ruler'
+  | 'tree'
+  | 'layers';
 
 export interface UiIconProps {
   name: UiIconName;
@@ -149,6 +151,12 @@ export function UiIconSprite() {
         </symbol>
         <symbol id="ui-clipboard" viewBox="0 0 24 24">
           <path d="M9 4H15V6H9V4Z M8 5H6V21H18V5H16 M9 11H15 M9 15H13" />
+        </symbol>
+        <symbol id="ui-tree" viewBox="0 0 24 24">
+          <path d="M4 5H8V9H4ZM11 7H20M13 13H20M13 19H20M6 9V19H10M6 13H10" />
+        </symbol>
+        <symbol id="ui-layers" viewBox="0 0 24 24">
+          <path d="M4 7.5L12 4L20 7.5L12 11ZM4 12L12 15.5L20 12M4 16.5L12 20L20 16.5" />
         </symbol>
         <symbol id="ui-cube" viewBox="0 0 24 24">
           <path d="M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z M12 21V12 M12 12L20 7.5 M12 12L4 7.5" />

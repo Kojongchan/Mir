@@ -2,7 +2,7 @@
 // 올린 P6 도 실적이 모델·현장에만 있는 경우가 많다(IPS_4D5D 8절 3) — 그대로 검토하면 '실적 누락'이 잡음이 된다.
 // 객체 → 작업: 6단계에 저장한 연결 → 객체의 모델 코드(A3)가 공정표에 있으면 그것 → (주면) 규칙 연결. 작업의 실적 시작 = 걸린 객체 중 가장
 // 이른 실시 시작, 실적 완료 = 모두 끝났을 때 가장 늦은 실시 종료. P6 에 실적이 이미 있는 작업은 건드리지 않는다. 순수 함수 — 화면·AI 연결 공통.
-import type { P6Schedule } from '../p6/schedule';
+import type { P6Activity, P6Schedule, ProgressMark } from '../p6/schedule';
 import { autoLink, type LinkActivity } from './autolink.js';
 import { ymd } from './modelDates.js';
 import type { LinkSet } from './setup';
@@ -28,6 +28,8 @@ export interface ActivityActual {
   finish: string | null;
   objects: number;
   done: number;
+  /** 공사일보에 적은 진도율(날짜순). */
+  marks?: readonly ProgressMark[];
 }
 
 export interface ModelActuals {
@@ -75,20 +77,44 @@ export function actualsFromModel(objects: ActualObject[], codes: ReadonlySet<str
 
 /**
  * 공정표에 모델 실적을 넣는다(실적이 비어 있는 작업만): 실적 시작·완료, 상태, 현재 일정(시작 = 실적 시작, 끝났으면 종료 = 실적 종료).
+ * 진도율이 적힌 작업은 그 기록을 붙인다. 끝나지 않은 작업의 종료는 「데이터 기준일 + 남은 만큼(계획 기간 × 남은 %)」 — 완료 기록이 없는데
+ * 계획 끝이 지났다고 4D 가 다 된 것으로 칠하지 않게.
  * 계획 날짜(plannedStart·plannedFinish)는 그대로 — 늦음/빠름과 '실적 누락' 검토의 기준. 데이터 기준일은 가장 늦은 실적일까지 당긴다.
  */
 export function applyActuals(s: P6Schedule, m: ModelActuals | null): { schedule: P6Schedule; filled: number } {
   if (!m || !m.byCode.size) return { schedule: s, filled: 0 };
   let filled = 0;
-  const activities = s.activities.map(a => {
-    const x = m.byCode.get(a.code);
-    if (!x || a.actualStart) return a;
-    filled++;
-    const actualStart = `${x.start} 08:00`, actualFinish = x.finish ? `${x.finish} 17:00` : null;
-    const finish = actualFinish ?? (a.finish && a.finish > actualStart ? a.finish : actualStart);
-    return { ...a, actualStart, actualFinish, start: actualStart, finish, status: actualFinish ? 'TK_Complete' : 'TK_Active', remainingDays: actualFinish ? 0 : a.remainingDays };
-  });
   const latest = m.latest ? `${m.latest} 17:00` : null;
   const dataDate = latest && (!s.dataDate || latest > s.dataDate) ? latest : s.dataDate;
+  const activities = s.activities.map(a => {
+    const x = m.byCode.get(a.code);
+    if (!x) return a;
+    if (a.actualStart) return a.actualFinish || !x.marks?.length ? a : { ...a, marks: mergeMarks(a.marks ?? [], x.marks) };
+    const marks = x.marks?.length ? { marks: x.marks } : {};
+    filled++;
+    const actualStart = `${x.start} 08:00`, actualFinish = x.finish ? `${x.finish} 17:00` : null;
+    const finish = actualFinish ?? forecastFinish(a, x, dataDate);
+    return { ...a, ...marks, actualStart, actualFinish, start: actualStart, finish, status: actualFinish ? 'TK_Complete' : 'TK_Active', remainingDays: actualFinish ? 0 : a.remainingDays };
+  });
   return { schedule: { ...s, activities, dataDate }, filled };
+}
+
+/** P6 진척률과 공사일보 진도율을 날짜순으로(같은 날이면 공사일보). */
+function mergeMarks(p6: readonly ProgressMark[], log: readonly ProgressMark[]): ProgressMark[] {
+  const days = new Set(log.map((m) => m.date));
+  return [...p6.filter((m) => !days.has(m.date)), ...log].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * 끝나지 않은 작업의 예상 종료 — 데이터 기준일부터 계획 기간 × 남은 비율(적어도 하루). 진도율이 없으면 남은 것을 전부로 보되
+ * 계획 끝이 더 늦으면 계획대로.
+ */
+function forecastFinish(a: P6Activity, x: ActivityActual, dataDate: string | null): string {
+  const last = x.marks?.at(-1), plan = a.plannedFinish ?? a.finish ?? '';
+  const s = Date.parse((a.plannedStart ?? a.start ?? '').slice(0, 10)), f = Date.parse(plan.slice(0, 10));
+  const span = Number.isFinite(s) && Number.isFinite(f) ? Math.max(0, f - s) / 86_400_000 + 1 : Math.max(1, a.durationDays);
+  const from = [last?.date ?? x.start, (dataDate ?? '').slice(0, 10)].sort().at(-1)!;
+  const days = Math.max(1, Math.ceil(span * (1 - (last?.pct ?? 0) / 100)));
+  const at = `${new Date(Date.parse(from) + days * 86_400_000).toISOString().slice(0, 10)} 17:00`;
+  return !last && plan > at ? plan : at;
 }

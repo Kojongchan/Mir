@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AccFilePicker } from '../components/AccFilePicker';
 import { EmptyState } from '../components/EmptyState';
+import { LoadingRows } from '../components/LoadingRows';
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useAuth } from '../auth/AuthProvider';
@@ -16,6 +17,7 @@ import {
 } from '../lib/drawings';
 import { DrawingSheet } from '../components/DrawingSheet';
 import { formatDate } from '../lib/dashboard';
+import { UiIcon } from '../components/icons/UiIcon';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -36,6 +38,7 @@ export function Drawings() {
   const openDrawingId = (location.state as { openDrawingId?: string } | null)?.openDrawingId ?? null;
 
   const [list, setList] = useState<Drawing[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [selId, setSelId] = useState<string | null>(openDrawingId);
   const [msg, setMsg] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -50,10 +53,13 @@ export function Drawings() {
       setSelId((cur) => cur ?? d[0]?.id ?? null);
     } catch (e) {
       setMsg(errMessage(e));
+    } finally {
+      setLoaded(true);
     }
   };
 
   useEffect(() => {
+    setLoaded(false);
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -109,7 +115,7 @@ export function Drawings() {
   return (
     <div className="dash draw-page">
       <div className="dash-head">
-        <h1 className="dash-h1">📐 도면 (2D)</h1>
+        <h1 className="dash-h1">도면 (2D)</h1>
       </div>
       <p className="muted draw-intro">
         PDF·DXF 도면을 열람하고 이슈 핀·거리·면적 측정, 개정본 겹쳐 비교를 합니다. DWG 는 자료관리(ACC)에 올린 뒤
@@ -141,10 +147,10 @@ export function Drawings() {
               </button>
             </div>
           )}
-          {list.length === 0 ? (
+          {!loaded ? <div style={{ padding: 12 }}><LoadingRows label="도면 목록 불러오는 중" /></div> : list.length === 0 ? (
             <EmptyState
               compact
-              icon="📐"
+              icon={<UiIcon name="ruler" size={26} />}
               title="등록된 도면이 없습니다"
               desc={canEdit ? '상단에서 PDF/DXF를 업로드하세요.' : undefined}
             />
@@ -202,7 +208,7 @@ export function Drawings() {
           onClose={() => setAccOpen(false)}
           onPick={(f) => {
             setAccOpen(false);
-            if (!f.accUrn) { setMsg(`${f.name}: ACC 변환이 아직 끝나지 않았습니다. 잠시 뒤 다시 여세요.`); return; }
+            if (!f.accUrn) { setMsg(`${f.name}: ACC 변환이 완료되지 않았습니다. 잠시 뒤 다시 여세요.`); return; }
             navigate(`/project/${projectId}/model?urn=${encodeURIComponent(f.accUrn)}`);
           }} />
       )}

@@ -12,12 +12,12 @@ import { claudeAsk } from './steps/aiConnect';
  * 3D 화면에서는 떠 있는 패널(float — 머리를 끌어 옮김). Claude 창이 화면 오른쪽에 열리므로 도우미는 왼쪽.
  */
 const QUICK: { label: string; task: Parameters<typeof claudeAsk>[0]; steps: StepKey[] }[] = [
-  { label: '한 바퀴 진행', task: 'cycle', steps: ['target', 'files', 'design', 'draft', 'p6', 'link', 'export', 'sim', 'report'] },
+  { label: '전 단계 진행', task: 'cycle', steps: ['target', 'files', 'design', 'draft', 'p6', 'link', 'export', 'sim', 'report'] },
   { label: '설계현황 채우기', task: 'designExtract', steps: ['files', 'design'] },
   { label: '단위공기 근거 찾기', task: 'ratesExtract', steps: ['design', 'draft'] },
   { label: '크리티컬 포인트·공기 비교', task: 'criticalPoints', steps: ['draft'] },
   { label: '현장 일정과 3안 비교', task: 'compareDates', steps: ['draft'] },
-  { label: 'P6 검토 정리', task: 'explainCheck', steps: ['p6', 'report'] },
+  { label: '공정표 검토 정리', task: 'explainCheck', steps: ['p6', 'report'] },
   { label: 'BIM 연결 마무리', task: 'linkLeftovers', steps: ['link'] },
   { label: '모델 반영 전 점검', task: 'modelSync', steps: ['export'] },
   { label: '수량분개(5D)', task: 'qtySplit', steps: ['link', 'sim', 'report'] },
@@ -115,8 +115,8 @@ export function ClaudeAssistant({ projectId, target, step, mode, onSaved, onOpen
 
   const send = (sentence: string) => {
     const { opened, copied } = openClaude(sentence);
-    setNote(opened ? 'Claude 창에 보냈습니다. 지시문이 안 들어가 있으면 붙여넣기(Ctrl+V).' : '팝업이 막혔습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용해 주세요.');
-    void copied.then(ok => { if (!ok && opened) setNote('Claude 창에 보냈습니다. 지시문이 안 들어가 있으면 이 칸의 글을 복사해 붙여 넣으세요.'); });
+    setNote(opened ? 'Claude 창에 보냈습니다. 지시문이 입력되지 않은 경우 붙여넣기(Ctrl+V).' : '팝업이 막혔습니다 — 주소창 오른쪽에서 이 사이트의 팝업을 허용해 주세요.');
+    void copied.then(ok => { if (!ok && opened) setNote('Claude 창에 보냈습니다. 지시문이 입력되지 않은 경우 이 입력란의 내용을 복사해 붙여넣으세요.'); });
   };
 
   const quick = QUICK.filter(q => q.steps.includes(step));
@@ -151,7 +151,7 @@ export function ClaudeAssistant({ projectId, target, step, mode, onSaved, onOpen
       </div>
 
       <form className="sim-assist__ask" onSubmit={e => { e.preventDefault(); if (text.trim()) send(claudeAsk('qa', target, text)); }}>
-        <textarea value={text} rows={3} placeholder="Claude 에게 시킬 일 (예: P2 는 강관말뚝 49본이야. 설계현황 다시 확인해 줘)"
+        <textarea value={text} rows={3} placeholder="Claude 요청 내용 (예: P2 는 강관말뚝 49본이야. 설계현황 다시 확인해 줘)"
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && text.trim()) { e.preventDefault(); send(claudeAsk('qa', target, text)); } }} />
         <div className="sim-assist__row">
@@ -164,9 +164,9 @@ export function ClaudeAssistant({ projectId, target, step, mode, onSaved, onOpen
       </form>
 
       <section className="sim-assist__log" aria-live="polite">
-        <h5>진행 기록 <span className="muted">(최근 30분 · 저장되면 화면이 바뀝니다)</span></h5>
+        <h5>진행 기록 <span className="muted">(최근 30분 · 저장되면 화면이 변경됩니다)</span></h5>
         {noLog ? <p className="muted">진행 기록을 보려면 관리자가 0041_ai_connect.sql 을 적용해야 합니다(작업은 그대로 됩니다).</p>
-          : rows.length === 0 ? <p className="muted">아직 없습니다. Claude 창에서 시키면 여기에 도구 호출이 뜹니다.</p>
+          : rows.length === 0 ? <p className="muted">진행 기록이 없습니다. Claude 창에서 작업을 요청하면 진행 내역이 표시됩니다.</p>
             : (
               <ul>
                 {rows.map(r => (

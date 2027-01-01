@@ -190,7 +190,7 @@ export function Timeline({ viewer, projectId, modelIdMap, apsMode = null, onOpen
     const parsed = buildSchedule(pendingCsv, map);
     setPendingCsv(null);
     if (parsed.tasks.length === 0) {
-      setStatus(`작업을 만들지 못했습니다: ${parsed.warnings.join(' ') || '유효한 행 없음'}`);
+      setStatus(`작업을 생성하지 못했습니다: ${parsed.warnings.join(' ') || '유효한 행 없음'}`);
       return;
     }
     fourd.loadSchedule({
@@ -221,7 +221,7 @@ export function Timeline({ viewer, projectId, modelIdMap, apsMode = null, onOpen
       const seq = mappingStats(result);
       fourd.setMapping(result, seq.tasks, seq.elements);
       persistActive(tasks, result);
-      setStatus(`이름 매핑이 적어 순서 기반으로 자동 배정: ${seq.tasks}작업 · ${seq.elements}객체`);
+      setStatus(`작업명 매핑 수가 적어 순서 기준으로 자동 배정: ${seq.tasks}작업 · ${seq.elements}객체`);
       return;
     }
     fourd.setMapping(result, stats.tasks, stats.elements);
@@ -582,7 +582,7 @@ export function Timeline({ viewer, projectId, modelIdMap, apsMode = null, onOpen
               {detailed ? '기본 열' : '상세 열'}
             </button>
             <span className="tl-divider" />
-            <label className="tl-check" title="입력한 날짜에 걸치는 공정만 표시">
+            <label className="tl-check" title="입력한 일자에 해당하는 공정만 표시">
               날짜
               <input
                 type="date"
@@ -725,7 +725,7 @@ function AppearancePanel() {
         />
       </label>
       <label className="tl-check">
-        빠른 시작(계획보다 앞당김)
+        조기 착수(계획 대비 선행)
         <input
           type="color"
           value={appearance.colorEarly}
@@ -733,7 +733,7 @@ function AppearancePanel() {
         />
       </label>
       <label className="tl-check">
-        늦은 시작(계획보다 지연)
+        지연 착수(계획 대비 지연)
         <input
           type="color"
           value={appearance.colorLate}
@@ -749,7 +749,7 @@ function AppearancePanel() {
         미시공 반투명(ghost)
       </label>
       <div className="muted" style={{ fontSize: 11 }}>
-        실제 시작(actualStart) 값이 있는 작업만 계획 대비 빠름/늦음으로 표시됩니다.
+        실적 착수일(actualStart)이 있는 작업만 계획 대비 조기/지연으로 표시됩니다.
       </div>
     </div>
   );
@@ -870,9 +870,9 @@ function TaskTable({
         <div className="th" style={{ width: 60 }}>유형</div>
         <div className="th" style={{ width: 56 }}>상태</div>
         <div className="th" style={{ width: 92 }}>계획 시작</div>
-        <div className="th" style={{ width: 92 }}>계획 끝</div>
+        <div className="th" style={{ width: 92 }}>계획 종료</div>
         {detailed && <div className="th" style={{ width: 92 }}>실제 시작</div>}
-        {detailed && <div className="th" style={{ width: 92 }}>실제 끝</div>}
+        {detailed && <div className="th" style={{ width: 92 }}>실제 종료</div>}
         {detailed && <div className="th" style={{ width: 96 }}>비용</div>}
         <div className="th" style={{ width: 56 }}>맵핑</div>
         <div className="th th-gantt" />

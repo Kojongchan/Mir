@@ -4,6 +4,7 @@ import { accFetch, createAccFolder, uploadToAcc, isAccModel, type AccItem, type 
 import { recordAccUpload } from '../lib/cde';
 import { getProjectAcc } from '../lib/api';
 import { ModalBackdrop } from './ModalBackdrop';
+import { UiIcon } from './icons/UiIcon';
 
 export interface PickedAccFile {
   accProjectId: string;
@@ -234,7 +235,7 @@ export function AccFilePicker({
     const wrong = done.length - usable.length;
     setStatus([
       `올림 ${done.length}/${files.length}`,
-      wrong ? `${wrong}개는 이 칸에 넣을 수 없는 형식(자료관리에만 올라감)` : '',
+      wrong ? `${wrong}개는 이 항목에 등록할 수 없는 형식(자료관리에만 올라감)` : '',
       failed.length ? `실패: ${failed.join(', ')}` : '',
       note,
       usable.length ? '아래에서 선택하세요.' : '',
@@ -265,7 +266,7 @@ export function AccFilePicker({
     dragDepth.current = 0;
     setDragging(false);
     if (!curId) { setStatus('폴더를 먼저 연 뒤 놓으세요.'); return; }
-    if (uploading) { setStatus('지금 올리는 중입니다. 끝난 뒤 다시 놓으세요.'); return; }
+    if (uploading) { setStatus('업로드 중입니다. 완료 후 다시 시도하세요.'); return; }
     const files: File[] = [];
     let dirs = 0;
     const entries = Array.from(e.dataTransfer.items ?? []).filter((it) => it.kind === 'file');
@@ -353,7 +354,7 @@ export function AccFilePicker({
         onDrop={onDrop}
       >
         <div className="acc-modal-head acc-picker-head" onPointerDown={onHeadPointerDown} title="끌어서 이동">
-          📁 {title}
+          <UiIcon name="folder" size={16} className="ui-inline" />{title}
           <div className="spacer" />
           {canEdit && allowNewFolder && (
             <button disabled={!curId || creating || newFolder != null} title={curId ? '현재 폴더 아래에 새 폴더' : '폴더를 먼저 여세요'}
@@ -416,7 +417,7 @@ export function AccFilePicker({
         <div className="acc-picker-list" aria-busy={loading}>
           {shownFolders.map((f) => (
             <button key={f.id} className="acc-picker-row folder" disabled={loading} onClick={() => enter(f)}>
-              📁 <span className="acc-picker-name">{f.name}</span>
+              <UiIcon name="folder" size={16} className="ui-inline" /><span className="acc-picker-name">{f.name}</span>
               <span className="acc-picker-go">열기 ›</span>
             </button>
           ))}
@@ -425,7 +426,7 @@ export function AccFilePicker({
             return (
               <button key={it.id} className={`acc-picker-row${ok ? '' : ' is-disabled'}`} disabled={!ok}
                 onClick={() => pick(it)} title={ok ? it.name : '이 화면에서 열 수 없는 형식입니다'}>
-                {isAccModel(it.name) ? '🧱' : '📄'} <span className="acc-picker-name">{it.name}</span>
+                <UiIcon name={isAccModel(it.name) ? 'cube' : 'file-text'} size={16} className="ui-inline" /><span className="acc-picker-name">{it.name}</span>
                 {ok && <span className="acc-picker-go">{actionLabel}</span>}
               </button>
             );

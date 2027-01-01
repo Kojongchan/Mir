@@ -16,6 +16,7 @@ import {
 import { renderDxfToCanvas } from '../lib/dxfRender';
 import { createIssue } from '../lib/issues';
 import { errMessage } from '../lib/errors';
+import { UiIcon } from './icons/UiIcon';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -215,7 +216,7 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
         }
         if (cancelled) return;
         ctx.putImageData(overlayDiff(base, octx.getImageData(0, 0, off.width, off.height)), 0, 0);
-        setNote(`비교: 파랑 = 이 도면에만 있는 선(추가) · 빨강 = 「${other.name}」에만 있는 선(지워짐) · 회색 = 같음. 종이 크기·위치가 같다고 보고 겹칩니다.`);
+        setNote(`비교: 파랑 = 이 도면에만 있는 선(추가) · 빨강 = 「${other.name}」에만 있는 선(삭제됨) · 회색 = 같음. 용지 크기·위치가 동일한 것으로 보고 중첩합니다.`);
       } catch (e) {
         if (!cancelled) { setNote(`비교 실패: ${errMessage(e)}`); ctx.putImageData(base, 0, 0); }
       } finally {
@@ -241,11 +242,11 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
   const saveCalib = async (c: DrawingCalib | null) => {
     setCalibs((m) => { const n = { ...m }; if (c) n[String(page)] = c; else delete n[String(page)]; return n; });
     setCalibOpen(false);
-    if (!canEdit) { setNote(c ? `축척 ${c.how} — 저장 권한이 없어 이번 열람에만 씁니다.` : '축척을 지웠습니다.'); return; }
+    if (!canEdit) { setNote(c ? `축척 ${c.how} — 저장 권한이 없어 이번 열람에만 사용합니다.` : '축척을 삭제했습니다.'); return; }
     try {
       const saved = await saveDrawingCalibration({ ...drawing, calibration: calibs }, page, c);
       onCalibrated?.(saved);
-      setNote(c ? `축척 ${c.how} 을(를) 이 도면 ${page}쪽에 저장했습니다(모두에게 적용).` : '축척을 지웠습니다.');
+      setNote(c ? `축척 ${c.how} 을(를) 이 도면 ${page}쪽에 저장했습니다(모두에게 적용).` : '축척을 삭제했습니다.');
     } catch (e) { setNote(`축척 저장 실패: ${errMessage(e)}`); }
   };
   const finishMeasure = () => {
@@ -265,9 +266,9 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool, pts]);
   const measureNote = useMemo(() => {
-    if (tool === 'dist') return '거리: 점을 차례로 클릭(여러 점 = 꺾은선) · 더블클릭 또는 Enter 로 끝 · Esc 취소';
+    if (tool === 'dist') return '거리: 점을 차례로 클릭(여러 점 = 꺾은선) · 더블클릭 또는 Enter로 종료 · Esc 취소';
     if (tool === 'area') return '면적: 꼭짓점을 차례로 클릭 · 더블클릭 또는 Enter 로 닫기 · Esc 취소';
-    if (tool === 'calib') return '축척 맞추기: 길이를 아는 두 점을 클릭하세요(예: 치수선 양 끝)';
+    if (tool === 'calib') return '축척 보정: 실제 길이를 아는 두 점을 클릭하세요(예: 치수선 양 끝)';
     return '';
   }, [tool]);
 
@@ -325,9 +326,9 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
       setPts([]);
       setTool('none');
       const d = normDist(next[0], next[1], aspect);
-      const v = window.prompt('두 점 사이의 실제 길이(m)를 넣으세요', '');
+      const v = window.prompt('두 점 사이의 실제 길이(m)를 입력하세요', '');
       const L = Number(String(v ?? '').replace(/,/g, ''));
-      if (!(L > 0) || !(d > 0)) { setNote('축척을 맞추지 않았습니다(길이를 넣지 않음).'); return; }
+      if (!(L > 0) || !(d > 0)) { setNote('축척을 보정하지 않았습니다(길이 미입력).'); return; }
       void saveCalib({ k: L / d, how: `두 점 ${L} m` });
       return;
     }
@@ -413,7 +414,7 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
             onClick={() => { setPts([]); setTool((t) => (t === 'pin' ? 'none' : 'pin')); }}
             title="클릭하여 도면 위에 핀 추가"
           >
-            📌 {addMode ? '핀 추가 중…' : '핀 추가'}
+            <UiIcon name="pin" size={16} className="ui-inline" />{addMode ? '핀 추가 중…' : '핀 추가'}
           </button>
         )}
         <span className="draw-pincount muted">핀 {pins.filter(pageOf).length}</span>
@@ -425,7 +426,7 @@ export function DrawingSheet({ drawing, projectId, canEdit, authorName, others =
           <button type="button" className={`btn btn--sm${calibOpen || tool === 'calib' ? ' btn--primary' : ''}`} aria-pressed={calibOpen}
             onClick={() => setCalibOpen((o) => !o)} title="측정 축척: 1:N 또는 길이를 아는 두 점">축척{calib ? ` ${calib.how}` : ''}</button>
         </span>
-        {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>측정 지우기</button>}
+        {measures.length > 0 && <button type="button" className="btn btn--sm" onClick={() => setMeasures([])}>측정 삭제</button>}
         {others.length > 0 && (
           <select className="draw-compare" value={compareId} onChange={(e) => setCompareId(e.target.value)} aria-label="다른 도면과 비교" disabled={comparing}>
             <option value="">다른 도면과 비교…</option>
@@ -534,7 +535,7 @@ function PinEditor({
   return (
     <div className="draw-pin-editor">
       <div className="draw-pin-editor-head">
-        <strong>📌 핀</strong>
+        <strong><UiIcon name="pin" size={16} className="ui-inline" />핀</strong>
         <button className="clash-x" onClick={onClose} title="닫기">
           ✕
         </button>
@@ -602,16 +603,16 @@ function CalibPanel({ paper, current, canEdit, onSave, onPick, onClose }: {
             </select>
           </label>
           <button type="button" className="btn btn--sm btn--primary" onClick={() => onSave({ k: paper.widthM * UNIT_M[unit], how: `DXF ${unit}` })}>적용</button>
-          <span className="muted">DXF 좌표 그대로(실척) — 단위만 고릅니다</span>
+          <span className="muted">DXF 좌표 그대로(실척) — 단위만 선택합니다</span>
         </div>
       )}
       <div className="draw-calib__row">
         <button type="button" className="btn btn--sm" onClick={onPick}>길이를 아는 두 점으로 맞추기</button>
-        {current && <button type="button" className="btn btn--sm" onClick={() => onSave(null)}>축척 지우기</button>}
+        {current && <button type="button" className="btn btn--sm" onClick={() => onSave(null)}>축척 삭제</button>}
         <span className="spacer" />
         <button type="button" className="btn btn--sm" onClick={onClose}>닫기</button>
       </div>
-      {!canEdit && <p className="muted">저장 권한이 없어 이번 열람에만 씁니다.</p>}
+      {!canEdit && <p className="muted">저장 권한이 없어 이번 열람에만 사용합니다.</p>}
     </div>
   );
 }

@@ -30,11 +30,13 @@ export interface QtyCompareRow extends QtyRow {
 }
 
 const CONCRETE = /콘크리트/;
-const NOT_STRUCTURE = /무근|바닥|버림|채움|기초콘크리트|필터|무수축/;
+/** 수중불분리콘크리트는 말뚝 콘크리트 안에 든 수량이라(산출서) 또 더하지 않는다. */
+const NOT_STRUCTURE = /무근|바닥|버림|채움|기초콘크리트|필터|무수축|수중불분리/;
 const PILE = /말뚝|파일|pile/i;
 /** 사서 박는 말뚝(강관·PHC) — 타설 콘크리트가 아니다. 현장타설말뚝은 콘크리트에 든다. */
 const BOUGHT_PILE = /강관|PHC|기성/i;
 const lengthOf = (s: string) => /(\d+(?:\.\d+)?)\s*m\b/i.exec(s)?.[1] ?? null;
+export const isStructureConcrete = (l: { name: string; spec: string; unit: string }) => l.unit.toLowerCase() === 'm3' && CONCRETE.test(l.name) && !NOT_STRUCTURE.test(`${l.name} ${l.spec}`);
 const text = (o: ModelQtyObject) => `${o.label ?? ''} ${o.name ?? ''} ${o.type ?? ''}`;
 
 /** 객체마다 걸린 작업 코드(저장 연결 우선, 없으면 모델 코드가 공정표에 있을 때). */
@@ -62,6 +64,7 @@ export function compareWithModel(r: SplitResult, objects: ModelQtyObject[], link
     for (const l of r.lines) {
       if (!keep(l)) continue;
       for (const a of l.alloc) {
+        if (a.group === 'extra') continue; // 부대공(벤트·피난계단 기초)은 모델에 없다
         const d = out.get(a.group) ?? { qty: 0, codes: new Set<string>(), lines: new Map<SplitLine, number>() };
         d.qty += a.qty; d.codes.add(a.code); d.lines.set(l, (d.lines.get(l) ?? 0) + a.qty);
         out.set(a.group, d);
@@ -82,7 +85,7 @@ export function compareWithModel(r: SplitResult, objects: ModelQtyObject[], link
   };
 
   // 콘크리트: 부위별 설계(배분된 구조 콘크리트) ↔ 같은 작업들에 걸린 객체 체적(강관·PHC 말뚝·버림·궤도 도상은 뺌 — 교량 산출서에 없음)
-  for (const [g, d] of designOf(l => l.unit.toLowerCase() === 'm3' && CONCRETE.test(l.name) && !NOT_STRUCTURE.test(`${l.name} ${l.spec}`))) {
+  for (const [g, d] of designOf(isStructureConcrete)) {
     const objs = [...d.codes].flatMap(c => byCode.get(c) ?? []).filter(o => !(PILE.test(text(o)) && BOUGHT_PILE.test(text(o))) && !/버림|도상/.test(text(o)));
     const vols = objs.map(o => o.volume).filter((v): v is number => v != null);
     const total = vols.reduce((s, v) => s + v, 0);
@@ -128,7 +131,7 @@ export function compareWithModel(r: SplitResult, objects: ModelQtyObject[], link
       rows.push({ key: `pile|${g}|${cast ? 'cast' : 'driven'}`, group: GROUP_LABEL[g], item: cast ? '현장타설말뚝 본수' : '기성말뚝 본수', unit: '본',
         sheetQty: round(d.qty), modelQty: objs.length || null, objects: [],
         note: !objs.length ? '같은 작업에 연결된 말뚝 객체 없음'
-          : basis || `종류 설계 ${dk.join('·') || '?'} / 모델 ${mk.join('·') || '?'}${same ? '' : ' — 표기 다름(확인)'}`,
+          : basis || `종류 설계 ${dk.join('·') || '?'} / 모델 ${mk.join('·') || '?'}${same ? '' : ' — 표기 불일치(확인 필요)'}`,
         designLines: designLines(d.lines), modelTypes: modelTypes(objs, () => 1) });
     }
   }

@@ -74,10 +74,10 @@ export interface DiffOpts {
 }
 
 const MEASURE_HINT: Record<MeasureType, string> = {
-  distance: '두 점을 클릭해 거리를 잽니다.',
+  distance: '두 점을 클릭해 거리를 측정합니다.',
   angle: '세 점(꼭짓점은 두 번째)을 클릭합니다.',
   area: '경계 점들을 클릭하고 완료를 누릅니다.',
-  continuous: '점을 이어 클릭하고 완료를 누릅니다(누적 거리).',
+  continuous: '점을 차례로 클릭하고 완료를 클릭합니다(누적 거리).',
 };
 
 /** 3D 다각형 면적(Newell normal 기반, 비평면도 근사). */
