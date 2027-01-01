@@ -26,7 +26,6 @@
     "camera-controls": "^3.1.2",
     "docxtemplater": "^3.69.0",
     "dxf-parser": "^1.1.2",
-    "mammoth": "^1.13.1",
     "pdfjs-dist": "^4.10.38",
     "pizzip": "^3.2.0",
     "qrcode": "^1.5.4",

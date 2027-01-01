@@ -9,7 +9,7 @@ import {
   viewerKindFor,
   type FileRecord,
 } from '../lib/files';
-// Light viewers stay inline; the heavy ones (PDF.js / SheetJS / mammoth) are
+// Light viewers stay inline; the heavy ones (PDF.js / 표·Office 뷰어) are
 // code-split so their libraries load only when such a file is actually opened.
 import { ImageViewer } from '../components/viewers/ImageViewer';
 import { VideoViewer } from '../components/viewers/VideoViewer';

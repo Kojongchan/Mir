@@ -35,12 +35,12 @@
   (`<project_id>/<file_id>.<ext>`)이라 **프로젝트 멤버(RLS)** 만 접근 가능하며,
   열람 시 **짧은 만료(10분) 서명 URL** 을 발급합니다.
 - **지원 포맷(1단계·웹 단독·서버 0원)**: 이미지(jpg/png/webp/gif/bmp/svg)·동영상
-  (mp4/webm/ogg)·오디오·PDF(PDF.js)·Excel(xlsx/xls/csv, SheetJS)·Word(docx,
-  mammoth)·텍스트(txt/md/json/…). 미지원(avi/pptx/doc/hwp 등)은 **다운로드 폴백**.
-- ⚠️ **SheetJS 보안 메모**: npm 레지스트리가 주는 `xlsx`는 0.18.5(취약점 advisory 있음)
-  뿐이고, 패치판(≥0.20.x)은 `cdn.sheetjs.com` 에서만 배포되는데 현재 네트워크 정책이
-  차단합니다. 파일은 프로젝트 멤버만 올릴 수 있어 노출이 제한되지만, 정책이 허용되면
-  CDN 빌드로 교체 권장. (`src/components/viewers/SheetViewer.tsx` 주석 참고)
+  (mp4/webm/ogg)·오디오·PDF(PDF.js)·Office(xls/xlsx/doc/docx/ppt/pptx, Office Online)·CSV(표)·
+  텍스트(txt/md/json/…). 미지원(avi/hwp 등)은 **다운로드 폴백**.
+- ⚠️ **올린 엑셀 읽기(D60)**: npm 의 `xlsx`(SheetJS)는 0.18.5 가 마지막이고, 조작한 파일이 프로그램의 공용 값을
+  바꾸거나 읽기가 끝나지 않는 결함이 남아 있다(수정판은 `cdn.sheetjs.com` 에서만 배포 — 이 작업 환경에서는 막혀 있음).
+  그래서 올린 파일은 반드시 `src/lib/excel/readSheets.ts` 로만 읽는다: 브라우저는 작업자, 서버(AI 연결)는 별도 스레드에서
+  읽고 버리며 시간을 넘기면 멈춘다. 내려받기(쓰기)는 결함과 무관. `npm audit` 에 `xlsx` 1건이 계속 나오는 것은 이 때문이다.
 - 🔜 **2단계(별도 세션)**: 서버 변환 파이프라인(avi→mp4, pptx/doc/hwp→PDF 등).
 
 ## 0-SETUP. 한 번에 셋업 (권장) ⭐

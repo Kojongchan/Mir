@@ -10,7 +10,7 @@ import { Login } from './pages/Login';
 import { ProjectSelect } from './pages/ProjectSelect';
 import { ProjectShell } from './pages/ProjectShell';
 
-// Q1 코드 스플리팅 — 무거운 의존성(APS 뷰어·web-ifc·pdfjs·mammoth/xlsx·recharts)을 안은
+// Q1 코드 스플리팅 — 무거운 의존성(APS 뷰어·web-ifc·pdfjs·xlsx·recharts)을 안은
 // 페이지는 지연 로드해 초기 번들에서 분리한다.
 // 포털 화면도 지연 로드: 사업개요·공정·기성(recharts), 이슈(xlsx 내보내기·pdf 미리보기)가 로그인 화면 번들에
 // 끌려오지 않게(전에는 첫 화면이 charts·pdf·docs 청크 ≈1.1MB 를 함께 받음).
