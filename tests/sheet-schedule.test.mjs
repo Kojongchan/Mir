@@ -17,7 +17,9 @@ const xer = compile('src/lib/p6/xer.ts');
 const cpm = compile('src/lib/p6/cpm.ts');
 const p6 = compile('src/lib/p6/schedule.ts', { './xer.js': xer, './cpm.js': cpm });
 const S = compile('src/lib/p6/sheet.ts', { './schedule.js': p6, './cpm.js': cpm, './xer.js': xer });
-const F = compile('src/lib/p6/sheetFile.ts', { './schedule.js': p6, './sheet.js': S, './xer.js': xer, xlsx: XLSX });
+const E = { guard: compile('src/lib/excel/guard.ts'), parse: compile('src/lib/excel/parse.ts'), csv: compile('src/lib/excel/csv.ts') };
+E.read = compile('src/lib/excel/readSheets.ts', { './guard.js': E.guard, './parse.js': E.parse, xlsx: XLSX });
+const F = compile('src/lib/p6/sheetFile.ts', { './schedule.js': p6, './sheet.js': S, './xer.js': xer, '../excel/csv.js': E.csv, '../excel/readSheets.js': E.read });
 
 const serial = ymd => Date.parse(`${ymd}T00:00:00Z`) / 86400000 + 25569;
 const book = sheets => {

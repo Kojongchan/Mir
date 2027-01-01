@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { csvCells } from '../../lib/excel/csv';
+import { readSheets } from '../../lib/excel/readSheets';
 import type { FileRecord } from '../../lib/files';
 
 interface Sheet {
@@ -8,20 +9,14 @@ interface Sheet {
 }
 
 /**
- * Spreadsheet preview (xlsx/xls/csv) via SheetJS, rendered as HTML tables
- * with a tab per worksheet.
- *
- * SECURITY NOTE: the npm `xlsx` package is pinned at 0.18.5 (the latest the
- * registry serves) which carries known prototype-pollution / ReDoS advisories.
- * The patched build (>= 0.20.x) ships only from cdn.sheetjs.com, which the
- * current network policy blocks. Files here are uploaded by authenticated
- * project members (RLS-gated), which bounds exposure — but upgrade to the CDN
- * build once the policy allows it. See docs/STATUS.md (S13).
+ * 표 미리보기(시트마다 탭). CSV 는 우리 해석기로(한글 엑셀의 CP949 포함), 엑셀은 화면과 떼어 낸 곳에서 읽는다(lib/excel/readSheets.ts).
+ * 지금은 CSV 만 여기로 온다 — 엑셀은 Office Online(lib/files.ts viewerKindFor).
  */
-export function SheetViewer({ url }: { url: string; file: FileRecord }) {
+export function SheetViewer({ url, file }: { url: string; file: FileRecord }) {
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const csv = /\.csv$/i.test(file.name);
 
   useEffect(() => {
     let cancelled = false;
@@ -31,16 +26,10 @@ export function SheetViewer({ url }: { url: string; file: FileRecord }) {
       try {
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buf = await res.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array' });
-        const parsed: Sheet[] = wb.SheetNames.map((name) => ({
-          name,
-          rows: XLSX.utils.sheet_to_json<string[]>(wb.Sheets[name], {
-            header: 1,
-            raw: false,
-            defval: '',
-          }),
-        }));
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const parsed: Sheet[] = csv
+          ? [{ name: 'CSV', rows: csvCells(bytes) }]
+          : (await readSheets(bytes, { text: true, blank: '' })).map((s) => ({ name: s.name, rows: s.rows as string[][] }));
         if (!cancelled) {
           setSheets(parsed);
           setActive(0);
@@ -52,7 +41,7 @@ export function SheetViewer({ url }: { url: string; file: FileRecord }) {
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, csv]);
 
   const current = useMemo(() => (sheets ? sheets[active] : null), [sheets, active]);
 

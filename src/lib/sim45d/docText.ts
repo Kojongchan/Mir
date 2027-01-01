@@ -3,6 +3,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { accFileBlobUrl } from '../aps';
+import { readSheets } from '../excel/readSheets';
 import { pageLines, parsePageRange, type PageText } from './pages';
 import type { Cell } from './qtyTable';
 
@@ -78,10 +79,8 @@ export async function accPdfCells(accProjectId: string, accItemId: string, keep:
 export async function accBoqSheet(accProjectId: string, accItemId: string): Promise<unknown[][]> {
   const url = await accFileBlobUrl(accProjectId, accItemId);
   try {
-    const XLSX = await import('xlsx');
-    const wb = XLSX.read(await (await fetch(url)).arrayBuffer(), { type: 'array' });
-    const ws = wb.Sheets['내역서'] ?? wb.Sheets[wb.SheetNames.find(n => /내역/.test(n)) ?? wb.SheetNames[0]];
-    return XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: false });
+    const sheets = await readSheets(new Uint8Array(await (await fetch(url)).arrayBuffer()), { pick: 'boq', skipBlankRows: true });
+    return sheets[0]?.rows ?? [];
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -42,6 +42,17 @@ test('MCP token secret: own secret first, else derived from the service role key
   }
 });
 
+test('연결 주소: 운영은 지금 접속한 주소, 배포 전용 주소면 운영 주소, 미리보기는 브랜치 주소', () => {
+  const at = (host, env, url = 'https://inner.example/api/mcp-token') => T.stableOrigin({ url, headers: new Headers(host ? { 'x-forwarded-host': host } : {}) }, env);
+  const prod = { VERCEL_ENV: 'production', VERCEL_URL: 'app-hash1-team.example', VERCEL_PROJECT_PRODUCTION_URL: 'not-ready.example', VERCEL_BRANCH_URL: 'app-git-main.example' };
+  assert.equal(at('app.example', prod), 'https://app.example'); // 등록만 한 도메인(not-ready)으로 나가지 않는다
+  assert.equal(at('company.example', prod), 'https://company.example');
+  assert.equal(at('app-hash1-team.example', prod), 'https://not-ready.example');
+  assert.equal(at(null, prod, 'https://app.example/api/mcp-token'), 'https://app.example');
+  assert.equal(at('app-hash2-team.example', { VERCEL_ENV: 'preview', VERCEL_URL: 'app-hash2-team.example', VERCEL_BRANCH_URL: 'app-git-work.example' }), 'https://app-git-work.example');
+  assert.equal(at('localhost:3000', {}, 'http://localhost:3000/api/mcp-token'), 'http://localhost:3000');
+});
+
 test('case store: latest judgement per target and kind replaces the old one, lessons accumulate', async () => {
   const os = await import('node:os');
   const path = await import('node:path');

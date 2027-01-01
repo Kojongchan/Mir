@@ -13,18 +13,17 @@ import { accFileBytes, modelObjects, pdfCells, pdfImages, pdfOutline, pdfText } 
 import { mcpStore } from '../_mcp-store.js';
 import { mcpSecret, verifyMcpToken } from '../_mcp-token.js';
 import { MCP_INSTRUCTIONS, registerMcpPrompts, registerMcpTools } from '../_mcp-tools.js';
+import { threadReader } from '../_sheet-thread.js';
+import { readSheets, setSheetReader } from '../../src/lib/excel/readSheets.js';
 
 export const config = { runtime: 'nodejs', maxDuration: 300 };
 
 const deny = (status: number, message: string) =>
   new Response(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message }, id: null }), { status, headers: { 'content-type': 'application/json' } });
 
-async function sheetRows(bytes: Uint8Array): Promise<unknown[][]> {
-  const XLSX = await import('xlsx');
-  const wb = XLSX.read(bytes, { type: 'array' });
-  const ws = wb.Sheets['내역서'] ?? wb.Sheets[wb.SheetNames.find(n => /내역/.test(n)) ?? wb.SheetNames[0]];
-  return XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: false });
-}
+// 올린 엑셀은 별도 스레드에서 읽는다 — 공정표(readScheduleFile)와 산출내역서 모두.
+setSheetReader(threadReader({ parse: new URL('../../src/lib/excel/parse.js', import.meta.url).href, xlsx: import.meta.resolve('xlsx') }));
+const sheetRows = async (bytes: Uint8Array): Promise<unknown[][]> => (await readSheets(bytes, { pick: 'boq', skipBlankRows: true }))[0]?.rows ?? [];
 
 async function handle(req: Request): Promise<Response> {
   const key = decodeURIComponent(new URL(req.url).pathname.split('/').filter(Boolean).pop() ?? '');

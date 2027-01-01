@@ -2168,31 +2168,6 @@ button.danger:hover:not(:disabled) {
   color: var(--text);
 }
 
-/* docx */
-.doc-docx {
-  max-width: 860px;
-  margin: 0 auto;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 40px 48px;
-  box-shadow: var(--shadow-sm);
-  line-height: 1.7;
-  color: var(--text);
-}
-.doc-docx img {
-  max-width: 100%;
-  height: auto;
-}
-.doc-docx table {
-  border-collapse: collapse;
-}
-.doc-docx td,
-.doc-docx th {
-  border: 1px solid var(--border);
-  padding: 4px 8px;
-}
-
 /* text */
 .doc-text {
   margin: 0;
