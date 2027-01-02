@@ -10017,6 +10017,15 @@ textarea.input {
   color: var(--text);
   font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+.sim-mcp__renew {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 /* 서버 AI 가 꺼져 있을 때 AI 연결 안내 */
 .sim-ai__off {
   display: flex;

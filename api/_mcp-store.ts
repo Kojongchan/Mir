@@ -37,6 +37,10 @@ export interface TbmSite { phrases: Map<string, Pick<SitePhrase, 'translations' 
 
 export interface McpStore {
   role(userId: string, projectId: string): Promise<McpRole | null>;
+  /** 연결 주소의 번호와 마지막 사용 시각(0060 mcp_links). 발급한 적이 없으면 null. */
+  link(userId: string, projectId: string): Promise<{ rev: number; lastUsedAt: string | null } | null>;
+  /** 마지막 사용 시각을 지금으로. */
+  touchLink(userId: string, projectId: string): Promise<void>;
   projectName(projectId: string): Promise<string>;
   listSetups(projectId: string): Promise<SetupRow[]>;
   saveSetup(projectId: string, id: string, data: SetupData, userId: string): Promise<void>;
@@ -67,6 +71,15 @@ export function supabaseStore(url: string, serviceRole: string): McpStore {
       const { data: mem } = await db.from('project_members').select('role').eq('project_id', projectId).eq('user_id', userId).maybeSingle();
       if (!mem) return null;
       return mem.role === 'admin' ? 'admin' : mem.role === 'editor' ? 'editor' : 'viewer';
+    },
+    async link(userId, projectId) {
+      const { data, error } = await db.from('mcp_links').select('rev, last_used_at').eq('user_id', userId).eq('project_id', projectId).maybeSingle();
+      if (error && !missingTable(error)) throw new Error(`연결 주소 확인 실패: ${error.message}`);
+      return data ? { rev: data.rev as number, lastUsedAt: data.last_used_at as string | null } : null;
+    },
+    async touchLink(userId, projectId) {
+      const { error } = await db.from('mcp_links').update({ last_used_at: new Date().toISOString() }).eq('user_id', userId).eq('project_id', projectId);
+      if (error) console.warn('[mcp] last_used_at', error.message);
     },
     async projectName(projectId) {
       if (!names.has(projectId)) {
@@ -168,6 +181,7 @@ export function fileStore(file: string): McpStore {
   type Db = {
     projects: Record<string, { name: string }>;
     members: { user: string; project: string; role: McpRole }[];
+    links: { user: string; project: string; rev: number; lastUsedAt: string | null }[];
     setups: { id: string; project: string; name: string; data: unknown; updatedAt: string }[];
     dailyLogs: { project: string; date: string; text: string }[];
     logs: (ToolLog & { at: string })[];
@@ -176,10 +190,12 @@ export function fileStore(file: string): McpStore {
     phrases: { project: string; base_key: string; translations: SitePhrase['translations']; reviewed: SitePhrase['reviewed'] }[];
     glossary: { project: string; term: string; standard: string }[];
   };
-  const read = (): Db => ({ projects: {}, members: [], setups: [], dailyLogs: [], logs: [], cases: [], tbm: [], phrases: [], glossary: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) });
+  const read = (): Db => ({ projects: {}, members: [], links: [], setups: [], dailyLogs: [], logs: [], cases: [], tbm: [], phrases: [], glossary: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) });
   const write = (db: Db) => fs.writeFileSync(file, JSON.stringify(db, null, 1));
   return {
     async role(u, p) { return read().members.find(m => m.user === u && m.project === p)?.role ?? null; },
+    async link(u, p) { const l = read().links.find(x => x.user === u && x.project === p); return l ? { rev: l.rev, lastUsedAt: l.lastUsedAt } : null; },
+    async touchLink(u, p) { const db = read(); const l = db.links.find(x => x.user === u && x.project === p); if (l) { l.lastUsedAt = new Date().toISOString(); write(db); } },
     async projectName(p) { return read().projects[p]?.name ?? p; },
     async listSetups(p) { return read().setups.filter(s => s.project === p).map(s => ({ id: s.id, name: s.name, data: normalizeSetup(s.data), updatedAt: s.updatedAt })); },
     async saveSetup(p, id, data) {
