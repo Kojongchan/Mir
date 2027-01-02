@@ -633,6 +633,28 @@ await check('공사일보: 경간 선택 입력(읽기만)', async () => {
   return `경간 ${await row.locator('.span-chip').count()}개`;
 });
 
+// AI 연결 주소는 한 번 등록하면 계속 쓴다(D61) — 발급되는 주소가 실제로 열리는지 본다. 주소(열쇠)는 기록에 남기지 않는다.
+await check('AI 연결: 발급된 주소로 접속(읽기만)', async () => {
+  const link = await page.evaluate(async (mirProject) => {
+    const key = Object.keys(window.localStorage).find((k) => /^sb-.*-auth-token$/.test(k));
+    const token = JSON.parse(window.localStorage.getItem(key) ?? '{}').access_token;
+    const res = await window.fetch('/api/mcp-token', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ mirProject, mode: 'look' }) });
+    return { status: res.status, ...(await res.json().catch(() => ({}))) };
+  }, projectId);
+  expect(link.status === 200, `주소 확인 실패(${link.status})`);
+  if (!link.url) return { skip: '발급한 주소 없음' };
+  const { host } = new URL(link.url);
+  const res = await fetch(link.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  }).catch(() => null);
+  expect(res, `${host} 에 접속하지 못함`);
+  const tools = (await res.json().catch(() => null))?.result?.tools;
+  expect(tools?.length, `${host} 응답 ${res.status}`);
+  return `${host} · 도구 ${tools.length}개`;
+});
+
 await check('3D 시험(신엔진): 메뉴 켠 현장만 · 화면 열기', async () => {
   // 시험 메뉴(D41)는 현장 메뉴 설정에서 직접 켠 현장에만 보인다. 헤드리스(소프트웨어 그래픽)는 WebGPU 가 없을 수 있어
   // 「쓸 수 없습니다」 안내나 화면 준비 중 하나가 나오면 통과(기존 통합모델과 따로라 다른 점검에 영향 없음).

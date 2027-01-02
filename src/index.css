@@ -10151,6 +10151,10 @@ textarea.input {
   align-items: center;
   gap: 8px;
 }
+.sim-assist__head strong {
+  flex: none;
+  white-space: nowrap;
+}
 .sim-assist__head .muted {
   overflow: hidden;
   text-overflow: ellipsis;
